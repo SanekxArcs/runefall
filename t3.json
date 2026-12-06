@@ -1,7 +1,0 @@
-{
-  "actions": [
-    { "name": "dev", "command": "npm run dev" },
-    { "name": "test", "command": "npm test" },
-    { "name": "build", "command": "npm run build" }
-  ]
-}
