@@ -1329,3 +1329,71 @@ button.card-lvl:hover {
 .draft-grid {
   gap: 9px;
 }
+
+/* ---------- battle choreography ---------- */
+.gem.breaking {
+  animation: gemBreak 0.8s ease-out both;
+}
+@keyframes gemBreak {
+  0% { transform: scale(1); background: #fff; opacity: 1; filter: drop-shadow(0 0 10px #ff5a40); }
+  25% { transform: scale(1.6) rotate(18deg); background: #ff9a80; opacity: 1; }
+  100% { transform: translateY(-26px) scale(0.2) rotate(70deg); opacity: 0; }
+}
+.gem.healing {
+  animation: gemHeal 0.8s cubic-bezier(0.3, 1.6, 0.5, 1) both;
+}
+@keyframes gemHeal {
+  0% { transform: scale(0.1); filter: drop-shadow(0 0 14px #8dffc8) brightness(2); }
+  100% { transform: scale(1); }
+}
+.fx-cast {
+  position: fixed;
+  width: 96px;
+  height: 96px;
+  border-radius: 48px 48px 10px 10px;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(ellipse at 50% 30%, #ffffff30, transparent 60%), linear-gradient(160deg, #6a6e74, #33363b);
+  border: 3px solid hsl(var(--hue) 80% 60%);
+  box-shadow: 0 0 40px hsl(var(--hue) 90% 55%), 0 0 90px hsl(var(--hue) 90% 50% / 0.5), inset 0 0 20px #000a;
+}
+.fx-cast span {
+  font-size: 60px;
+  line-height: 1;
+  color: hsl(var(--hue) 95% 75%);
+  text-shadow: 0 0 18px hsl(var(--hue) 95% 60%), 0 0 4px #fff;
+}
+.fx-cast.fail {
+  filter: grayscale(1) brightness(0.7);
+  box-shadow: none;
+}
+.fx-burst.steal {
+  background: radial-gradient(circle, #e6d8ff 0%, #8a5cff 30%, transparent 68%);
+}
+.turn-banner {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 410px;
+  height: 60px;
+  z-index: 40;
+  pointer-events: none;
+  display: grid;
+  place-items: center;
+  font-weight: 900;
+  font-size: 28px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #ffe9c0;
+  text-shadow: 0 2px 0 #000, 0 0 20px #f08a3c;
+  background: linear-gradient(90deg, transparent, #120a05ee 25%, #120a05ee 75%, transparent);
+  border-top: 1px solid #e0ac3e66;
+  border-bottom: 1px solid #e0ac3e66;
+  animation: banner 1.6s ease-in-out both;
+}
+@keyframes banner {
+  0% { transform: scaleY(0); opacity: 0; }
+  15% { transform: scaleY(1); opacity: 1; }
+  80% { opacity: 1; }
+  100% { opacity: 0; transform: scaleY(0.6); }
+}

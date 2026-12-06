@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import { DICE } from '../engine/data';
 import type { Die } from '../engine/engine';
 import { FaceGlyph } from './icons';
@@ -35,7 +35,7 @@ interface Props {
 
 export function Die3D(p: Props) {
   const cube = useRef<HTMLDivElement>(null);
-  const pos = useRef<HTMLDivElement>(null);
+  const pos = useRef<HTMLDivElement | null>(null);
   const lastRoll = useRef(p.die.rollId);
   const faces = DICE[p.index];
 
@@ -79,11 +79,6 @@ export function Die3D(p: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [p.die.rollId]);
 
-  useEffect(() => {
-    p.innerRef?.(pos.current);
-    return () => p.innerRef?.(null);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   if (p.die.face < 0) return null;
   const cls = [
@@ -99,7 +94,10 @@ export function Die3D(p: Props) {
 
   return (
     <div
-      ref={pos}
+      ref={(el) => {
+        pos.current = el;
+        p.innerRef?.(el);
+      }}
       className={cls}
       style={{ left: p.x, top: p.y, transform: `rotate(${p.rot}deg)` }}
       onClick={p.clickable ? p.onClick : undefined}

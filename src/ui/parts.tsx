@@ -1,13 +1,25 @@
-import { forwardRef } from 'react';
+import { forwardRef, useEffect, useRef, useState } from 'react';
 import { MAX_HP, POWERS, PowerId, isPreCombat } from '../engine/data';
 import { TokenGlyph } from './icons';
 
 export const HealthStones = forwardRef<HTMLDivElement, { hp: number }>(function HealthStones({ hp }, ref) {
+  // Gems that just broke or just grew back get a short animation.
+  const prev = useRef(hp);
+  const [fx, setFx] = useState<{ lo: number; hi: number; kind: 'break' | 'heal' } | null>(null);
+  useEffect(() => {
+    if (hp === prev.current) return;
+    const kind = hp < prev.current ? 'break' : 'heal';
+    setFx({ lo: Math.min(hp, prev.current), hi: Math.max(hp, prev.current), kind });
+    prev.current = hp;
+    const t = setTimeout(() => setFx(null), 900);
+    return () => clearTimeout(t);
+  }, [hp]);
+  const anim = (i: number) => (fx && i >= fx.lo && i < fx.hi ? (fx.kind === 'break' ? 'breaking' : 'healing') : '');
   return (
     <div ref={ref} className="stones" title={`Здоровʼя: ${hp}`}>
       <div className="gem-pile">
         {Array.from({ length: MAX_HP }, (_, i) => (
-          <span key={i} className={`gem ${i < hp ? 'alive' : 'lost'} g${i % 4}`} style={{ ['--i' as string]: i }} />
+          <span key={i} className={`gem ${i < hp ? 'alive' : 'lost'} g${i % 4} ${anim(i)}`} style={{ ['--i' as string]: i }} />
         ))}
       </div>
       <b className="hp-num">{hp}</b>

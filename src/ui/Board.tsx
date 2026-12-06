@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DICE, FaceKind, MAX_HP, POWERS, PowerId, ROLLS_PER_ROUND } from '../engine/data';
 import { Action, GameState, Pick, ResolveEvent, Seat, face, other } from '../engine/engine';
 import { Die3D, Mark } from './Die3D';
+import { castRune, hop, lunge, stageMapper } from './choreo';
 import { burst, floatText, fly, shake } from './fx';
 import { FavorCard, HealthStones, Tablet, TokenPile } from './parts';
 import { sfx } from './sound';
@@ -43,7 +44,27 @@ function placement(seat: Seat, i: number, rollId: number, kept: boolean, atBotto
   return { x: cx - DIE / 2, y: cy - DIE / 2, rot: ((hi >>> 4) % 70) - 35 };
 }
 
-const EVENT_MS: Record<ResolveEvent['t'], number> = { gold: 1300, power: 1700, clash: 1900, steal: 1400, effect: 1300 };
+const STAGGER = 280;
+const EXTRA_STAGGER = 110;
+/** When the event's numbers should land on the board, and when the next event starts. */
+function timing(e: ResolveEvent): { land: number; total: number } {
+  switch (e.t) {
+    case 'gold':
+      return { land: 900, total: 1500 };
+    case 'steal':
+      return { land: 1500, total: 2100 };
+    case 'effect':
+      return { land: 900, total: 1500 };
+    case 'power':
+      return { land: e.ok ? 1700 : 1000, total: e.ok ? 2500 : 1600 };
+    case 'clash': {
+      const diceHits = e.hitDice.length;
+      const extra = Math.min(e.extraHits, 12);
+      const last = Math.max(0, diceHits - 1) * STAGGER + 400 + (extra ? diceHits * STAGGER + extra * EXTRA_STAGGER + 300 : 0);
+      return { land: last + 120, total: last + 1100 };
+    }
+  }
+}
 
 const plural = (n: number, one: string, few: string, many: string) => {
   const m10 = n % 10;
@@ -134,6 +155,9 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote }: Props
   // ---------- Resolution playback ----------
   const [step, setStep] = useState(Infinity);
   const [landed, setLanded] = useState(true);
+  /** Damage already shown mid-event, one gem per hit. */
+  const [ticks, setTicks] = useState<[number, number]>([0, 0]);
+  const boardEl = useRef<HTMLDivElement>(null);
   const playedRound = useRef<number>(-1);
   const resolving = state.phase === 'resolve';
 
@@ -152,10 +176,12 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote }: Props
   useEffect(() => {
     if (!resolving || step === Infinity) return;
     if (step >= state.events.length) return;
-    const ms = step < 0 ? 2000 : EVENT_MS[state.events[step].t];
+    const tm = step < 0 ? { land: 0, total: 2000 } : timing(state.events[step]);
+    const ms = tm.total;
     if (step >= 0) {
       setLanded(false);
-      const l = setTimeout(() => setLanded(true), 700);
+      setTicks([0, 0]);
+      const l = setTimeout(() => setLanded(true), tm.land);
       runFx(state.events[step]);
       const t = setTimeout(() => setStep((x) => x + 1), ms);
       return () => {
@@ -170,6 +196,8 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote }: Props
 
   const playing = resolving && step < state.events.length;
   const curEvent = playing && step >= 0 ? state.events[step] : null;
+  const curEventRef = useRef(curEvent);
+  curEventRef.current = curEvent;
 
   const shown = useMemo(() => {
     if (!playing) return null;
@@ -178,7 +206,15 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote }: Props
     return step > 0 ? state.events[step - 1] : state.before;
   }, [playing, step, landed, state]);
 
-  const hp = (s: Seat) => (shown ? shown.hp[s] : state.players[s].hp);
+  const prevSnap = playing && step >= 0 ? (step > 0 ? state.events[step - 1] : state.before) : null;
+  const hp = (s: Seat) => {
+    if (!shown) return state.players[s].hp;
+    if (!landed && prevSnap && curEventRef.current) {
+      const target = state.events[step].hp[s];
+      return Math.max(Math.min(target, prevSnap.hp[s]), prevSnap.hp[s] - ticks[s]);
+    }
+    return shown.hp[s];
+  };
   const tokens = (s: Seat) => (shown ? shown.tokens[s] : state.players[s].tokens);
 
   const banAt = state.events.findIndex((e) => e.t === 'power' && e.power === 'trick' && e.ok);
@@ -206,120 +242,246 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote }: Props
 
   const runFx = useCallback(
     (e: ResolveEvent) => {
+      const map = stageMapper(boardEl.current);
       const o = other(e.p);
       const hpO = hpEls.current[o];
       const hpP = hpEls.current[e.p];
       const tokP = tokEls.current[e.p];
       const tokO = tokEls.current[o];
-      const coins = (from: Element | null, to: Element | null, n: number, delay = 0) => {
-        for (let k = 0; k < Math.min(n, 8); k++) fly(from, to, 'coin', { delay: delay + k * 110, size: 32, arc: -70, onLand: () => sfx.coin() });
+      const CENTER = { x: 790, y: 440 };
+      const centerScreen = map.toScreen(CENTER);
+      const tick = (seat: Seat, n = 1) =>
+        setTicks((t) => {
+          const c: [number, number] = [t[0], t[1]];
+          c[seat] += n;
+          return c;
+        });
+      const coins = (from: Element | null, to: Element | null, n: number, delay = 0, arc = -70) => {
+        for (let k = 0; k < Math.min(n, 8); k++) fly(from, to, 'coin', { delay: delay + k * 110, size: 32, arc, onLand: () => sfx.coin() });
       };
+      const anchor = (p: { x: number; y: number }) => {
+        // invisible element at a stage point, so screen-space effects can target it
+        const el = document.createElement('div');
+        const sc = map.toScreen(p);
+        el.style.cssText = `position:fixed;left:${sc.x}px;top:${sc.y}px;width:1px;height:1px;pointer-events:none`;
+        document.body.appendChild(el);
+        setTimeout(() => el.remove(), 4000);
+        return el;
+      };
+
       switch (e.t) {
         case 'gold':
-          e.dice.forEach((d, k) => fly(dieEl(e.p, d), tokP, 'coin', { delay: k * 120, size: 34, arc: -40, onLand: () => sfx.coin() }));
-          floatText(tokP, `+${e.amount}`, 'gain', 700);
+          e.dice.forEach((d, k) => {
+            hop(dieEl(e.p, d), k * 150, 22);
+            fly(dieEl(e.p, d), tokP, 'coin', { delay: 150 + k * 150, size: 38, arc: -60, onLand: () => sfx.coin() });
+          });
+          floatText(tokP, `+${e.amount}`, 'gain', 800);
           break;
-        case 'steal':
+
+        case 'steal': {
           sfx.steal();
-          if (!e.amount) floatText(tokO, 'порожньо', 'muted', 200);
-          coins(tokO, tokP, e.amount);
-          if (e.amount) {
-            floatText(tokO, `-${e.amount}`, 'loss', 300);
-            floatText(tokP, `+${e.amount}`, 'gain', 800);
-          }
-          break;
-        case 'clash': {
-          const pickTab = tabEl(e.p, state.players[e.p].pick?.power);
-          const hits: (HTMLElement | null)[] = [
-            ...e.hitDice.map((d) => dieEl(e.p, d)),
-            ...Array.from({ length: e.extraHits }, (_, k) => (e.hitDice.length ? dieEl(e.p, e.hitDice[k % e.hitDice.length]) : pickTab ?? hpP)),
-          ];
-          const byDice = Math.min(e.blockDice.length, e.blocked);
-          hits.forEach((src, k) => {
-            const blocked = k < e.blocked;
-            const target = blocked
-              ? k < byDice
-                ? dieEl(o, e.blockDice[k])
-                : e.blockDice.length
-                  ? dieEl(o, e.blockDice[k % e.blockDice.length])
-                  : hpO
-              : hpO;
-            fly(src, target, e.kind === 'melee' ? 'axe' : 'arrow', {
-              delay: k * 120,
-              duration: 620,
-              arc: e.kind === 'melee' ? -40 : -110,
-              onLand: () => {
-                if (blocked) {
-                  sfx.block();
-                  burst(target, 'spark');
-                } else {
-                  sfx.hit();
-                  burst(target, 'blood');
-                  shake(hpO);
+          const tokOPt = map.pt(tokO);
+          const n = e.amount;
+          e.dice.forEach((d, k) => {
+            const el = dieEl(e.p, d);
+            const home = map.pt(el);
+            if (!tokOPt || !home) return;
+            lunge(el, home, tokOPt, {
+              delay: k * 160,
+              duration: 1200,
+              contactAt: 0.4,
+              stopShort: 40,
+              scale: 1.25,
+              onContact: () => {
+                burst(tokO, 'steal');
+                if (k < n) {
+                  // the grabbed coin rides back with the hand, then drops into the thief's pile
+                  const homeAnchor = anchor(home);
+                  fly(tokO, homeAnchor, 'coin', { duration: 520, size: 34, arc: -20 });
+                  fly(homeAnchor, tokP, 'coin', { delay: 560, size: 34, arc: -80, onLand: () => sfx.coin() });
                 }
               },
             });
           });
-          const after = 650 + hits.length * 120;
-          floatText(hpO, e.dmg ? `-${e.dmg}` : 'заблоковано', e.dmg ? 'loss' : 'muted', after);
-          break;
-        }
-        case 'effect': {
-          const t = tabEl(e.p, e.power) ?? hpP;
-          burst(t, 'rune');
-          if (e.kind === 'heal') {
-            fly(t, hpP, 'heal', { delay: 200, size: 40, onLand: () => burst(hpP, 'heal') });
-            floatText(hpP, `+${e.amount}`, 'heal', 800);
-          } else {
-            coins(t, tokP, e.amount, 200);
-            floatText(tokP, `+${e.amount}`, 'gain', 800);
+          if (!n) floatText(tokO, 'порожньо', 'muted', 600);
+          else {
+            floatText(tokO, `-${n}`, 'loss', 600);
+            floatText(tokP, `+${n}`, 'gain', 1300);
           }
           break;
         }
+
+        case 'clash': {
+          const melee = e.kind === 'melee';
+          const gemPt = map.pt(hpO);
+          const byDice = e.blockDice.length;
+          const allHits = e.hitDice.length + Math.min(e.extraHits, 12);
+          // blocked hits come first, the rest land on the defender
+          const isBlocked = (k: number) => k < e.blocked && k < allHits;
+          e.hitDice.forEach((d, k) => {
+            const el = dieEl(e.p, d);
+            const from = map.pt(el);
+            if (!from || !gemPt) return;
+            const delay = k * STAGGER;
+            const blocked = isBlocked(k);
+            const defEl = blocked && byDice ? dieEl(o, e.blockDice[k % byDice]) : null;
+            const defPt = map.pt(defEl);
+            if (melee) {
+              if (blocked) {
+                const meet = defPt ? { x: (from.x + defPt.x) / 2, y: (from.y + defPt.y) / 2 } : { x: from.x, y: CENTER.y };
+                lunge(el, from, meet, { delay, duration: 900, stopShort: 34, onContact: () => {
+                  sfx.block();
+                  burst(anchor(meet), 'spark');
+                } });
+                if (defEl && defPt) lunge(defEl, defPt, meet, { delay, duration: 900, stopShort: 34, scale: 1.12 });
+              } else {
+                lunge(el, from, gemPt, { delay, duration: 900, stopShort: 46, scale: 1.3, onContact: () => {
+                  sfx.hit();
+                  burst(hpO, 'blood');
+                  shake(hpO);
+                  tick(o);
+                } });
+              }
+            } else {
+              // archers: the die recoils, an arrow flies; a shield die steps up to catch it
+              hop(el, delay, 10);
+              if (blocked) {
+                const catchPt = defPt ? { x: defPt.x + (from.x - defPt.x) * 0.35, y: defPt.y + (from.y - defPt.y) * 0.35 } : { x: from.x, y: CENTER.y };
+                if (defEl && defPt) lunge(defEl, defPt, catchPt, { delay: delay + 60, duration: 900, contactAt: 0.4, scale: 1.15 });
+                fly(el, anchor(catchPt), 'arrow', { delay: delay + 80, duration: 360, arc: -30, size: 48, onLand: () => {
+                  sfx.block();
+                  burst(anchor(catchPt), 'spark');
+                } });
+              } else {
+                fly(el, hpO, 'arrow', { delay: delay + 80, duration: 420, arc: -60, size: 52, onLand: () => {
+                  sfx.hit();
+                  burst(hpO, 'blood');
+                  shake(hpO);
+                  tick(o);
+                } });
+              }
+            }
+          });
+          // bonus hits from runes: a volley from the rune tablet
+          const extra = Math.min(e.extraHits, 12);
+          const start = e.hitDice.length * STAGGER + 300;
+          const src = tabEl(e.p, state.players[e.p].pick?.power) ?? (e.hitDice.length ? dieEl(e.p, e.hitDice[0]) : hpP);
+          if (extra) burst(src, 'rune', start - 200);
+          for (let x = 0; x < extra; x++) {
+            const k = e.hitDice.length + x;
+            const blocked = isBlocked(k);
+            const tgt = blocked ? (byDice ? dieEl(o, e.blockDice[k % byDice]) : hpO) : hpO;
+            fly(src, tgt, melee ? 'axe' : 'arrow', {
+              delay: start + x * EXTRA_STAGGER,
+              duration: 520,
+              arc: melee ? -50 : -100,
+              size: 44,
+              onLand: () => {
+                if (blocked) {
+                  sfx.block();
+                  burst(tgt, 'spark');
+                } else {
+                  sfx.hit();
+                  burst(hpO, 'blood');
+                  shake(hpO);
+                  tick(o);
+                }
+              },
+            });
+          }
+          const t = timing(e);
+          floatText(hpO, e.dmg ? `-${e.dmg}` : 'заблоковано', e.dmg ? 'loss' : 'muted', t.land);
+          break;
+        }
+
+        case 'effect': {
+          const def = POWERS[e.power];
+          const t = tabEl(e.p, e.power) ?? hpP;
+          castRune(t, centerScreen, def.rune, def.hue, true);
+          if (e.kind === 'heal') {
+            fly(anchor(CENTER), hpP, 'heal', { delay: 750, size: 48, onLand: () => burst(hpP, 'heal') });
+            floatText(hpP, `+${e.amount}`, 'heal', 1000);
+          } else {
+            coins(anchor(CENTER), tokP, e.amount, 750);
+            floatText(tokP, `+${e.amount}`, 'gain', 1000);
+          }
+          break;
+        }
+
         case 'power': {
+          const def = POWERS[e.power];
           const t = tabEl(e.p, e.power);
+          castRune(t, centerScreen, def.rune, def.hue, e.ok);
           if (!e.ok) {
-            sfx.fail();
-            floatText(t, 'бракує жетонів', 'muted', 100);
+            setTimeout(() => sfx.fail(), 700);
+            floatText(anchor(CENTER), 'бракує жетонів', 'muted', 800);
             break;
           }
           sfx.power();
-          burst(t, 'rune');
-          floatText(t, `-${e.cost}`, 'loss', 100);
+          floatText(tokP, `-${e.cost}`, 'loss', 200);
+          const c = anchor(CENTER);
           const amt = e.amount ?? 0;
+          const go = 900;
           switch (e.power) {
             case 'thunder':
               if (amt) {
-                fly(t, hpO, 'bolt', { delay: 300, size: 64, arc: -20, onLand: () => (sfx.hit(), shake(hpO), burst(hpO, 'blood')) });
-                floatText(hpO, `-${amt}`, 'loss', 900);
+                for (let k = 0; k < amt; k++)
+                  fly(c, hpO, 'bolt', { delay: go + k * 90, size: 56, arc: -10, duration: 380, onLand: () => (sfx.hit(), shake(hpO), burst(hpO, 'blood'), tick(o)) });
+                floatText(hpO, `-${amt}`, 'loss', go + 600);
               }
               break;
             case 'apple':
-              fly(t, hpP, 'heal', { delay: 300, size: 44, onLand: () => burst(hpP, 'heal') });
-              floatText(hpP, `+${amt}`, 'heal', 900);
+              fly(c, hpP, 'heal', { delay: go, size: 52, onLand: () => burst(hpP, 'heal') });
+              floatText(hpP, `+${amt}`, 'heal', go + 500);
               break;
             case 'skald':
             case 'offering':
-              if (e.sacrificed) floatText(hpP, `-${e.sacrificed}`, 'loss', 200);
-              coins(t, tokP, amt, 300);
-              if (amt) floatText(tokP, `+${amt}`, 'gain', 900);
+              if (e.sacrificed) {
+                floatText(hpP, `-${e.sacrificed}`, 'loss', 300);
+                fly(hpP, c, 'heal', { size: 30, duration: 500 });
+              }
+              coins(c, tokP, amt, go);
+              if (amt) floatText(tokP, `+${amt}`, 'gain', go + 500);
               break;
             case 'doom':
             case 'bloodpledge':
-              if (e.sacrificed) floatText(hpP, `-${e.sacrificed}`, 'loss', 200);
-              coins(tokO, t, amt, 300);
-              if (amt) floatText(tokO, `-${amt}`, 'loss', 500);
+              if (e.sacrificed) floatText(hpP, `-${e.sacrificed}`, 'loss', 300);
+              coins(tokO, c, amt, go, -40);
+              if (amt) floatText(tokO, `-${amt}`, 'loss', go + 200);
+              setTimeout(() => burst(c, 'blood'), go + 500);
               break;
             case 'trick':
               (e.targets ?? []).forEach((d, k) =>
-                fly(t, dieEl(o, d), 'bolt', { delay: 300 + k * 150, size: 46, onLand: () => (sfx.hit(), burst(dieEl(o, d), 'spark')) }),
+                fly(c, dieEl(o, d), 'bolt', { delay: go + k * 160, size: 46, onLand: () => (sfx.hit(), burst(dieEl(o, d), 'spark'), shake(dieEl(o, d))) }),
               );
               break;
             case 'thief': {
               const ot = tabEl(o, state.players[o].pick?.power);
-              fly(t, ot, 'bolt', { delay: 300, size: 50, onLand: () => (sfx.hit(), burst(ot, 'spark')) });
+              fly(c, ot, 'bolt', { delay: go, size: 54, onLand: () => (sfx.hit(), burst(ot, 'spark'), shake(ot)) });
               break;
             }
+            case 'might':
+              state.players[o].dice.forEach((d, i) => {
+                if (face(i, d)?.kind === 'helm') fly(c, dieEl(o, i), 'bolt', { delay: go, size: 40, onLand: () => shake(dieEl(o, i)) });
+              });
+              break;
+            default:
+              // passive boosts: the player's matching dice flare up
+              state.players[e.p].dice.forEach((d, i) => {
+                const k = face(i, d)?.kind;
+                const hit =
+                  (e.power === 'fury' && k === 'axe') ||
+                  (e.power === 'hunt' && k === 'arrow') ||
+                  (e.power === 'aim' && k === 'arrow') ||
+                  (e.power === 'unbroken' && (k === 'helm' || k === 'shield')) ||
+                  (e.power === 'plenty' && k === e.face) ||
+                  (e.power === 'watch' && (k === 'helm' || k === 'shield')) ||
+                  (e.power === 'grip' && k === 'axe');
+                if (hit) {
+                  hop(dieEl(e.p, i), go + i * 60, 14);
+                  burst(dieEl(e.p, i), 'rune', go + i * 60);
+                }
+              });
           }
           break;
         }
@@ -328,6 +490,22 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote }: Props
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [state],
   );
+
+  // ---------- Turn / phase banner ----------
+  const [banner, setBanner] = useState<{ key: string; text: string } | null>(null);
+  useEffect(() => {
+    let text = '';
+    if (state.phase === 'roll') {
+      const fresh = state.players.every((p) => p.rolls === 0) && !state.players[state.turn].hasRolled;
+      text = fresh ? `Раунд ${state.round} · ${state.players[state.turn].name}` : `Хід: ${state.players[state.turn].name}`;
+    } else if (state.phase === 'favor') text = 'Час рун';
+    else if (state.phase === 'resolve') text = 'Битва!';
+    else return;
+    setBanner({ key: `${state.phase}-${state.round}-${state.turn}-${Date.now()}`, text });
+    const t = setTimeout(() => setBanner(null), 1600);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.phase, state.round, state.turn]);
 
   // ---------- Rune picking ----------
   const pickerSeat: Seat | null = useMemo(() => {
@@ -566,7 +744,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote }: Props
   const selDef = sel ? POWERS[sel.power] : null;
 
   return (
-    <div className="board">
+    <div className="board" ref={boardEl}>
       <div className="table" />
       {renderBar(top)}
       {renderBar(bottom)}
@@ -576,6 +754,11 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote }: Props
       {renderRow(bottom)}
       <div className="center">{renderCenter()}</div>
       {netNote && <div className="net-note">{netNote}</div>}
+      {banner && (
+        <div key={banner.key} className="turn-banner">
+          {banner.text}
+        </div>
+      )}
       {renderDice(top)}
       {renderDice(bottom)}
 
