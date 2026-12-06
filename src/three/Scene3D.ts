@@ -47,6 +47,10 @@ const TALL: Layout = {
 };
 
 const UP = new THREE.Vector3(0, 1, 0);
+/** Light positions for the seat-0 view; they rotate with the camera. */
+const KEY_POS = new THREE.Vector3(-2.6, 12, 3.4);
+const FILL_POS = new THREE.Vector3(5, 6, -6);
+const FIRE_POS = new THREE.Vector3(-6, 3, 1);
 const TOKEN_H = 0.055;
 const STACK = 5;
 const MAX_TOKENS = 90;
@@ -128,6 +132,8 @@ export class Scene3D {
   private played = new Set<string>();
   private state: GameState | null = null;
   private fire: THREE.PointLight;
+  private key!: THREE.DirectionalLight;
+  private fill!: THREE.DirectionalLight;
 
   private geo = {
     die: new RoundedBoxGeometry(DIE, DIE, DIE, 4, 0.055),
@@ -176,23 +182,23 @@ export class Scene3D {
 
     // lights: warm key from above, low firelight, cool fill
     this.scene.add(new THREE.HemisphereLight('#ffe6c4', '#2a1d12', 0.85));
-    const key = new THREE.DirectionalLight('#ffdcb0', 2.4);
-    key.position.set(-3.5, 11, 5);
+    const key = (this.key = new THREE.DirectionalLight('#ffdcb0', 2.4));
+    key.position.copy(KEY_POS);
     key.castShadow = true;
     key.shadow.mapSize.set(2048, 2048);
-    key.shadow.camera.left = -8;
-    key.shadow.camera.right = 8;
-    key.shadow.camera.top = 7;
-    key.shadow.camera.bottom = -7;
+    key.shadow.camera.left = -9;
+    key.shadow.camera.right = 9;
+    key.shadow.camera.top = 9;
+    key.shadow.camera.bottom = -9;
     key.shadow.bias = -0.0006;
     key.shadow.radius = 5;
     key.shadow.blurSamples = 16;
     this.scene.add(key);
-    const fill = new THREE.DirectionalLight('#8fb0ff', 0.35);
-    fill.position.set(5, 6, -6);
+    const fill = (this.fill = new THREE.DirectionalLight('#8fb0ff', 0.35));
+    fill.position.copy(FILL_POS);
     this.scene.add(fill);
     this.fire = new THREE.PointLight('#ff9a4a', 9, 14, 1.6);
-    this.fire.position.set(-6, 3, 1);
+    this.fire.position.copy(FIRE_POS);
     this.scene.add(this.fire);
 
     this.buildTable();
@@ -499,6 +505,10 @@ export class Scene3D {
     this.camera.position.copy(dist);
     const look = new THREE.Vector3(0, 0, c.look).applyAxisAngle(UP, this.azimuth);
     this.camera.lookAt(look);
+    // the lights turn with the table view, so shadows always fall away from the player
+    this.key.position.copy(KEY_POS).applyAxisAngle(UP, this.azimuth);
+    this.fill.position.copy(FILL_POS).applyAxisAngle(UP, this.azimuth);
+    this.fire.position.copy(FIRE_POS).applyAxisAngle(UP, this.azimuth);
   }
 
   // ---------- input ----------

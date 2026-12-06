@@ -594,60 +594,6 @@ button.card-lvl:hover {
 }
 
 /* coin */
-.coin-screen {
-  perspective: 900px;
-}
-.coin3d {
-  width: 220px;
-  height: 220px;
-  position: relative;
-  transform-style: preserve-3d;
-}
-.coin3d.heads {
-  animation: coinHeads 2.2s cubic-bezier(0.2, 0.6, 0.3, 1) forwards;
-}
-.coin3d.tails {
-  animation: coinTails 2.2s cubic-bezier(0.2, 0.6, 0.3, 1) forwards;
-}
-@keyframes coinHeads {
-  0% { transform: translateY(0) rotateX(0); }
-  40% { transform: translateY(-160px) rotateX(1440deg); }
-  100% { transform: translateY(0) rotateX(2880deg); }
-}
-@keyframes coinTails {
-  0% { transform: translateY(0) rotateX(0); }
-  40% { transform: translateY(-160px) rotateX(1530deg); }
-  100% { transform: translateY(0) rotateX(3060deg); }
-}
-.coin-face {
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  backface-visibility: hidden;
-  background: radial-gradient(circle at 35% 30%, #fff1b8, #e0b040 50%, #9a6c14);
-  border: 8px solid #7a5512;
-  box-shadow: inset 0 0 0 6px #c99a2c, inset 0 0 30px #6b4a10;
-  color: #4a3008;
-}
-.coin-face span {
-  font-size: 90px;
-  line-height: 1;
-}
-.coin-face small {
-  font-weight: 800;
-  font-size: 15px;
-  max-width: 150px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.coin-face.back {
-  transform: rotateX(180deg);
-}
 .coin-result {
   font-size: 30px;
   opacity: 0;
@@ -1133,7 +1079,6 @@ button.plate-sub.link {
   }
   .screen.menu,
   .screen.lobby,
-  .screen.coin-screen,
   .screen.over {
     justify-content: center;
   }
@@ -1294,5 +1239,48 @@ button.plate-sub.link {
   }
   .board3d .turn-banner {
     font-size: 20px;
+  }
+}
+
+/* ---------- coin toss ---------- */
+.coin-screen3d {
+  position: fixed;
+  inset: 0;
+}
+.coin-legend {
+  position: absolute;
+  top: 22px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 22px;
+  padding: 8px 18px;
+  border-radius: 12px;
+  background: #120a05cc;
+  border: 1px solid #6e5536;
+  font-size: 15px;
+  white-space: nowrap;
+}
+.coin-legend b {
+  color: var(--gold);
+}
+.coin-screen3d .coin-result {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 12%;
+  text-align: center;
+  margin: 0;
+  font-size: 34px;
+  text-shadow: 0 2px 0 #000, 0 0 24px #f08a3c;
+}
+@media (max-width: 720px) {
+  .coin-legend {
+    top: 60px;
+    font-size: 13px;
+    gap: 12px;
+  }
+  .coin-screen3d .coin-result {
+    font-size: 24px;
   }
 }

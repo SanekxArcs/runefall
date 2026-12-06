@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { COIN_TOTAL_MS, CoinScene } from '../three/CoinScene';
 import { POWERS_PER_PLAYER, POWER_IDS, PowerId } from '../engine/data';
 import type { GameState, Seat } from '../engine/engine';
 import { FaceGlyph, TokenGlyph } from './icons';
@@ -62,31 +63,27 @@ export function Draft({
 
 export function Coin({ state, onDone }: { state: GameState; onDone?: () => void }) {
   const [landed, setLanded] = useState(false);
+  const host = useRef<HTMLDivElement>(null);
+  const r = (state.coinResult ?? 0) as Seat;
   useEffect(() => {
-    sfx.coin();
-    const a = setTimeout(() => {
-      setLanded(true);
-      sfx.coin();
-    }, 2200);
-    const b = setTimeout(() => onDone?.(), 3600);
+    const scene = new CoinScene(host.current!, r, () => setLanded(true));
+    const t = setTimeout(() => onDone?.(), COIN_TOTAL_MS + 1600);
     return () => {
-      clearTimeout(a);
-      clearTimeout(b);
+      clearTimeout(t);
+      scene.dispose();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const r = state.coinResult ?? 0;
   return (
-    <div className="screen coin-screen">
-      <div className={`coin3d ${r === 0 ? 'heads' : 'tails'}`}>
-        <div className="coin-face front">
-          <span>ᛟ</span>
-          <small>{state.players[0].name}</small>
-        </div>
-        <div className="coin-face back">
-          <span>ᚱ</span>
-          <small>{state.players[1].name}</small>
-        </div>
+    <div className="coin-screen3d">
+      <div className="scene-host" ref={host} />
+      <div className="coin-legend">
+        <span>
+          <b>Голова</b> · {state.players[0].name}
+        </span>
+        <span>
+          <b>Хрест</b> · {state.players[1].name}
+        </span>
       </div>
       <h2 className={`coin-result ${landed ? 'show' : ''}`}>{state.players[r].name} кидає першим</h2>
     </div>
