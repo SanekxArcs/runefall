@@ -1,8 +1,11 @@
+import type { MqttClient } from 'mqtt';
 import Peer, { DataConnection } from 'peerjs';
 import type { Action, GameState } from '../engine/engine';
 
-// Online play is peer-to-peer (WebRTC). The PeerJS public broker is only used
-// to introduce the two browsers; game traffic goes directly between them.
+// Online play tries peer-to-peer first (WebRTC): the PeerJS public broker only introduces
+// the two browsers and game traffic goes directly between them. When the two networks
+// can't reach each other (mobile data, strict routers), the game falls back to a relay
+// over a public MQTT broker: slower by a few hundred milliseconds, but it always connects.
 
 const PREFIX = 'runefall-duel-';
 // Digits only: easy to dictate and type on any keyboard layout or phone keypad.
@@ -44,7 +47,90 @@ const PEER_OPTS = { debug: 0, config: { iceServers: ICE } };
 export type NetMsg =
   | { k: 'hello'; name: string }
   | { k: 'state'; state: GameState }
-  | { k: 'action'; action: Action };
+  | { k: 'action'; action: Action }
+  | { k: 'bye' };
+
+// ---------- relay (fallback transport) ----------
+
+const BROKERS = ['wss://broker.hivemq.com:8884/mqtt', 'wss://broker.emqx.io:8084/mqtt', 'wss://test.mosquitto.org:8081/mqtt'];
+const topic = (code: string, box: 'host' | 'guest') => `runefall-duel/v1/${code}/${box}`;
+const newId = () => Math.random().toString(36).slice(2, 10);
+
+interface Relay {
+  send(m: NetMsg): void;
+  close(): void;
+}
+
+/** Listens on `inbox`, publishes to `outbox`. Tries the brokers in turn until one answers. */
+function relay(
+  code: string,
+  inbox: 'host' | 'guest',
+  onMsg: (m: NetMsg, from: string) => void,
+  onReady?: () => void,
+): Relay {
+  const me = newId();
+  const outbox = inbox === 'host' ? 'guest' : 'host';
+  let client: MqttClient | null = null;
+  let closed = false;
+  let ready = false;
+  const queue: NetMsg[] = [];
+  const pack = (m: NetMsg) => JSON.stringify({ from: me, m });
+  // the MQTT library is only downloaded when the relay is actually needed
+  const lib = import('mqtt').then((x) => x.default);
+  const start = async (i: number) => {
+    if (closed) return;
+    const url = BROKERS[i % BROKERS.length];
+    const mqtt = await lib;
+    if (closed) return;
+    const c = mqtt.connect(url, {
+      clientId: `runefall_${me}_${i}`,
+      connectTimeout: 6000,
+      reconnectPeriod: 2000,
+      clean: true,
+      // tell the other side when this tab disappears without saying goodbye
+      will: { topic: topic(code, outbox), payload: pack({ k: 'bye' }), qos: 1, retain: false },
+    });
+    client = c;
+    let connected = false;
+    const giveUp = setTimeout(() => {
+      if (!connected && !closed) {
+        c.end(true);
+        void start(i + 1);
+      }
+    }, 7000);
+    c.on('connect', () => {
+      connected = true;
+      clearTimeout(giveUp);
+      c.subscribe(topic(code, inbox), { qos: 1 }, () => {
+        ready = true;
+        while (queue.length) c.publish(topic(code, outbox), pack(queue.shift()!), { qos: 1 });
+        onReady?.();
+      });
+    });
+    c.on('message', (_t, buf) => {
+      try {
+        const { from, m } = JSON.parse(buf.toString()) as { from: string; m: NetMsg };
+        if (from !== me) onMsg(m, from);
+      } catch {
+        /* not ours */
+      }
+    });
+  };
+  void start(0);
+  return {
+    send(m) {
+      if (ready && client) client.publish(topic(code, outbox), pack(m), { qos: 1 });
+      else queue.push(m);
+    },
+    close() {
+      if (closed) return;
+      if (ready && client) client.publish(topic(code, outbox), pack({ k: 'bye' }), { qos: 1 });
+      closed = true;
+      const c = client;
+      setTimeout(() => c?.end(true), 300);
+    },
+  };
+}
 
 export interface Link {
   send(m: NetMsg): void;
@@ -64,8 +150,35 @@ export function host(h: HostHandlers, wantedCode?: string): Link {
   let peer = new Peer(PREFIX + code, PEER_OPTS);
   let closed = false;
   let conn: DataConnection | null = null;
+  // which transport the current guest uses
+  let via: 'rtc' | 'relay' | null = null;
+  let relayGuest: string | null = null;
+  let rel: Relay | null = null;
+
+  const listenRelay = () => {
+    rel?.close();
+    rel = relay(code, 'host', (m, from) => {
+      if (m.k === 'hello') {
+        if (via === 'rtc' && conn?.open) return; // already playing over a direct link
+        via = 'relay';
+        relayGuest = from;
+        h.onGuest(m.name);
+      } else if (from !== relayGuest) return;
+      else if (m.k === 'bye') {
+        if (via === 'relay') {
+          via = null;
+          relayGuest = null;
+          h.onGuestLeft();
+        }
+      } else h.onMsg(m);
+    });
+  };
+
   const wire = () => {
-    peer.on('open', () => h.onOpen(code));
+    peer.on('open', () => {
+      listenRelay();
+      h.onOpen(code);
+    });
     peer.on('connection', (c) => {
       if (conn && conn.open) {
         c.on('open', () => c.close());
@@ -74,12 +187,17 @@ export function host(h: HostHandlers, wantedCode?: string): Link {
       conn = c;
       c.on('data', (d) => {
         const m = d as NetMsg;
-        if (m.k === 'hello') h.onGuest(m.name);
-        else h.onMsg(m);
+        if (m.k === 'hello') {
+          via = 'rtc';
+          h.onGuest(m.name);
+        } else h.onMsg(m);
       });
       c.on('close', () => {
         if (conn === c) conn = null;
-        h.onGuestLeft();
+        if (via === 'rtc') {
+          via = null;
+          h.onGuestLeft();
+        }
       });
     });
     peer.on('error', (e) => {
@@ -89,6 +207,8 @@ export function host(h: HostHandlers, wantedCode?: string): Link {
         code = makeCode();
         peer = new Peer(PREFIX + code, PEER_OPTS);
         wire();
+      } else if (e.type === 'peer-unavailable' || e.type === 'network' || e.type === 'disconnected') {
+        // broker hiccups: the room still works over the relay
       } else h.onError(describe(e.type, e.message));
     });
     peer.on('disconnected', () => {
@@ -98,10 +218,12 @@ export function host(h: HostHandlers, wantedCode?: string): Link {
   wire();
   return {
     send(m) {
-      if (conn?.open) conn.send(m);
+      if (via === 'rtc' && conn?.open) conn.send(m);
+      else if (via === 'relay') rel?.send(m);
     },
     close() {
       closed = true;
+      rel?.close();
       peer.destroy();
     },
   };
@@ -134,48 +256,89 @@ export interface GuestHandlers {
 }
 
 export function join(code: string, name: string, h: GuestHandlers): Link {
+  code = normalizeCode(code);
   const peer = new Peer(PEER_OPTS);
   let conn: DataConnection | null = null;
-  let opened = false;
-  // a link that never opens usually means the two networks can't reach each other
-  const timer = setTimeout(() => {
-    if (!opened && !peer.destroyed)
-      h.onError(
-        'Кімнату знайдено, але браузери не можуть зʼєднатися напряму (так буває, коли ви в різних мережах, напр. мобільний інтернет). Спробуйте обоє підключитися до однієї Wi-Fi мережі.',
-      );
-  }, 20000);
+  let via: 'rtc' | 'relay' | null = null;
+  let rel: Relay | null = null;
+  let done = false;
+  let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
+
+  // Direct link failed or is too slow: go through the relay instead.
+  const useRelay = () => {
+    if (via || done) return;
+    clearTimeout(fallbackTimer);
+    via = 'relay';
+    try {
+      conn?.close();
+    } catch {
+      /* ignore */
+    }
+    peer.destroy();
+    h.onStatus?.('Напряму не вийшло, підключаюсь через сервер…');
+    let opened = false;
+    const noAnswer = setTimeout(() => {
+      if (!opened && !done) h.onError('Господар не відповідає. Перевір, що він ще на екрані з кодом, і спробуй ще раз.');
+    }, 15000);
+    rel = relay(code, 'guest', (m) => {
+      if (m.k === 'bye') return h.onClose();
+      if (!opened) {
+        opened = true;
+        clearTimeout(noAnswer);
+        h.onOpen();
+      }
+      h.onMsg(m);
+    });
+    rel.send({ k: 'hello', name });
+  };
+
   peer.on('open', () => {
     h.onStatus?.('Шукаю кімнату…');
-    conn = peer.connect(PREFIX + normalizeCode(code), { reliable: true });
+    conn = peer.connect(PREFIX + code, { reliable: true });
     conn.on('open', () => {
-      opened = true;
-      clearTimeout(timer);
+      if (via) return;
+      via = 'rtc';
+      clearTimeout(fallbackTimer);
       conn!.send({ k: 'hello', name } satisfies NetMsg);
       h.onOpen();
     });
-    conn.on('data', (d) => h.onMsg(d as NetMsg));
-    conn.on('close', () => h.onClose());
-    conn.on('error', (e) => h.onError(describe('webrtc', String(e))));
-    // ICE progress: lets the lobby say what is happening
+    conn.on('data', (d) => {
+      if (via === 'rtc') h.onMsg(d as NetMsg);
+    });
+    conn.on('close', () => {
+      if (via === 'rtc') h.onClose();
+    });
+    conn.on('error', () => useRelay());
     const pc = (conn as unknown as { peerConnection?: RTCPeerConnection }).peerConnection;
     pc?.addEventListener('iceconnectionstatechange', () => {
-      if (pc.iceConnectionState === 'checking') h.onStatus?.('Кімнату знайдено, зʼєдную браузери…');
-      if (pc.iceConnectionState === 'failed') {
-        clearTimeout(timer);
-        h.onError(describe('webrtc', ''));
-      }
+      if (pc.iceConnectionState === 'checking' && !via) h.onStatus?.('Кімнату знайдено, зʼєдную браузери…');
+      if (pc.iceConnectionState === 'failed') useRelay();
     });
+    // a direct link normally opens in a second or two
+    clearTimeout(fallbackTimer);
+    fallbackTimer = setTimeout(useRelay, 6000);
   });
   peer.on('error', (e) => {
-    clearTimeout(timer);
-    h.onError(describe(e.type, e.message));
+    if (via === 'relay') return;
+    if (e.type === 'peer-unavailable') {
+      clearTimeout(fallbackTimer);
+      done = true;
+      h.onError(describe(e.type, e.message));
+    } else useRelay(); // broker or WebRTC trouble: the relay may still work
   });
+  // the PeerJS broker itself may be unreachable
+  fallbackTimer = setTimeout(useRelay, 8000);
+  // ?relay in the address skips the direct attempt (handy for testing)
+  if (new URLSearchParams(location.search).has('relay')) useRelay();
   return {
     send(m) {
-      if (conn?.open) conn.send(m);
+      if (via === 'rtc' && conn?.open) conn.send(m);
+      else if (via === 'relay') rel?.send(m);
     },
     close() {
-      clearTimeout(timer);
+      done = true;
+      clearTimeout(fallbackTimer);
+      rel?.close();
       peer.destroy();
     },
   };

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FaceKind, MAX_HP, POWERS, PowerId, ROLLS_PER_ROUND } from '../engine/data';
 import { Action, GameState, Pick, ResolveEvent, Seat, face, other } from '../engine/engine';
-import { Mark, Scene3D, SyncInfo } from '../three/Scene3D';
+import { Focus, Insets, Mark, Scene3D, SyncInfo } from '../three/Scene3D';
 import { simulateRoll } from '../three/physics';
 import { TokenGlyph } from './icons';
 import { FavorCard } from './parts';
@@ -357,6 +357,36 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote }: Props
     scene.current?.setView(view);
   }, [view]);
 
+  // Camera framing: zoom in on the bowl while someone is rolling, on the kept dice
+  // while a rune is being chosen, and show the whole table otherwise.
+  const pickerEl = useRef<HTMLDivElement>(null);
+  const rolling = state.phase === 'roll' && (turnP.hasRolled || rollBusy);
+  const framingRows = state.phase === 'favor' && pickerSeat !== null && pickerOpen;
+  useEffect(() => {
+    const sc = scene.current;
+    if (!sc) return;
+    if (rolling) return sc.setFocus({ kind: 'bowl', seat: state.turn });
+    if (!framingRows) return sc.setFocus({ kind: 'all' });
+    const apply = () => {
+      const el = pickerEl.current;
+      const host = hostEl.current;
+      if (!el || !host) return;
+      const r = el.getBoundingClientRect();
+      const b = host.getBoundingClientRect();
+      const hud: Partial<Insets> = {};
+      // bottom sheet on phones, side panel on wider screens
+      if (r.width > b.width * 0.8) hud.bottom = Math.max(0, b.bottom - r.top) + 6;
+      else hud.left = Math.max(0, r.right - b.left) + 10;
+      if (hud.left !== undefined) hud.right = 20;
+      const f: Focus = { kind: 'rows' };
+      sc.setFocus(f, hud);
+    };
+    apply();
+    const obs = new ResizeObserver(apply);
+    if (pickerEl.current) obs.observe(pickerEl.current);
+    return () => obs.disconnect();
+  }, [rolling, framingRows, state.turn]);
+
   // ---------- HUD ----------
   const renderPlate = (s: Seat, pos: 'top' | 'bottom') => {
     const p = state.players[s];
@@ -523,7 +553,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote }: Props
       )}
 
       {pickerSeat !== null && pickerP && pickerOpen && (
-        <div className="picker">
+        <div className="picker" ref={pickerEl}>
           <button className="picker-hide" title="Подивитись на стіл" onClick={() => setPickerOpen(false)}>
             ▾
           </button>

@@ -25,7 +25,7 @@ interface Layout {
   row: { z: number; x0: number; step: number };
   gems: { x: number; z: number; cols: number; d: number };
   tokens: { x: number; z: number; cols: number; d: number };
-  tablets: { x: number; z: number; dx: number };
+  tablets: { x: number; z: number; dx: number; dz: number };
   cam: { y: number; z: number; fov: number; look: number };
 }
 
@@ -34,17 +34,39 @@ const WIDE: Layout = {
   row: { z: 0.72, x0: -1.75, step: 0.7 },
   gems: { x: -4.3, z: 2.7, cols: 5, d: 0.42 },
   tokens: { x: 3.55, z: 1.55, cols: 4, d: 0.46 },
-  tablets: { x: 3.55, z: 2.95, dx: 0.98 },
+  tablets: { x: 3.55, z: 2.95, dx: 0.98, dz: 0 },
   cam: { y: 10.4, z: 7.4, fov: 40, look: 0.45 },
 };
+// Phones: gems and tokens on the left, the bowl in the middle, rune tablets in a column on the right,
+// so the table is about as wide as a phone screen is.
 const TALL: Layout = {
-  bowl: [0.8, 3.0],
-  row: { z: 0.72, x0: -1.6, step: 0.64 },
-  gems: { x: -1.75, z: 3.05, cols: 3, d: 0.4 },
-  tokens: { x: -1.75, z: 1.55, cols: 3, d: 0.44 },
-  tablets: { x: 0.2, z: 5.0, dx: 0.98 },
+  bowl: [0.12, 2.65],
+  row: { z: 0.62, x0: -1.6, step: 0.64 },
+  gems: { x: -2.42, z: 2.55, cols: 3, d: 0.4 },
+  tokens: { x: -2.45, z: 4.4, cols: 3, d: 0.44 },
+  tablets: { x: 2.38, z: 2.75, dx: 0, dz: 1.3 },
   cam: { y: 17.5, z: 6.2, fov: 42, look: 0.5 },
 };
+
+/** Seat-0 table extents for a layout: x range and how far from the centre line it reaches. */
+function extent(l: Layout) {
+  const R = BOWL_INNER_R + 0.3;
+  const xs = [l.bowl[0] - R, l.bowl[0] + R, l.row.x0 - 0.3, l.row.x0 + 5 * l.row.step + 0.3];
+  xs.push(l.gems.x - (l.gems.cols / 2) * l.gems.d - 0.1, l.gems.x + (l.gems.cols / 2) * l.gems.d + 0.1);
+  xs.push(l.tokens.x - (l.tokens.cols / 2) * l.tokens.d, l.tokens.x + (l.tokens.cols / 2) * l.tokens.d);
+  xs.push(l.tablets.x - l.tablets.dx - 0.45, l.tablets.x + l.tablets.dx + 0.45);
+  const zs = [l.bowl[1] + R, l.gems.z + 1.1, l.tokens.z + 0.3, l.tablets.z + l.tablets.dz + 0.65];
+  return { x0: Math.min(...xs), x1: Math.max(...xs), z1: Math.max(...zs) };
+}
+
+export type Focus = { kind: 'all' } | { kind: 'bowl'; seat: Seat } | { kind: 'rows' };
+/** Screen space (px) covered by the HUD, which the framed part of the table should avoid. */
+export interface Insets {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+}
 
 const UP = new THREE.Vector3(0, 1, 0);
 /** Light positions for the seat-0 view; they rotate with the camera. */
@@ -446,7 +468,7 @@ export class Scene3D {
         const m = this.tablets.get(`${s}:${id}`);
         if (!m) return;
         const tl = this.layout.tablets;
-        m.userData.home = this.P(s, tl.x + (k - 1) * tl.dx, 0.03, tl.z);
+        m.userData.home = this.P(s, tl.x + (k - 1) * tl.dx, 0.03, tl.z + (k - 1) * tl.dz);
         m.position.copy(m.userData.home);
         m.quaternion.copy(this.yaw(s)).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0)));
         m.userData.homeQ = m.quaternion.clone();
@@ -486,25 +508,153 @@ export class Scene3D {
       if (this.state) this.sync(this.state, this.lastInfo!, true);
     }
     this.camera.aspect = aspect;
-    // pull back on narrow screens so the whole table fits
-    const ref = next === WIDE ? 16 / 9 : 9 / 19;
-    this.zoom = Math.max(1, ref / aspect) * (next === WIDE ? 1 : 1.1);
     this.camera.fov = next.cam.fov;
-    // phones: lift the table so the controls fit underneath it
-    if (next === TALL) this.camera.setViewOffset(w, h, 0, h * 0.065, w, h);
-    else this.camera.clearViewOffset();
     this.camera.updateProjectionMatrix();
+    this.fitCache.clear();
     this.placeStatics();
   }
-  private zoom = 1;
 
-  private updateCamera() {
+  // ---------- camera framing ----------
+  // The camera always looks down the same slope; what changes is the point it looks at,
+  // how far back it stands and a screen-space shift (view offset) that keeps the framed
+  // part of the table clear of the HUD. Current values glide toward the target every frame.
+
+  private focus: Focus = { kind: 'all' };
+  private hud: Partial<Insets> = {};
+  private cam = { look: new THREE.Vector3(), dist: 0, offX: 0, offY: 0 };
+  private fitCache = new Map<string, { look: THREE.Vector3; dist: number; offX: number; offY: number }>();
+  private fitCam = new THREE.PerspectiveCamera();
+
+  /** What the camera should frame. `hud` overrides the default HUD insets (e.g. an open panel). */
+  setFocus(focus: Focus, hud: Partial<Insets> = {}) {
+    this.focus = focus;
+    this.hud = hud;
+  }
+
+  private insets(): Insets {
+    const w = this.host.clientWidth || 1;
+    const base: Insets =
+      this.layout === TALL
+        ? { top: 64, right: 6, bottom: 212, left: 6 }
+        : { top: 20, right: Math.round(w * 0.4), bottom: 20, left: Math.round(w * 0.04) };
+    return { ...base, ...this.hud };
+  }
+
+  /** Seat-0 style box [x0, x1, z0, z1, top] in world coordinates for the current focus. */
+  private focusBox(): number[][] {
+    const l = this.layout;
+    const pts: THREE.Vector3[] = [];
+    const box = (seat: Seat, x0: number, x1: number, z0: number, z1: number, y1: number) => {
+      for (const x of [x0, x1]) for (const z of [z0, z1]) for (const y of [0, y1]) pts.push(this.P(seat, x, y, z));
+    };
+    const R = BOWL_INNER_R + 0.32;
+    const r = l.row;
+    const rowX0 = r.x0 - 0.3;
+    const rowX1 = r.x0 + 5 * r.step + 0.3;
+    if (this.focus.kind === 'bowl') {
+      const [bx, bz] = l.bowl;
+      box(this.focus.seat, Math.min(bx - R, rowX0), Math.max(bx + R, rowX1), r.z - 0.3, bz + R, 0.62);
+    } else if (this.focus.kind === 'rows') {
+      box(0, rowX0, rowX1, -(r.z + 0.3), r.z + 0.3, 0.45);
+    } else {
+      const e = extent(l);
+      box(0, e.x0, e.x1, -e.z1, e.z1, 0.62);
+      box(1, e.x0, e.x1, -e.z1, e.z1, 0.62);
+    }
+    return pts.map((p) => [p.x, p.y, p.z]);
+  }
+
+  private frame() {
+    const w = this.host.clientWidth || 1;
+    const h = this.host.clientHeight || 1;
     const c = this.layout.cam;
-    const dist = new THREE.Vector3(0, c.y, c.z).multiplyScalar(this.zoom);
-    dist.applyAxisAngle(UP, this.azimuth);
-    this.camera.position.copy(dist);
-    const look = new THREE.Vector3(0, 0, c.look).applyAxisAngle(UP, this.azimuth);
-    this.camera.lookAt(look);
+    const dir = new THREE.Vector3(0, c.y, c.z).normalize().applyAxisAngle(UP, this.azimuth);
+    // desktop overview: the hand-tuned camera
+    if (this.layout === WIDE && this.focus.kind === 'all') {
+      const zoom = Math.max(1, 16 / 9 / (w / h));
+      return {
+        look: new THREE.Vector3(0, 0, c.look).applyAxisAngle(UP, this.azimuth),
+        dist: Math.hypot(c.y, c.z) * zoom,
+        offX: 0,
+        offY: 0,
+      };
+    }
+    const ins = this.insets();
+    const key = `${JSON.stringify(this.focus)}|${JSON.stringify(ins)}|${this.azimuth.toFixed(3)}|${w}x${h}`;
+    const hit = this.fitCache.get(key);
+    if (hit) return hit;
+
+    const pts = this.focusBox().map((p) => new THREE.Vector3(p[0], p[1], p[2]));
+    const look = new THREE.Vector3();
+    for (const p of pts) look.add(p);
+    look.divideScalar(pts.length).setY(0);
+    const fc = this.fitCam;
+    fc.fov = c.fov;
+    fc.aspect = w / h;
+    fc.updateProjectionMatrix();
+    const span = (dist: number) => {
+      fc.position.copy(look).addScaledVector(dir, dist);
+      fc.lookAt(look);
+      fc.updateMatrixWorld();
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+      const v = new THREE.Vector3();
+      for (const p of pts) {
+        v.copy(p).project(fc);
+        x0 = Math.min(x0, v.x);
+        x1 = Math.max(x1, v.x);
+        y0 = Math.min(y0, v.y);
+        y1 = Math.max(y1, v.y);
+      }
+      return { x0, x1, y0, y1 };
+    };
+    // the room left between the HUD, in normalised device units
+    const hx = Math.max(0.2, (w - ins.left - ins.right) / w) * 2 * 0.96;
+    const hy = Math.max(0.2, (h - ins.top - ins.bottom) / h) * 2 * 0.96;
+    let lo = 2;
+    let hi = 90;
+    for (let i = 0; i < 22; i++) {
+      const mid = (lo + hi) / 2;
+      const s = span(mid);
+      if (s.x1 - s.x0 <= hx && s.y1 - s.y0 <= hy) hi = mid;
+      else lo = mid;
+    }
+    // big screens: a gentle zoom is enough, the dice are already large there
+    if (this.layout === WIDE) hi = Math.max(hi, Math.hypot(c.y, c.z) * Math.max(1, 16 / 9 / (w / h)) * 0.68);
+    const s = span(hi);
+    // shift the picture so the framed box sits in the middle of the free area
+    const cx = (ins.left + w - ins.right) / 2;
+    const cy = (ins.top + h - ins.bottom) / 2;
+    const res = {
+      look,
+      dist: hi,
+      offX: w / 2 - cx + ((s.x0 + s.x1) / 2) * (w / 2),
+      offY: h / 2 - cy - ((s.y0 + s.y1) / 2) * (h / 2),
+    };
+    if (this.fitCache.size > 64) this.fitCache.clear();
+    this.fitCache.set(key, res);
+    return res;
+  }
+
+  private updateCamera(dt: number, snap = false) {
+    const t = this.frame();
+    const k = snap || this.cam.dist === 0 ? 1 : 1 - Math.exp(-dt * 3.2);
+    this.cam.look.lerp(t.look, k);
+    this.cam.dist += (t.dist - this.cam.dist) * k;
+    this.cam.offX += (t.offX - this.cam.offX) * k;
+    this.cam.offY += (t.offY - this.cam.offY) * k;
+
+    const c = this.layout.cam;
+    const dir = new THREE.Vector3(0, c.y, c.z).normalize().applyAxisAngle(UP, this.azimuth);
+    this.camera.position.copy(this.cam.look).addScaledVector(dir, this.cam.dist);
+    this.camera.lookAt(this.cam.look);
+    const w = this.host.clientWidth || 1;
+    const h = this.host.clientHeight || 1;
+    if (Math.abs(this.cam.offX) > 0.5 || Math.abs(this.cam.offY) > 0.5) this.camera.setViewOffset(w, h, this.cam.offX, this.cam.offY, w, h);
+    else this.camera.clearViewOffset();
+    this.camera.updateProjectionMatrix();
+    const fog = this.scene.fog as THREE.Fog;
+    fog.near = this.cam.dist * 0.95 + 4;
+    fog.far = this.cam.dist * 1.5 + 12;
     // the lights turn with the table view, so shadows always fall away from the player
     this.key.position.copy(KEY_POS).applyAxisAngle(UP, this.azimuth);
     this.fill.position.copy(FILL_POS).applyAxisAngle(UP, this.azimuth);
@@ -891,7 +1041,7 @@ export class Scene3D {
     });
     // firelight flicker
     this.fire.intensity = 8 + Math.sin(now * 0.011) * 1.2 + Math.sin(now * 0.027) * 0.8 + Math.random() * 0.6;
-    this.updateCamera();
+    this.updateCamera(dt);
     this.renderer.render(this.scene, this.camera);
   };
 
