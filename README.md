@@ -24,4 +24,9 @@ directly between the two browsers. Hotseat mode works fully offline.
 
 - `src/engine` – pure rules (`apply(state, action)`), dice and rune data, tests
 - `src/net` – PeerJS host/guest link; the host is authoritative and sends state to the guest
-- `src/ui` – board, CSS 3D dice, effects, procedural sounds
+- `src/three` – the 3D table (three.js): dice physics (cannon-es), bowls, emerald gems, gold token stacks, rune tablets, battle animations
+- `src/ui` – HUD and screens over the 3D table, cards, procedural sounds
+
+Dice are thrown with real physics: the rolling player's browser simulates the throw, the face that ends on top is the
+result, and dice that land cocked or stacked get flipped again. The recorded throw is sent with the action, so both
+players see the same roll. In hotseat the table turns to whoever is acting; online each player keeps their own side.

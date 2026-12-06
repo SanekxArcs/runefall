@@ -20,6 +20,17 @@ export interface Die {
   selected: boolean;
   /** Increments on each roll so the UI can replay the tumble. */
   rollId: number;
+  /** Resting pose in the bowl (bowl-local x,y,z,qx,qy,qz,qw) from the physics roll. */
+  pose?: number[];
+}
+
+/** Recorded physics roll, replayed by every client. */
+export interface RollAnim {
+  id: string;
+  seat: 0 | 1;
+  dice: number[];
+  frames: number[][];
+  fps: number;
 }
 
 export interface Pick {
@@ -97,13 +108,14 @@ export interface GameState {
   shattered: [number[], number[]];
   winner: Seat | 'draw' | null;
   coinResult: Seat | null;
+  rollAnim: RollAnim | null;
   seq: number;
 }
 
 export type Action =
   | { type: 'draft'; by: Seat; powers: PowerId[] }
   | { type: 'coinDone'; by: Seat }
-  | { type: 'roll'; by: Seat }
+  | { type: 'roll'; by: Seat; result?: { faces: number[]; poses: number[][] }; anim?: RollAnim }
   | { type: 'toggle'; by: Seat; die: number }
   | { type: 'endTurn'; by: Seat }
   | { type: 'pick'; by: Seat; pick: Pick | null }
@@ -139,6 +151,7 @@ export function newGame(names: [string, string]): GameState {
     shattered: [[], []],
     winner: null,
     coinResult: null,
+    rollAnim: null,
     seq: 0,
   };
 }
@@ -158,6 +171,7 @@ export type Rng = () => number;
 export function apply(prev: GameState, action: Action, rng: Rng = Math.random): GameState {
   let a = action;
   const s = clone(prev);
+  if (a.type !== 'roll') s.rollAnim = null;
   const me = s.players[a.by];
   switch (a.type) {
     case 'rename': {
@@ -185,14 +199,24 @@ export function apply(prev: GameState, action: Action, rng: Rng = Math.random): 
     }
     case 'roll': {
       if (s.phase !== 'roll' || s.turn !== a.by || me.hasRolled) return prev;
+      const free = me.dice.map((d, i) => (d.kept ? -1 : i)).filter((i) => i >= 0);
+      const r = a.result;
+      const valid =
+        !!r &&
+        r.faces.length === free.length &&
+        r.poses.length === free.length &&
+        r.faces.every((f) => Number.isInteger(f) && f >= 0 && f < 6) &&
+        r.poses.every((p) => Array.isArray(p) && p.length === 7 && p.every((n) => Number.isFinite(n)));
       me.rolls += 1;
       me.hasRolled = true;
-      me.dice.forEach((d, i) => {
-        if (d.kept) return;
-        d.face = Math.floor(rng() * DICE[i].length);
+      free.forEach((i, k) => {
+        const d = me.dice[i];
+        d.face = valid ? r!.faces[k] : Math.floor(rng() * DICE[i].length);
+        d.pose = valid ? r!.poses[k] : undefined;
         d.selected = false;
         d.rollId += 1;
       });
+      s.rollAnim = valid && a.anim && a.anim.dice.length === free.length ? { ...a.anim, seat: a.by } : null;
       if (me.rolls >= ROLLS_PER_ROUND) {
         me.dice.forEach((d) => {
           d.selected = !d.kept;

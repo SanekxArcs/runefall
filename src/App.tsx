@@ -1,4 +1,4 @@
-import { ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { Action, GameState, Seat, apply, newGame, redactFor } from './engine/engine';
 import { Link, NetMsg, host, join } from './net/net';
 import { Board } from './ui/Board';
@@ -7,24 +7,8 @@ import { isMuted, setMuted } from './ui/sound';
 
 type Mode = 'menu' | 'local' | 'host' | 'guest';
 
-const W = 1180;
-const H = 880;
-
 function Stage({ children }: { children: ReactNode }) {
-  const [scale, setScale] = useState(1);
-  useLayoutEffect(() => {
-    const fit = () => setScale(Math.min(window.innerWidth / W, window.innerHeight / H));
-    fit();
-    window.addEventListener('resize', fit);
-    return () => window.removeEventListener('resize', fit);
-  }, []);
-  return (
-    <div className="stage-wrap">
-      <div className="stage" style={{ width: W, height: H, transform: `translate(-50%,-50%) scale(${scale})` }}>
-        {children}
-      </div>
-    </div>
-  );
+  return <div className="stage">{children}</div>;
 }
 
 const load = (k: string, d: string) => {
