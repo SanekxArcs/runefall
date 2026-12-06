@@ -1,6 +1,6 @@
 import { ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { Action, GameState, Seat, apply, newGame, redactFor } from './engine/engine';
-import { Link, NetMsg, host, join } from './net/net';
+import { CODE_LEN, Link, NetMsg, host, join, normalizeCode } from './net/net';
 import { Board } from './ui/Board';
 import { Coin, Draft, GameOver, Rules } from './ui/Screens';
 import { isMuted, setMuted } from './ui/sound';
@@ -38,7 +38,7 @@ export default function App() {
   const [muted, setMute] = useState(isMuted());
   const [name1, setName1] = useState(load('rf-name1', 'Гравець 1'));
   const [name2, setName2] = useState(load('rf-name2', 'Гравець 2'));
-  const [joinCode, setJoinCode] = useState(() => new URLSearchParams(location.search).get('join') ?? '');
+  const [joinCode, setJoinCode] = useState(() => normalizeCode(new URLSearchParams(location.search).get('join') ?? ''));
 
   useEffect(() => save('rf-name1', name1), [name1]);
   useEffect(() => save('rf-name2', name2), [name2]);
@@ -114,13 +114,14 @@ export default function App() {
   };
 
   const startJoin = () => {
-    const c = joinCode.trim().toUpperCase();
-    if (!c) return;
+    const c = normalizeCode(joinCode);
+    if (c.length < CODE_LEN) return;
     setMode('guest');
     setError('');
     setNet('Підключаюсь…');
     link.current = join(c, name1 || 'Гість', {
       onOpen: () => setNet(''),
+      onStatus: (t) => setNet(t),
       onMsg: (m) => {
         if (m.k === 'state') {
           gameRef.current = m.state;
@@ -196,11 +197,13 @@ export default function App() {
                 className="code-input"
                 placeholder="КОД"
                 value={joinCode}
-                maxLength={5}
-                onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
+                inputMode="numeric"
+                autoComplete="off"
+                maxLength={8}
+                onChange={(e) => setJoinCode(normalizeCode(e.target.value).slice(0, CODE_LEN))}
                 onKeyDown={(e) => e.key === 'Enter' && startJoin()}
               />
-              <button className="btn" onClick={startJoin} disabled={joinCode.trim().length < 5}>
+              <button className="btn" onClick={startJoin} disabled={normalizeCode(joinCode).length < CODE_LEN}>
                 Приєднатись
               </button>
             </div>
@@ -233,7 +236,7 @@ export default function App() {
             <p className="waiting">{net || 'Відкриваю кімнату…'}</p>
           )
         ) : (
-          <p className="waiting">{net || 'Чекаю на гру від господаря…'}</p>
+          !error && <p className="waiting">{net || 'Чекаю на гру від господаря…'}</p>
         )}
         {error && <p className="error">{error}</p>}
         <button className="btn ghost" onClick={leave}>

@@ -105,6 +105,7 @@ export class CoinScene {
     // keep the coin a sensible size on narrow phones
     const pull = Math.max(1, 0.75 / this.camera.aspect);
     this.camera.position.set(0, 8.2 * pull, 5.6 * pull);
+    this.scene.fog = new THREE.Fog('#0b0806', 10 * pull, 22 * pull);
     this.camera.lookAt(0, 0.9, 0);
     this.camera.updateProjectionMatrix();
   }
