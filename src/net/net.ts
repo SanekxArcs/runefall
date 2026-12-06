@@ -277,13 +277,17 @@ export function join(code: string, name: string, h: GuestHandlers): Link {
     peer.destroy();
     h.onStatus?.('Напряму не вийшло, підключаюсь через сервер…');
     let opened = false;
+    // the host may not be listening yet: say hello again until it answers
+    const hello = setInterval(() => !opened && !done && rel?.send({ k: 'hello', name }), 2500);
     const noAnswer = setTimeout(() => {
+      clearInterval(hello);
       if (!opened && !done) h.onError('Господар не відповідає. Перевір, що він ще на екрані з кодом, і спробуй ще раз.');
-    }, 15000);
+    }, 20000);
     rel = relay(code, 'guest', (m) => {
       if (m.k === 'bye') return h.onClose();
       if (!opened) {
         opened = true;
+        clearInterval(hello);
         clearTimeout(noAnswer);
         h.onOpen();
       }
