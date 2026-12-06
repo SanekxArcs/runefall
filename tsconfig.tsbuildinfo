@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/main.tsx","./src/engine/data.ts","./src/engine/engine.test.ts","./src/engine/engine.ts","./src/net/net.ts","./src/ui/board.tsx","./src/ui/die3d.tsx","./src/ui/screens.tsx","./src/ui/fx.ts","./src/ui/icons.tsx","./src/ui/parts.tsx","./src/ui/sound.ts"],"version":"5.6.3"}
