@@ -18,10 +18,11 @@ export type Mark = 'attack' | 'block' | 'gold' | 'steal' | 'target' | 'pierce' |
 interface Props {
   index: number;
   die: Die;
-  x: string;
+  x: number;
   y: number;
   rot: number;
-  fromTop: boolean;
+  /** Top-left position a die would have at the bowl's centre, for the swirl. */
+  bowl: { x: number; y: number };
   selected: boolean;
   kept: boolean;
   clickable: boolean;
@@ -54,17 +55,24 @@ export function Die3D(p: Props) {
         { transform: `${final} rotateZ(8deg)`, offset: 0.85 },
         { transform: final },
       ],
-      { duration: 1050, delay, easing: 'cubic-bezier(.2,.7,.3,1)', fill: 'backwards' },
+      { duration: 1150, delay, easing: 'cubic-bezier(.2,.7,.3,1)', fill: 'backwards' },
     );
-    const dir = p.fromTop ? -1 : 1;
+    // Swirl around the bowl wall before settling.
+    const th = Math.random() * Math.PI * 2;
+    const spinDir = Math.random() < 0.5 ? 1 : -1;
+    const pt = (a: number, r: number) => {
+      const ang = th + spinDir * a;
+      return `${p.bowl.x + Math.cos(ang) * r - p.x}px, ${p.bowl.y + Math.sin(ang) * r - p.y}px`;
+    };
     pos.current?.animate(
       [
-        { transform: `translate(${(Math.random() - 0.5) * 200}px, ${dir * 260}px) rotate(${p.rot - 120}deg) scale(1.35)`, opacity: 0 },
-        { transform: `translate(0, ${dir * -18}px) rotate(${p.rot - 10}deg) scale(1.05)`, opacity: 1, offset: 0.55 },
-        { transform: `translate(0, ${dir * 6}px) rotate(${p.rot + 3}deg) scale(1)`, offset: 0.78 },
+        { transform: `translate(${pt(0, 88)}) rotate(${p.rot - 200}deg) scale(1.6)`, opacity: 0 },
+        { transform: `translate(${pt(1.6, 84)}) rotate(${p.rot - 120}deg) scale(1.1)`, opacity: 1, offset: 0.3 },
+        { transform: `translate(${pt(3.1, 80)}) rotate(${p.rot - 50}deg) scale(1)`, offset: 0.55 },
+        { transform: `translate(${pt(4.3, 60)}) rotate(${p.rot - 15}deg) scale(1)`, offset: 0.75 },
         { transform: `translate(0, 0) rotate(${p.rot}deg) scale(1)` },
       ],
-      { duration: 1050, delay, easing: 'cubic-bezier(.25,.8,.35,1)', fill: 'backwards' },
+      { duration: 1150, delay, easing: 'cubic-bezier(.3,.6,.35,1)', fill: 'backwards' },
     );
     const t = setTimeout(() => p.onLanded?.(), 900 + delay);
     return () => clearTimeout(t);

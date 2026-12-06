@@ -6,6 +6,7 @@ import {
   POWERS_PER_PLAYER,
   PowerId,
   ROLLS_PER_ROUND,
+  isPreCombat,
 } from './data';
 
 export type Seat = 0 | 1;
@@ -24,6 +25,8 @@ export interface Die {
 export interface Pick {
   power: PowerId;
   level: 0 | 1 | 2;
+  /** Health to sacrifice, for powers that ask for it. */
+  x?: number;
 }
 
 export interface PlayerState {
@@ -57,9 +60,11 @@ export type ResolveEvent = Snap &
         ok: boolean;
         cost: number;
         text: string;
-        /** Dice affected on the opponent's side (shatter). */
+        /** Dice banned on the opponent's side. */
         targets?: number[];
         amount?: number;
+        sacrificed?: number;
+        face?: FaceKind;
       }
     | {
         t: 'clash';
@@ -75,6 +80,7 @@ export type ResolveEvent = Snap &
         absorbed: number;
       }
     | { t: 'steal'; p: Seat; dice: number[]; amount: number }
+    | { t: 'effect'; p: Seat; power: PowerId; kind: 'heal' | 'tokens'; amount: number }
   );
 
 export type Phase = 'lobby' | 'draft' | 'coin' | 'roll' | 'favor' | 'resolve' | 'over';
@@ -149,7 +155,8 @@ const clone = (s: GameState): GameState => structuredClone(s);
 export type Rng = () => number;
 
 /** Apply an action. Returns the same object when the action is not allowed. */
-export function apply(prev: GameState, a: Action, rng: Rng = Math.random): GameState {
+export function apply(prev: GameState, action: Action, rng: Rng = Math.random): GameState {
+  let a = action;
   const s = clone(prev);
   const me = s.players[a.by];
   switch (a.type) {
@@ -219,6 +226,11 @@ export function apply(prev: GameState, a: Action, rng: Rng = Math.random): GameS
       if (a.pick) {
         if (!me.powers.includes(a.pick.power)) return prev;
         if (![0, 1, 2].includes(a.pick.level)) return prev;
+        if (POWERS[a.pick.power].sacrifice) {
+          const x = Math.floor(a.pick.x ?? 0);
+          if (x < 0 || x > me.hp - 1) return prev;
+          a = { ...a, pick: { ...a.pick, x } };
+        } else a = { ...a, pick: { power: a.pick.power, level: a.pick.level } };
       }
       me.pick = a.pick;
       me.pickDone = true;
@@ -300,14 +312,22 @@ function diceOfKind(s: GameState, seat: Seat, kind: FaceKind): number[] {
   return out;
 }
 
+const KINDS: FaceKind[] = ['axe', 'arrow', 'hand', 'helm', 'shield'];
+
 interface Mods {
-  extraAxe: number;
-  extraHelm: number;
-  extraShield: number;
+  extra: Record<FaceKind, number>;
+  axeMult: number;
+  arrowPerDie: number;
+  blockPerDie: number;
+  helmRemoved: number;
   pierce: number;
-  ward: number;
-  dealt: number;
+  watch: number;
+  wisdom: number;
+  grip: number;
+  vengeance: number;
   taken: number;
+  meleeDealt: number;
+  blocks: number;
 }
 
 export function resolveRound(s: GameState) {
@@ -317,27 +337,40 @@ export function resolveRound(s: GameState) {
   type DistOmit<T> = T extends unknown ? Omit<T, 'hp' | 'tokens'> : never;
   const push = (e: DistOmit<ResolveEvent>) => ev.push({ ...e, ...snap(s) } as ResolveEvent);
   const order: Seat[] = [s.first, other(s.first)];
-  const mods: [Mods, Mods] = [0, 1].map(() => ({
-    extraAxe: 0,
-    extraHelm: 0,
-    extraShield: 0,
+  const mods = [0, 1].map(() => ({
+    extra: { axe: 0, arrow: 0, helm: 0, shield: 0, hand: 0 },
+    axeMult: 1,
+    arrowPerDie: 0,
+    blockPerDie: 0,
+    helmRemoved: 0,
     pierce: 0,
-    ward: 0,
-    dealt: 0,
+    watch: 0,
+    wisdom: 0,
+    grip: 0,
+    vengeance: 0,
     taken: 0,
+    meleeDealt: 0,
+    blocks: 0,
   })) as [Mods, Mods];
+  const picks: [Pick | null, Pick | null] = [s.players[0].pick, s.players[1].pick];
 
+  const heal = (p: Seat, n: number) => {
+    const pl = s.players[p];
+    const h = Math.max(0, Math.min(n, MAX_HP - pl.hp));
+    pl.hp += h;
+    return h;
+  };
   const damage = (target: Seat, amount: number) => {
-    const m = mods[target];
-    const absorbed = Math.min(m.ward, amount);
-    m.ward -= absorbed;
-    const real = amount - absorbed;
     const pl = s.players[target];
-    const applied = Math.min(pl.hp, real);
-    pl.hp -= applied;
-    m.taken += real;
-    mods[other(target)].dealt += real;
-    return { real, absorbed };
+    const real = Math.min(pl.hp, amount);
+    pl.hp -= real;
+    mods[target].taken += amount;
+    return amount;
+  };
+  const burn = (target: Seat, n: number) => {
+    const real = Math.min(n, s.players[target].tokens);
+    s.players[target].tokens -= real;
+    return real;
   };
 
   // 1. Gilded faces grant tokens.
@@ -352,142 +385,206 @@ export function resolveRound(s: GameState) {
     }
   }
 
-  const powerEntries = (timing: 'pre' | 'post') =>
+  const entries = (pre: boolean) =>
     order
-      .map((p) => ({ p, pick: s.players[p].pick }))
-      .filter((x): x is { p: Seat; pick: Pick } => !!x.pick && POWERS[x.pick.power].timing === timing)
-      .sort((a, b) => POWERS[a.pick.power].priority - POWERS[b.pick.power].priority);
+      .filter((p) => picks[p] && isPreCombat(picks[p]!.power) === pre)
+      .sort((a, b) => POWERS[picks[a]!.power].priority - POWERS[picks[b]!.power].priority);
 
-  const tryPay = (p: Seat, pick: Pick) => {
+  const pay = (p: Seat): { v: number; cost: number; pick: Pick } | null => {
+    const pick = picks[p];
+    if (!pick) return null;
     const def = POWERS[pick.power];
     const cost = def.costs[pick.level];
     if (s.players[p].tokens < cost) {
-      push({
-        t: 'power',
-        p,
-        power: pick.power,
-        level: pick.level,
-        ok: false,
-        cost,
-        text: `${def.name} fails: not enough tokens (${cost} needed)`,
-      });
+      push({ t: 'power', p, power: pick.power, level: pick.level, ok: false, cost, text: `${def.name}: not enough tokens` });
       return null;
     }
     s.players[p].tokens -= cost;
-    return { def, cost, v: def.values[pick.level] };
+    const o = other(p);
+    if (mods[o].vengeance) {
+      const h = heal(o, cost * mods[o].vengeance);
+      if (h) push({ t: 'effect', p: o, power: 'vengeance', kind: 'heal', amount: h });
+    }
+    return { v: def.values[pick.level], cost, pick };
   };
 
-  // 2. Pre-combat powers.
-  for (const { p, pick } of powerEntries('pre')) {
-    const paid = tryPay(p, pick);
-    if (!paid) continue;
-    const { def, cost, v } = paid;
+  const applyPower = (p: Seat) => {
+    const paid = pay(p);
+    if (!paid) return;
+    const { v, cost, pick } = paid;
     const o = other(p);
+    const m = mods[p];
     const base = { t: 'power' as const, p, power: pick.power, level: pick.level, ok: true, cost };
     switch (pick.power) {
-      case 'shatter': {
-        const targets = [...diceOfKind(s, o, 'axe'), ...diceOfKind(s, o, 'arrow')].slice(0, v);
+      case 'thief': {
+        const op = picks[o];
+        if (!op) {
+          push({ ...base, amount: 0, text: 'nothing to steal' });
+          break;
+        }
+        const lvl = op.level - v;
+        picks[o] = lvl < 0 ? null : { ...op, level: lvl as 0 | 1 | 2 };
+        push({ ...base, amount: lvl < 0 ? -1 : lvl + 1, text: lvl < 0 ? 'cancelled' : `level ${lvl + 1}` });
+        break;
+      }
+      case 'vengeance':
+        m.vengeance = v;
+        push({ ...base, text: 'vengeance' });
+        break;
+      case 'trick': {
+        const pool = KINDS.flatMap((k) => diceOfKind(s, o, k));
+        const targets = pool.slice(0, v);
         s.shattered[o].push(...targets);
-        push({
-          ...base,
-          targets,
-          text: targets.length ? `${def.name} shatters ${targets.length} enemy ${targets.length > 1 ? 'dice' : 'die'}` : `${def.name} finds nothing to shatter`,
-        });
+        push({ ...base, targets, amount: targets.length, text: 'ban' });
         break;
       }
-      case 'serpent': {
-        const amount = Math.min(v, s.players[o].tokens);
-        s.players[o].tokens -= amount;
-        s.players[p].tokens += amount;
-        push({ ...base, amount, text: `${def.name} steals ${amount} token${amount === 1 ? '' : 's'}` });
+      case 'doom': {
+        const n = burn(o, v * diceOfKind(s, p, 'arrow').length);
+        push({ ...base, amount: n, text: 'burn' });
         break;
       }
-      case 'ironoath':
-        mods[p].extraHelm += v;
-        mods[p].extraShield += v;
-        push({ ...base, amount: v, text: `${def.name}: +${v} helm, +${v} shield` });
+      case 'bloodpledge': {
+        const x = Math.min(pick.x ?? 0, s.players[p].hp - 1);
+        s.players[p].hp -= Math.max(0, x);
+        const n = burn(o, v * Math.max(0, x));
+        push({ ...base, amount: n, sacrificed: x, text: 'pledge' });
         break;
-      case 'berserk':
-        mods[p].extraAxe += v;
-        push({ ...base, amount: v, text: `${def.name}: +${v} axes` });
+      }
+      case 'plenty': {
+        let best: FaceKind = 'axe';
+        let bestN = -1;
+        for (const k of KINDS) {
+          const n = diceOfKind(s, p, k).length;
+          if (n > bestN) {
+            best = k;
+            bestN = n;
+          }
+        }
+        m.extra[best] += v;
+        push({ ...base, amount: v, face: best, text: 'plenty' });
         break;
-      case 'volley':
-        mods[p].pierce += v;
-        push({ ...base, amount: v, text: `${def.name}: ${v} arrows pierce shields` });
+      }
+      case 'skald': {
+        const n = v * diceOfKind(s, p, 'hand').length;
+        s.players[p].tokens += n;
+        push({ ...base, amount: n, text: 'skald' });
         break;
-      case 'frostward':
-        mods[p].ward += v;
-        push({ ...base, amount: v, text: `${def.name}: absorbs up to ${v} damage` });
+      }
+      case 'watch':
+        m.watch = v;
+        push({ ...base, text: 'watch' });
         break;
+      case 'wisdom':
+        m.wisdom = v;
+        push({ ...base, text: 'wisdom' });
+        break;
+      case 'might':
+        mods[o].helmRemoved += v;
+        push({ ...base, amount: v, text: 'might' });
+        break;
+      case 'fury':
+        m.axeMult = v;
+        push({ ...base, text: 'fury' });
+        break;
+      case 'grip':
+        m.grip = v;
+        push({ ...base, text: 'grip' });
+        break;
+      case 'hunt':
+        m.arrowPerDie = v;
+        push({ ...base, text: 'hunt' });
+        break;
+      case 'unbroken':
+        m.blockPerDie = v;
+        push({ ...base, text: 'unbroken' });
+        break;
+      case 'aim':
+        m.pierce = v;
+        push({ ...base, amount: v, text: 'aim' });
+        break;
+      case 'thunder': {
+        const d = damage(o, v);
+        push({ ...base, amount: d, text: 'thunder' });
+        break;
+      }
+      case 'apple': {
+        const h = heal(p, v);
+        push({ ...base, amount: h, text: 'apple' });
+        break;
+      }
+      case 'offering': {
+        const x = Math.min(pick.x ?? 0, s.players[p].hp - 1);
+        s.players[p].hp -= Math.max(0, x);
+        const n = v * Math.max(0, x);
+        s.players[p].tokens += n;
+        push({ ...base, amount: n, sacrificed: x, text: 'offering' });
+        break;
+      }
     }
-  }
+  };
 
-  // 3. Combat: melee then ranged, first player strikes first.
+  // 2. Pre-combat powers by priority.
+  for (const p of entries(true)) applyPower(p);
+
+  // 3. Combat: axes against helms, then arrows against shields.
   for (const kind of ['melee', 'ranged'] as const) {
     for (const p of order) {
       const o = other(p);
       const hitDice = diceOfKind(s, p, kind === 'melee' ? 'axe' : 'arrow');
       const blockDice = diceOfKind(s, o, kind === 'melee' ? 'helm' : 'shield');
-      const extraHits = kind === 'melee' ? mods[p].extraAxe : 0;
-      const extraBlocks = kind === 'melee' ? mods[o].extraHelm : mods[o].extraShield;
-      const hits = hitDice.length + extraHits;
+      let hits: number;
+      if (kind === 'melee') hits = Math.ceil((hitDice.length + mods[p].extra.axe) * mods[p].axeMult);
+      else hits = hitDice.length * (1 + mods[p].arrowPerDie) + mods[p].extra.arrow;
       if (hits === 0) continue;
+      const extraHits = hits - hitDice.length;
+      let blocks =
+        blockDice.length * (1 + mods[o].blockPerDie) + mods[o].extra[kind === 'melee' ? 'helm' : 'shield'];
+      if (kind === 'melee') blocks = Math.max(0, blocks - mods[o].helmRemoved);
       const pierced = kind === 'ranged' ? Math.min(mods[p].pierce, hits) : 0;
-      const blockable = hits - pierced;
-      const blocked = Math.min(blockable, blockDice.length + extraBlocks);
-      const raw = hits - blocked;
-      const { real, absorbed } = damage(o, raw);
-      push({ t: 'clash', kind, p, hitDice, extraHits, blockDice, extraBlocks, pierced, blocked, dmg: real, absorbed });
+      const blocked = Math.min(hits - pierced, blocks);
+      const dmg = damage(o, hits - blocked);
+      mods[o].blocks += blocked;
+      if (kind === 'melee') mods[p].meleeDealt += dmg;
+      const shownBlockDice = kind === 'melee' && mods[o].helmRemoved ? blockDice.slice(0, Math.max(0, blockDice.length - mods[o].helmRemoved)) : blockDice;
+      push({
+        t: 'clash', kind, p, hitDice, extraHits, blockDice: shownBlockDice,
+        extraBlocks: Math.max(0, blocks - shownBlockDice.length), pierced, blocked, dmg, absorbed: 0,
+      });
     }
   }
 
   // 4. Hands steal tokens.
   for (const p of order) {
     const hands = diceOfKind(s, p, 'hand');
-    if (!hands.length) continue;
+    const n = hands.length + mods[p].extra.hand;
+    if (!n) continue;
     const o = other(p);
-    const amount = Math.min(hands.length, s.players[o].tokens);
+    const amount = Math.min(n, s.players[o].tokens);
     s.players[o].tokens -= amount;
     s.players[p].tokens += amount;
     push({ t: 'steal', p, dice: hands, amount });
   }
 
-  // 5. Post-combat powers.
-  for (const { p, pick } of powerEntries('post')) {
-    const paid = tryPay(p, pick);
-    if (!paid) continue;
-    const { def, cost, v } = paid;
-    const o = other(p);
-    const base = { t: 'power' as const, p, power: pick.power, level: pick.level, ok: true, cost };
-    switch (pick.power) {
-      case 'thunder': {
-        const { real, absorbed } = damage(o, v);
-        push({ ...base, amount: real, text: `${def.name} strikes for ${real}${absorbed ? ` (${absorbed} absorbed)` : ''}` });
-        break;
-      }
-      case 'mead': {
-        const pl = s.players[p];
-        const healed = Math.min(v, MAX_HP - pl.hp);
-        pl.hp += healed;
-        push({ ...base, amount: healed, text: `${def.name} heals ${healed}` });
-        break;
-      }
-      case 'laststand': {
-        const amount = Math.min(v, mods[p].taken);
-        const { real } = amount > 0 ? damage(o, amount) : { real: 0 };
-        push({ ...base, amount: real, text: real ? `${def.name} returns ${real} damage` : `${def.name}: no wounds to avenge` });
-        break;
-      }
-      case 'tithe': {
-        let gold = 0;
-        s.players[p].dice.forEach((d, i) => face(i, d)?.gold && gold++);
-        const amount = gold * v;
-        s.players[p].tokens += amount;
-        push({ ...base, amount, text: `${def.name}: +${amount} tokens` });
-        break;
-      }
+  // 5. Effects that depend on combat results.
+  for (const p of order) {
+    const m = mods[p];
+    if (m.watch && m.blocks) {
+      const h = heal(p, m.watch * m.blocks);
+      push({ t: 'effect', p, power: 'watch', kind: 'heal', amount: h });
+    }
+    if (m.grip && m.meleeDealt) {
+      const h = heal(p, m.grip * m.meleeDealt);
+      push({ t: 'effect', p, power: 'grip', kind: 'heal', amount: h });
+    }
+    if (m.wisdom && m.taken) {
+      const n = m.wisdom * m.taken;
+      s.players[p].tokens += n;
+      push({ t: 'effect', p, power: 'wisdom', kind: 'tokens', amount: n });
     }
   }
+
+  // 6. Post-combat powers by priority.
+  for (const p of entries(false)) applyPower(p);
 
   s.events = ev;
   const dead = s.players.map((p) => p.hp <= 0);

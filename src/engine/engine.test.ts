@@ -8,8 +8,8 @@ const seq = (vals: number[]) => {
 
 function toFavor(rng: () => number): GameState {
   let s = newGame(['A', 'B']);
-  s = apply(s, { type: 'draft', by: 0, powers: ['thunder', 'mead', 'berserk'] }, rng);
-  s = apply(s, { type: 'draft', by: 1, powers: ['frostward', 'ironoath', 'serpent'] }, rng);
+  s = apply(s, { type: 'draft', by: 0, powers: ['thunder', 'apple', 'fury'] }, rng);
+  s = apply(s, { type: 'draft', by: 1, powers: ['watch', 'unbroken', 'thief'] }, rng);
   expect(s.phase).toBe('coin');
   s = apply(s, { type: 'coinDone', by: 0 }, rng);
   expect(s.phase).toBe('roll');
@@ -29,15 +29,40 @@ describe('engine', () => {
   });
 
   it('resolves damage and keeps hp in range', () => {
-    let s = toFavor(seq([0.01]));
-    // face 0 on all dice: axes for everyone
+    let s = toFavor(seq([0.7]));
+    // face index 4 on every die is a plain axe
     s = apply(s, { type: 'pick', by: 0, pick: null });
     s = apply(s, { type: 'pick', by: 1, pick: null });
     expect(s.phase).toBe('resolve');
     expect(s.players[0].hp).toBe(9);
     expect(s.players[1].hp).toBe(9);
-    // dice 0 and 3 have gilded axes
-    expect(s.events.some((e) => e.t === 'gold')).toBe(true);
+    expect(s.events.some((e) => e.t === 'gold')).toBe(false);
+  });
+
+  it('multiplies axes with fury and cancels with thief', () => {
+    let s = toFavor(seq([0.7]));
+    s.players[0].tokens = 20;
+    s.players[1].tokens = 20;
+    s = apply(s, { type: 'pick', by: 0, pick: { power: 'fury', level: 1 } });
+    s = apply(s, { type: 'pick', by: 1, pick: null });
+    expect(s.players[1].hp).toBe(15 - 12);
+
+    let t = toFavor(seq([0.7]));
+    t.players[0].tokens = 20;
+    t.players[1].tokens = 20;
+    t = apply(t, { type: 'pick', by: 0, pick: { power: 'fury', level: 1 } });
+    t = apply(t, { type: 'pick', by: 1, pick: { power: 'thief', level: 1 } });
+    expect(t.players[1].hp).toBe(15 - 6);
+    expect(t.players[0].tokens).toBe(20); // cancelled power costs nothing
+  });
+
+  it('heals per block with watch', () => {
+    // 0.5 -> face 3: shields on dice 0-5 except die 3 (shield too) — all shields
+    let s = toFavor(seq([0.5]));
+    s.players[1].tokens = 10;
+    s = apply(s, { type: 'pick', by: 1, pick: { power: 'watch', level: 0 } });
+    s = apply(s, { type: 'pick', by: 0, pick: null });
+    expect(s.players[1].hp).toBe(15);
   });
 
   it('fails a power without tokens', () => {

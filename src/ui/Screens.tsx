@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { POWERS_PER_PLAYER, POWER_IDS, PowerId } from '../engine/data';
 import type { GameState, Seat } from '../engine/engine';
 import { FaceGlyph, TokenGlyph } from './icons';
-import { Tablet } from './parts';
+import { FavorCard } from './parts';
 import { sfx } from './sound';
 
 export function Draft({
@@ -32,13 +32,13 @@ export function Draft({
   };
   return (
     <div className="screen draft">
-      <h1 className="title-sm">{local ? `${state.players[seat].name}, ` : ''}обери {POWERS_PER_PLAYER} руни богів</h1>
+      <h1 className="title-sm">{local ? `${state.players[seat].name}, ` : ''}обери {POWERS_PER_PLAYER} руни</h1>
       <p className="muted">
         Руни ти береш на всю гру. Щораунду можна закликати одну з них, якщо вистачить жетонів.
       </p>
       <div className="draft-grid">
         {POWER_IDS.map((id) => (
-          <Tablet key={id} id={id} size="md" chosen={chosen.includes(id)} onClick={() => toggle(id)} />
+          <FavorCard key={id} id={id} dense selected={chosen.includes(id)} onClick={() => toggle(id)} />
         ))}
       </div>
       <div className="draft-footer">
@@ -173,12 +173,12 @@ export function Rules({ onClose }: { onClose: () => void }) {
             перекидаєш у наступний хід. Після третього кидка залишається все.
           </li>
           <li>
-            <b>Руни.</b> Кожен таємно обирає одну зі своїх трьох рун і її силу (рівень 1-3) або пропускає.
+            <b>Руни.</b> Кожен таємно обирає одну зі своїх трьох рун і її рівень (1-3) або пропускає. Ціна і пріоритет написані на картці.
           </li>
           <li>
-            <b>Битва.</b> Золоті грані дають жетони, далі руни «до бою», потім сокири проти шоломів і стріли проти щитів,
-            потім руки крадуть жетони, і насамкінець руни «після бою». Якщо на руну бракує жетонів, вона не спрацьовує і нічого
-            не коштує.
+            <b>Битва.</b> Золоті грані дають жетони. Далі руни з пріоритетом 1-5 (менший спрацьовує раніше), потім сокири проти
+            шоломів і стріли проти щитів, потім руки крадуть жетони, і насамкінець руни з пріоритетом 6-7. Якщо на руну бракує
+            жетонів, вона не спрацьовує і нічого не коштує.
           </li>
           <li>Наступний раунд першим кидає інший гравець.</li>
         </ol>

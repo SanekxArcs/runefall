@@ -1,16 +1,15 @@
 import { forwardRef } from 'react';
-import { MAX_HP, POWERS, PowerId } from '../engine/data';
+import { MAX_HP, POWERS, PowerId, isPreCombat } from '../engine/data';
 import { TokenGlyph } from './icons';
 
-export const HealthStones = forwardRef<HTMLDivElement, { hp: number; flip?: boolean }>(function HealthStones(
-  { hp, flip },
-  ref,
-) {
+export const HealthStones = forwardRef<HTMLDivElement, { hp: number }>(function HealthStones({ hp }, ref) {
   return (
-    <div ref={ref} className={`stones ${flip ? 'flip' : ''}`} title={`Здоров'я: ${hp}`}>
-      {Array.from({ length: MAX_HP }, (_, i) => (
-        <span key={i} className={`stone ${i < hp ? 'alive' : 'lost'}`} style={{ ['--i' as string]: i }} />
-      ))}
+    <div ref={ref} className="stones" title={`Здоровʼя: ${hp}`}>
+      <div className="gem-pile">
+        {Array.from({ length: MAX_HP }, (_, i) => (
+          <span key={i} className={`gem ${i < hp ? 'alive' : 'lost'} g${i % 4}`} style={{ ['--i' as string]: i }} />
+        ))}
+      </div>
       <b className="hp-num">{hp}</b>
     </div>
   );
@@ -34,73 +33,90 @@ export const TokenPile = forwardRef<HTMLDivElement, { n: number }>(function Toke
   );
 });
 
-interface TabletProps {
-  id: PowerId;
-  size?: 'sm' | 'md' | 'lg';
-  chosen?: boolean;
-  dim?: boolean;
-  selectedLevel?: number | null;
-  onPickLevel?: (lvl: 0 | 1 | 2) => void;
-  onClick?: () => void;
-  affordable?: number;
-  hidden?: boolean;
-  glow?: boolean;
-}
-
-export const Tablet = forwardRef<HTMLDivElement, TabletProps>(function Tablet(p, ref) {
+/** Small carved stone tablet that sits next to a player. */
+export const Tablet = forwardRef<
+  HTMLDivElement,
+  { id: PowerId; chosen?: boolean; dim?: boolean; glow?: boolean; level?: number | null; onClick?: () => void }
+>(function Tablet(p, ref) {
   const def = POWERS[p.id];
-  if (p.hidden) {
-    return (
-      <div ref={ref} className={`tablet ${p.size ?? 'sm'} back ${p.glow ? 'glow' : ''}`}>
-        <div className="rune">ᛟ</div>
-      </div>
-    );
-  }
   return (
     <div
       ref={ref}
-      className={`tablet ${p.size ?? 'sm'} ${p.chosen ? 'chosen' : ''} ${p.dim ? 'dim' : ''} ${p.glow ? 'glow' : ''} ${p.onClick ? 'clickable' : ''}`}
+      className={`tablet ${p.chosen ? 'chosen' : ''} ${p.dim ? 'dim' : ''} ${p.glow ? 'glow' : ''}`}
       style={{ ['--hue' as string]: def.hue }}
+      title={`${def.name}: ${def.text}`}
       onClick={p.onClick}
     >
-      <div className="rune">{def.rune}</div>
-      <div className="t-name">{def.name}</div>
-      {p.size === 'lg' && <div className="t-epithet">{def.epithet}</div>}
-      <div className="t-timing">{def.timing === 'pre' ? 'до бою' : 'після бою'}</div>
-      {p.size === 'md' && (
-        <>
-          <div className="t-epithet">{def.epithet}</div>
-          <div className="t-desc">{def.describe(def.values.join(' / '))}</div>
-          <div className="t-costs">
-            <TokenGlyph /> {def.costs.join(' / ')}
-          </div>
-        </>
-      )}
-      {p.size === 'lg' && (
-        <div className="levels">
-          {def.costs.map((c, i) => {
-            const lvl = i as 0 | 1 | 2;
-            const too = p.affordable !== undefined && c > p.affordable;
-            return (
-              <button
-                key={i}
-                type="button"
-                className={`lvl ${p.selectedLevel === i ? 'on' : ''} ${too ? 'too' : ''}`}
-                disabled={!p.onPickLevel}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  p.onPickLevel?.(lvl);
-                }}
-              >
-                <span className="cost">
-                  <TokenGlyph /> {c}
-                </span>
-                <span className="eff">{def.describe(def.values[i])}</span>
-              </button>
-            );
-          })}
-        </div>
-      )}
+      <div className="tab-arch">
+        <span className="rune">{def.rune}</span>
+      </div>
+      <div className="plate">{def.name}</div>
+      {p.level != null && <div className="tab-level">{'ᛁ'.repeat(p.level + 1)}</div>}
     </div>
   );
 });
+
+interface CardProps {
+  id: PowerId;
+  selected?: boolean;
+  level?: number | null;
+  onPickLevel?: (lvl: 0 | 1 | 2) => void;
+  onClick?: () => void;
+  affordable?: number;
+  compact?: boolean;
+  dense?: boolean;
+}
+
+/** Power card: name, effect, priority, and the three cost tiers. */
+export function FavorCard(p: CardProps) {
+  const def = POWERS[p.id];
+  return (
+    <div
+      className={`card ${p.selected ? 'selected' : ''} ${p.onClick ? 'clickable' : ''} ${p.compact ? 'compact' : ''} ${p.dense ? 'dense' : ''}`}
+      style={{ ['--hue' as string]: def.hue }}
+      onClick={p.onClick}
+    >
+      <span className="corner tl" />
+      <span className="corner tr" />
+      <span className="corner bl" />
+      <span className="corner br" />
+      <div className="card-head">
+        <span className="card-rune">{def.rune}</span>
+        <h4>{def.name}</h4>
+      </div>
+      <p className="card-text">{def.text}</p>
+      <div className="card-prio">
+        <span>Пріоритет: {def.priority}</span>
+        <small>{isPreCombat(p.id) ? 'до бою' : 'після бою'}</small>
+      </div>
+      <div className="card-levels">
+        {def.costs.map((c, i) => {
+          const lvl = i as 0 | 1 | 2;
+          const too = p.affordable !== undefined && c > p.affordable;
+          const Tag = p.onPickLevel ? 'button' : 'div';
+          return (
+            <Tag
+              key={i}
+              type={p.onPickLevel ? 'button' : undefined}
+              className={`card-lvl ${p.level === i ? 'on' : ''} ${too ? 'too' : ''}`}
+              onClick={
+                p.onPickLevel
+                  ? (e: React.MouseEvent) => {
+                      e.stopPropagation();
+                      p.onPickLevel!(lvl);
+                    }
+                  : undefined
+              }
+            >
+              <span className="cost">
+                {c}
+                <TokenGlyph />
+              </span>
+              <span className="eff">{def.level(def.values[i])}</span>
+            </Tag>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
