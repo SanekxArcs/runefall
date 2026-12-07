@@ -848,133 +848,6 @@ button.card-lvl:hover {
   height: 100%;
 }
 
-/* player plates */
-.plate {
-  position: absolute;
-  z-index: 5;
-  min-width: 190px;
-  padding: 8px 14px 9px;
-  border-radius: 12px;
-  background: linear-gradient(#22150bdd, #140c06dd);
-  border: 1px solid #6e5536;
-  box-shadow: 0 8px 24px #0009;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  transition: border-color 0.3s, box-shadow 0.3s;
-}
-.plate.top {
-  right: 64px;
-  top: 12px;
-}
-.plate.bottom {
-  left: 12px;
-  bottom: 12px;
-}
-.plate.active {
-  border-color: var(--ember-2);
-  box-shadow: 0 0 0 1px #ffb35c55, 0 0 26px #f08a3c55, 0 8px 24px #0009;
-}
-.plate-name {
-  font-weight: 900;
-  font-size: 17px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.plate.active .plate-name {
-  color: var(--ember-2);
-}
-.first-mark {
-  font-size: 14px;
-  color: var(--gold);
-  text-shadow: 0 0 8px #f08a3c;
-}
-.plate-stats {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  font-weight: 800;
-  font-size: 17px;
-}
-.st {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.st svg {
-  width: 18px;
-  height: 18px;
-}
-.st.tk {
-  color: #ffd060;
-}
-.st.hp {
-  color: #8dffc8;
-}
-.gem-ico {
-  width: 15px;
-  height: 13px;
-  border-radius: 45% 55% 50% 50% / 55% 55% 45% 45%;
-  background: radial-gradient(ellipse at 35% 30%, #d8ffe9 0 12%, #2fd08f 30%, #0b7a4b 75%, #064a2c);
-  box-shadow: 0 0 8px #2fd08f88;
-}
-.pips {
-  display: inline-flex;
-  gap: 4px;
-  margin-left: auto;
-}
-.pips i {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  border: 1px solid #a07a44;
-  background: #e0ac3e;
-}
-.pips i.used {
-  background: transparent;
-  opacity: 0.5;
-}
-.plate-sub {
-  font-size: 12px;
-  color: var(--parch-dim);
-  text-align: left;
-}
-button.plate-sub.link {
-  background: none;
-  border: 0;
-  padding: 0;
-  color: var(--gold);
-  font-weight: 700;
-  cursor: pointer;
-  text-decoration: underline dotted;
-  text-underline-offset: 3px;
-}
-
-/* action dock: sits between the two kept rows on the table */
-.dock {
-  position: absolute;
-  z-index: 6;
-  left: 78%;
-  top: 44%;
-  transform: translate(-50%, -50%);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-  pointer-events: none;
-  width: min(420px, 40vw);
-  text-align: center;
-}
-.dock > * {
-  pointer-events: auto;
-}
-.dock .waiting {
-  background: #120a05cc;
-  padding: 6px 14px;
-  border-radius: 10px;
-}
-
 .net-note {
   position: absolute;
   bottom: 96px;
@@ -1155,39 +1028,6 @@ button.plate-sub.link {
   }
 
   /* board */
-  .dock {
-    left: 50%;
-    top: auto;
-    bottom: 84px;
-    transform: translateX(-50%);
-    width: 92vw;
-    gap: 6px;
-  }
-  .dock .phase-tag {
-    padding: 3px 10px;
-    font-size: 10px;
-  }
-  .plate {
-    min-width: 0;
-    padding: 6px 10px;
-    gap: 2px;
-  }
-  .plate.top {
-    left: 8px;
-    right: auto;
-    top: 8px;
-  }
-  .plate.bottom {
-    left: 8px;
-    bottom: 8px;
-  }
-  .plate-name {
-    font-size: 14px;
-  }
-  .plate-stats {
-    font-size: 15px;
-    gap: 10px;
-  }
   .btn.big {
     font-size: 17px;
     padding: 12px 22px;
@@ -1283,4 +1123,287 @@ button.plate-sub.link {
   .coin-screen3d .coin-result {
     font-size: 24px;
   }
+}
+
+/* ---------- icons ---------- */
+.icon-btn svg {
+  width: 21px;
+  height: 21px;
+}
+.icon-btn {
+  transition: border-color 0.15s, box-shadow 0.15s, transform 0.12s;
+  box-shadow: 0 3px 10px #0008;
+}
+.icon-btn:hover {
+  box-shadow: 0 0 0 3px #e0ac3e33, 0 3px 10px #0008;
+}
+.icon-btn:active {
+  transform: scale(0.94);
+}
+.btn-ico {
+  width: 1.25em;
+  height: 1.25em;
+  vertical-align: -0.28em;
+  margin-right: 0.35em;
+}
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+}
+
+/* ---------- headings in the rune style ---------- */
+.menu-card h3,
+.lobby h2,
+.modal-card h2,
+.picker h2,
+.title-sm,
+.reveal-name,
+.over .title-sm {
+  /* Cinzel has no Cyrillic: Cormorant SC carries the same carved-capitals feel */
+  font-family: 'Cormorant SC', 'Cinzel', serif;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+.menu-card h3 {
+  font-size: 22px;
+  text-transform: none;
+}
+
+/* ---------- menu ---------- */
+.scan-btn {
+  width: 100%;
+}
+.menu-card {
+  position: relative;
+}
+.menu-card::before {
+  content: '';
+  position: absolute;
+  inset: 6px;
+  border: 1px solid #c89a5a33;
+  border-radius: 6px;
+  pointer-events: none;
+}
+
+/* ---------- lobby: QR ---------- */
+.lobby-share {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  padding: 22px;
+  border-radius: 14px;
+  background: linear-gradient(#2e1d10ee, #1c1108ee);
+  border: 2px solid #8a6a3a;
+  box-shadow: 0 20px 50px #000a;
+  max-width: 640px;
+}
+.qr {
+  width: 220px;
+  height: 220px;
+  flex: none;
+  padding: 10px;
+  border-radius: 12px;
+  background: #f3e6c8;
+  box-shadow: inset 0 0 0 3px #8a6a3a, 0 0 30px #f08a3c33;
+}
+.qr svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.lobby-code {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  text-align: left;
+}
+.lobby-code .big-code {
+  font-size: 64px;
+  padding-left: 0;
+  line-height: 1;
+}
+.lobby-code p {
+  margin: 0;
+  max-width: 300px;
+}
+.share-btns {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* ---------- QR scanner ---------- */
+.scanner {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  background: #000e;
+  animation: fadeIn 0.2s;
+  padding: 16px;
+}
+.scanner-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  width: min(420px, 100%);
+  text-align: center;
+}
+.scanner-view {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 16px;
+  overflow: hidden;
+  background: #120a05;
+  border: 2px solid #8a6a3a;
+}
+.scanner-view video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.scanner-frame {
+  position: absolute;
+  inset: 16%;
+  border-radius: 14px;
+  box-shadow: 0 0 0 2000px #0007;
+  border: 3px solid var(--gold);
+  animation: scanPulse 1.6s ease-in-out infinite;
+}
+@keyframes scanPulse {
+  50% { border-color: #fff2c9; box-shadow: 0 0 0 2000px #0007, 0 0 24px #f0a83c; }
+}
+
+/* ---------- settings ---------- */
+.modal-card.settings {
+  width: min(520px, 94vw);
+}
+.settings section {
+  margin-top: 14px;
+}
+.settings h4 {
+  margin: 0 0 10px;
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  color: #6a5432;
+}
+.set-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 10px;
+}
+.set-row input[type='range'] {
+  flex: 1;
+  padding: 0;
+  accent-color: #a0661c;
+  background: none;
+  border: 0;
+}
+.toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: 190px;
+  flex: none;
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 2px solid #8a6a3a;
+  background: #e8d7b0;
+  color: #6a5432;
+  font-weight: 700;
+  font-size: 14px;
+  cursor: pointer;
+  text-align: left;
+}
+.toggle svg {
+  width: 20px;
+  height: 20px;
+  flex: none;
+}
+.toggle.on {
+  background: linear-gradient(#d59633, #a8691d);
+  border-color: #6b430c;
+  color: #1d1006;
+}
+.tables {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
+  gap: 10px;
+}
+.table-pick {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 6px;
+  border-radius: 10px;
+  border: 2px solid transparent;
+  background: #00000010;
+  color: var(--ink);
+  font-weight: 600;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.table-pick i {
+  width: 100%;
+  height: 52px;
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px #0005, inset 0 -8px 16px #0003;
+}
+.table-pick.on {
+  border-color: #a0661c;
+  background: #e0ac3e55;
+}
+.muted.small,
+.small {
+  font-size: 13px;
+}
+.credits a {
+  color: inherit;
+}
+
+@media (max-width: 720px) {
+  .lobby-share {
+    flex-direction: column;
+    gap: 16px;
+    padding: 18px;
+  }
+  .lobby-code {
+    align-items: center;
+    text-align: center;
+  }
+  .lobby-code .big-code {
+    font-size: 52px;
+  }
+  .qr {
+    width: 200px;
+    height: 200px;
+  }
+  .toggle {
+    width: 150px;
+    font-size: 13px;
+  }
+  .icon-btn svg {
+    width: 18px;
+    height: 18px;
+  }
+}
+
+/* ---------- board polish ---------- */
+.turn-banner {
+  font-family: 'Cormorant SC', 'Cinzel', serif;
+  font-weight: 700;
+  font-size: 34px;
+  letter-spacing: 0.1em;
+  text-transform: none;
+}
+.caption {
+  font-weight: 700;
 }

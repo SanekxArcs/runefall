@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { sfx } from '../ui/sound';
-import { clothTexture, coinEdgeTexture, coinFaceTextures } from './textures';
+import { getTable } from '../ui/prefs';
+import { coinEdgeTexture, coinFaceTextures, tableSurface } from './textures';
 
 // The coin toss that decides who goes first: a silver penny flicked into the air,
 // spinning end over end, then bouncing and rattling flat on the cloth.
@@ -47,11 +48,11 @@ export class CoinScene {
     this.scene.background = new THREE.Color('#0b0806');
     this.scene.fog = new THREE.Fog('#0b0806', 10, 22);
 
+    const surf = tableSurface(getTable());
     const cloth = new THREE.Mesh(
       new THREE.PlaneGeometry(30, 30),
-      new THREE.MeshStandardMaterial({ map: clothTexture(), roughness: 0.95, color: '#b9bba8' }),
+      new THREE.MeshStandardMaterial({ map: surf.map, bumpMap: surf.bump ?? null, bumpScale: surf.bumpScale ?? 1, roughness: surf.roughness, color: surf.color }),
     );
-    (cloth.material as THREE.MeshStandardMaterial).map!.repeat.set(6, 6);
     cloth.rotation.x = -Math.PI / 2;
     cloth.receiveShadow = true;
     this.scene.add(cloth);
@@ -130,7 +131,7 @@ export class CoinScene {
       pos.set(-0.25 + u * 0.35, H / 2 + 4 * PEAK * u * (1 - u), 1.1 - u * 1.05);
       flip.setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI * halfTurns * u);
       yaw = 0.4 + u * 0.9;
-      this.once('flick', () => sfx.coin());
+      this.once('flick', () => sfx.coinFlick());
     } else {
       flip.setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI * halfTurns);
       yaw = 1.3;
@@ -140,7 +141,7 @@ export class CoinScene {
         const u = b / BOUNCE;
         pos.y += 0.38 * 4 * u * (1 - u);
         tilt.setFromAxisAngle(new THREE.Vector3(0, 0, 1), 0.35 * Math.sin(u * Math.PI));
-        this.once('land1', () => sfx.coin());
+        this.once('land1', () => sfx.coinLand());
       } else {
         // the rattle: the tilt dies away while the wobble spins faster and faster
         const w = Math.min(1, (b - BOUNCE) / WOBBLE);
@@ -148,8 +149,8 @@ export class CoinScene {
         const phase = 6 * Math.pow(w, 0.5) * Math.PI * 2;
         tilt.setFromAxisAngle(new THREE.Vector3(Math.cos(phase), 0, Math.sin(phase)), a);
         pos.y = H / 2 + Math.sin(a) * R;
-        this.once('land2', () => sfx.coin());
-        if (w > 0.55) this.once('rattle', () => sfx.clack());
+        this.once('land2', () => sfx.coinLand());
+        if (w > 0.55) this.once('rattle', () => sfx.coinFlick());
         if (w >= 1) this.once('done', () => this.onLand());
       }
     }

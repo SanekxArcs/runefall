@@ -25,6 +25,9 @@ export function floatText(target: Element | null, text: string, cls: string, del
   el.style.top = `${p.y}px`;
   el.style.opacity = '0';
   getLayer().appendChild(el);
+  // keep the whole word on screen (centred text near the edge of a phone)
+  const half = el.offsetWidth / 2 + 8;
+  el.style.left = `${Math.min(window.innerWidth - half, Math.max(half, p.x))}px`;
   el.animate(
     [
       { transform: 'translate(-50%,-30%) scale(.6)', opacity: 0 },

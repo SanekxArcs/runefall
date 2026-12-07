@@ -3,7 +3,12 @@ import { Action, GameState, Seat, apply, newGame, redactFor } from './engine/eng
 import { CODE_LEN, Link, NetMsg, host, join, normalizeCode } from './net/net';
 import { Board } from './ui/Board';
 import { Coin, Draft, GameOver, Rules } from './ui/Screens';
-import { isMuted, setMuted } from './ui/sound';
+import { usePadHandler } from './ui/gamepad';
+import { Icon } from './ui/icons';
+import { PadBar } from './ui/PadBar';
+import { QrCode, Scanner } from './ui/Qr';
+import { Settings } from './ui/Settings';
+import { getSound, isMuted, onSound, setMuted, sfx } from './ui/sound';
 
 type Mode = 'menu' | 'local' | 'host' | 'guest';
 
@@ -36,6 +41,27 @@ export default function App() {
   const [error, setError] = useState('');
   const [rules, setRules] = useState(false);
   const [muted, setMute] = useState(isMuted());
+  useEffect(() => onSound(() => setMute(isMuted())), []);
+  const [settings, setSettings] = useState(false);
+  const [scan, setScan] = useState(false);
+  const [copied, setCopied] = useState(false);
+  // controller: Start opens the settings, Select the rules (and closes them again)
+  usePadHandler(
+    (b) => {
+      if (b === 'start') {
+        setRules(false);
+        setSettings((v) => !v);
+        return true;
+      }
+      if (b === 'select') {
+        setSettings(false);
+        setRules((v) => !v);
+        return true;
+      }
+      return false;
+    },
+    [],
+  );
   const [name1, setName1] = useState(load('rf-name1', 'Гравець 1'));
   const [name2, setName2] = useState(load('rf-name2', 'Гравець 2'));
   const [joinCode, setJoinCode] = useState(() => normalizeCode(new URLSearchParams(location.search).get('join') ?? ''));
@@ -113,8 +139,8 @@ export default function App() {
     });
   };
 
-  const startJoin = () => {
-    const c = normalizeCode(joinCode);
+  const startJoin = (raw = joinCode) => {
+    const c = normalizeCode(raw);
     if (c.length < CODE_LEN) return;
     setMode('guest');
     setError('');
@@ -139,22 +165,28 @@ export default function App() {
 
   const toolbar = (
     <div className="toolbar">
-      <button className="icon-btn" title="Правила" onClick={() => setRules(true)}>
-        ?
+      <button className="icon-btn" title="Правила" aria-label="Правила" onClick={() => setRules(true)}>
+        <Icon name="rules" />
+      </button>
+      <button className="icon-btn" title="Налаштування" aria-label="Налаштування" onClick={() => setSettings(true)}>
+        <Icon name="settings" />
       </button>
       <button
         className="icon-btn"
         title={muted ? 'Увімкнути звук' : 'Вимкнути звук'}
+        aria-label={muted ? 'Увімкнути звук' : 'Вимкнути звук'}
         onClick={() => {
-          setMuted(!muted);
-          setMute(!muted);
+          const s = getSound();
+          // the quick button restores effects; music stays as set in the settings
+          if (muted) setMuted(false);
+          else if (s.sfx || s.music) setMuted(true);
         }}
       >
-        {muted ? '🔇' : '🔊'}
+        <Icon name={muted ? 'speakerOff' : 'speaker'} />
       </button>
       {mode !== 'menu' && (
-        <button className="icon-btn" title="У меню" onClick={() => confirmLeave() && leave()}>
-          ⌂
+        <button className="icon-btn" title="У меню" aria-label="У меню" onClick={() => confirmLeave() && leave()}>
+          <Icon name="exit" />
         </button>
       )}
     </div>
@@ -203,14 +235,17 @@ export default function App() {
                 onChange={(e) => setJoinCode(normalizeCode(e.target.value).slice(0, CODE_LEN))}
                 onKeyDown={(e) => e.key === 'Enter' && startJoin()}
               />
-              <button className="btn" onClick={startJoin} disabled={normalizeCode(joinCode).length < CODE_LEN}>
+              <button className="btn" onClick={() => startJoin()} disabled={normalizeCode(joinCode).length < CODE_LEN}>
                 Приєднатись
               </button>
             </div>
+            <button className="btn ghost scan-btn" onClick={() => setScan(true)}>
+              <Icon name="camera" className="btn-ico" /> Сканувати QR-код
+            </button>
           </section>
         </div>
         <button className="btn ghost" onClick={() => setRules(true)}>
-          Правила гри
+          <Icon name="rules" className="btn-ico" /> Правила гри
         </button>
       </div>
     );
@@ -222,13 +257,29 @@ export default function App() {
           code ? (
             <>
               <h2>Кімната готова</h2>
-              <div className="big-code">{code}</div>
-              <p className="muted">Дай цей код суперниці або надішли посилання:</p>
-              <div className="link-row">
-                <code>{url}</code>
-                <button className="btn small" onClick={() => navigator.clipboard?.writeText(url)}>
-                  Копіювати
-                </button>
+              <div className="lobby-share">
+                <QrCode text={url} />
+                <div className="lobby-code">
+                  <div className="big-code">{code}</div>
+                  <p className="muted">Хай суперник наведе камеру на QR-код або введе цей код у меню «Через мережу».</p>
+                  <div className="share-btns">
+                    <button
+                      className="btn small"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(url);
+                        setCopied(true);
+                        setTimeout(() => setCopied(false), 1800);
+                      }}
+                    >
+                      {copied ? 'Скопійовано' : 'Копіювати посилання'}
+                    </button>
+                    {'share' in navigator && (
+                      <button className="btn small" onClick={() => void navigator.share({ title: 'Runefall', text: 'Заходь на двобій!', url }).catch(() => undefined)}>
+                        Надіслати
+                      </button>
+                    )}
+                  </div>
+                </div>
               </div>
               <p className="waiting">Чекаю на суперника…</p>
             </>
@@ -276,6 +327,32 @@ export default function App() {
         {body}
         {toolbar}
         {rules && <Rules onClose={() => setRules(false)} />}
+        {settings && (
+          <Settings
+            onClose={() => setSettings(false)}
+            onLeave={
+              mode === 'menu'
+                ? undefined
+                : () => {
+                    if (!confirmLeave()) return;
+                    setSettings(false);
+                    leave();
+                  }
+            }
+          />
+        )}
+        <PadBar />
+        {scan && (
+          <Scanner
+            onClose={() => setScan(false)}
+            onCode={(c) => {
+              setScan(false);
+              setJoinCode(c);
+              sfx.select();
+              startJoin(c);
+            }}
+          />
+        )}
       </Stage>
     </>
   );

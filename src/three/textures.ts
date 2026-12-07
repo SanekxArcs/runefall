@@ -1,23 +1,15 @@
 import * as THREE from 'three';
 import type { FaceKind } from '../engine/data';
+import { ICON } from '../ui/gameIcons';
 
 // All textures are painted on canvases at runtime: no image assets to ship.
 
-const GLYPH: Record<FaceKind, string[]> = {
-  axe: [
-    'M38 8h8v86h-8z',
-    'M46 16c10 2 22-1 32-8 8 14 10 34 4 52-4 12-14 22-24 26 1-14-2-26-12-32z',
-    'M38 18c-8 0-15 3-20 8 4 6 4 14 0 20 5 5 12 8 20 8z',
-    'M35 88h14v6H35z',
-  ],
-  arrow: ['M19 76.5l50-50 5 5-50 50z', 'M84 16L58 24l18 18z', 'M14 70l14 2-6 6zM22 86l-2-14 6 6z', 'M12 64l18 4-4 4zM30 90l-4-18 4 4z'],
-  helm: [
-    'M16 62C16 30 30 14 50 14s34 16 34 48v8H58l-3 20h-10l-3-20H16zM24 60c4-6 10-8 16-6l-2 8H24zM76 60c-4-6-10-8-16-6l2 8h14z',
-  ],
-  shield: ['M50 14a36 36 0 1 0 0.01 0zM50 40a10 10 0 1 1-0.01 0z'],
-  hand: [
-    'M30 90c-6-10-10-22-10-34V36c0-4 6-4 6 0v16h4V22c0-5 7-5 7 0v28h4V16c0-5 7-5 7 0v34h4V22c0-5 7-5 7 0v34h3V40c0-4 6-4 6 0v18c0 14-4 24-10 32z',
-  ],
+const GLYPH: Record<FaceKind, string> = {
+  axe: ICON.axe,
+  arrow: ICON.arrow,
+  helm: ICON.helm,
+  shield: ICON.shield,
+  hand: ICON.hand,
 };
 
 function canvas(w: number, h = w) {
@@ -90,19 +82,17 @@ export function dieFaceTexture(kind: FaceKind, gold: boolean) {
   }
   // engraved glyph: dark ink with a light lower edge
   x.save();
-  const k = (S * 0.66) / 100;
-  x.translate(S * 0.17, S * 0.17);
+  const k = (S * 0.74) / 512;
+  x.translate(S * 0.13, S * 0.13);
   x.scale(k, k);
-  for (const d of GLYPH[kind]) {
-    const p = new Path2D(d);
-    x.save();
-    x.translate(0.8, 1.2);
-    x.fillStyle = 'rgba(255,250,235,.6)';
-    x.fill(p, 'evenodd');
-    x.restore();
-    x.fillStyle = '#2b1a0c';
-    x.fill(p, 'evenodd');
-  }
+  const p = new Path2D(GLYPH[kind]);
+  x.save();
+  x.translate(4, 6);
+  x.fillStyle = 'rgba(255,250,235,.6)';
+  x.fill(p);
+  x.restore();
+  x.fillStyle = '#2b1a0c';
+  x.fill(p);
   x.restore();
   const t = tex(c);
   faceCache.set(key, t);
@@ -573,4 +563,288 @@ export function coinEdgeTexture() {
   }
   noise(x, 512, 32, 0.2, 1500, 2);
   return tex(c);
+}
+
+// ---------- table surfaces ----------
+
+export type TableKind = 'cloth' | 'oak' | 'wool' | 'leather' | 'stone';
+
+export interface Surface {
+  map: THREE.Texture;
+  bump?: THREE.Texture;
+  bumpScale?: number;
+  roughness: number;
+  color: string;
+  /** How many times the texture repeats across the 40x40 table. */
+  repeat: number;
+}
+
+/** Draws with wrap-around so the tile joins seamlessly. */
+function wrapped(S: number, cx: number, cy: number, r: number, draw: (ox: number, oy: number) => void) {
+  for (const ox of [-S, 0, S])
+    for (const oy of [-S, 0, S]) {
+      if (cx + ox + r < 0 || cx + ox - r > S || cy + oy + r < 0 || cy + oy - r > S) continue;
+      draw(ox, oy);
+    }
+}
+
+function tiled(c: HTMLCanvasElement) {
+  const t = tex(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return t;
+}
+
+/** Bump maps are plain data: keep them linear. */
+function tiledData(c: HTMLCanvasElement) {
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 8;
+  return t;
+}
+
+/** Weathered oak planks running across the table. */
+function oakSurface(): Surface {
+  const S = 1024;
+  const [c, x] = canvas(S);
+  const [bc, b] = canvas(S);
+  b.fillStyle = '#888';
+  b.fillRect(0, 0, S, S);
+  const planks = 6;
+  const ph = S / planks;
+  for (let p = 0; p < planks; p++) {
+    const y0 = p * ph;
+    const hue = 26 + Math.random() * 8;
+    const light = 24 + Math.random() * 8;
+    x.fillStyle = `hsl(${hue},38%,${light}%)`;
+    x.fillRect(0, y0, S, ph);
+    // grain: long wavy lines, periodic across the tile width
+    for (let i = 0; i < 70; i++) {
+      const yy = y0 + Math.random() * ph;
+      const amp = 2 + Math.random() * 5;
+      const f = (Math.PI * 2 * (1 + Math.floor(Math.random() * 3))) / S;
+      const ph0 = Math.random() * Math.PI * 2;
+      x.strokeStyle = Math.random() < 0.6 ? `rgba(30,14,4,${0.12 + Math.random() * 0.2})` : `rgba(190,130,80,${0.08 + Math.random() * 0.12})`;
+      x.lineWidth = 0.8 + Math.random() * 2.2;
+      x.beginPath();
+      for (let xx = 0; xx <= S; xx += 16) {
+        const yv = Math.min(y0 + ph - 2, Math.max(y0 + 2, yy + Math.sin(xx * f + ph0) * amp));
+        if (xx === 0) x.moveTo(xx, yv);
+        else x.lineTo(xx, yv);
+      }
+      x.stroke();
+    }
+    // a knot now and then
+    if (Math.random() < 0.7) {
+      const kx = Math.random() * S;
+      const ky = y0 + ph * (0.3 + Math.random() * 0.4);
+      wrapped(S, kx, ky, 40, (ox) => {
+        for (let r = 4; r < 26; r += 4) {
+          x.strokeStyle = `rgba(25,10,2,${0.35 - r * 0.01})`;
+          x.lineWidth = 2;
+          x.beginPath();
+          x.ellipse(kx + ox, ky, r * 1.8, r * 0.7, 0, 0, Math.PI * 2);
+          x.stroke();
+        }
+      });
+    }
+    // seam between planks, and the plank ends
+    x.fillStyle = 'rgba(12,5,1,.75)';
+    x.fillRect(0, y0, S, 3);
+    b.fillStyle = '#222';
+    b.fillRect(0, y0, S, 4);
+    const end = Math.random() * S;
+    x.fillRect(end, y0, 3, ph);
+    b.fillRect(end, y0, 4, ph);
+    // nail heads at the plank ends
+    for (const dx of [-14, 14]) {
+      x.fillStyle = 'rgba(20,16,12,.8)';
+      x.beginPath();
+      x.arc((end + dx + S) % S, y0 + ph * 0.3, 4, 0, Math.PI * 2);
+      x.arc((end + dx + S) % S, y0 + ph * 0.7, 4, 0, Math.PI * 2);
+      x.fill();
+    }
+  }
+  noise(x, S, S, 0.06, 20000, 2);
+  noise(b, S, S, 0.2, 30000, 2);
+  return { map: tiled(c), bump: tiledData(bc), bumpScale: 2, roughness: 0.75, color: '#ffffff', repeat: 5 };
+}
+
+/** A woven wool blanket: warm red plaid with visible twill. */
+function woolSurface(): Surface {
+  const S = 512;
+  const [c, x] = canvas(S);
+  const [bc, b] = canvas(S);
+  x.fillStyle = '#6e1f18';
+  x.fillRect(0, 0, S, S);
+  // plaid bands, the same across both directions
+  const bands: [number, number, string][] = [
+    [0, 40, 'rgba(25,30,22,.55)'],
+    [128, 18, 'rgba(25,30,22,.45)'],
+    [200, 6, 'rgba(220,170,90,.45)'],
+    [256, 40, 'rgba(25,30,22,.55)'],
+    [384, 18, 'rgba(25,30,22,.45)'],
+    [456, 6, 'rgba(220,170,90,.45)'],
+  ];
+  for (const [p, w, col] of bands) {
+    x.fillStyle = col;
+    x.fillRect(0, p, S, w);
+    x.fillRect(p, 0, w, S);
+  }
+  // twill: little diagonal stitches
+  b.fillStyle = '#777';
+  b.fillRect(0, 0, S, S);
+  for (let yy = 0; yy < S; yy += 4)
+    for (let xx = 0; xx < S; xx += 4) {
+      const on = ((xx + yy) / 4) % 4 < 2;
+      x.fillStyle = on ? 'rgba(255,220,200,.06)' : 'rgba(0,0,0,.08)';
+      x.fillRect(xx, yy, 4, 4);
+      b.fillStyle = on ? '#aaa' : '#555';
+      b.fillRect(xx, yy, 4, 4);
+    }
+  // fuzz
+  for (let i = 0; i < 9000; i++) {
+    const px = Math.random() * S;
+    const py = Math.random() * S;
+    const a = Math.random() * Math.PI * 2;
+    x.strokeStyle = `rgba(${Math.random() < 0.5 ? '255,200,170' : '30,10,5'},${0.05 + Math.random() * 0.06})`;
+    x.lineWidth = 1;
+    x.beginPath();
+    x.moveTo(px, py);
+    x.lineTo(px + Math.cos(a) * 5, py + Math.sin(a) * 5);
+    x.stroke();
+  }
+  return { map: tiled(c), bump: tiledData(bc), bumpScale: 1.2, roughness: 1, color: '#ffffff', repeat: 9 };
+}
+
+/** Tanned leather: warm brown with pebbled grain and soft creases. */
+function leatherSurface(): Surface {
+  const S = 1024;
+  const [c, x] = canvas(S);
+  const [bc, b] = canvas(S);
+  x.fillStyle = '#5a3520';
+  x.fillRect(0, 0, S, S);
+  b.fillStyle = '#808080';
+  b.fillRect(0, 0, S, S);
+  for (let i = 0; i < 40; i++) {
+    const r = 80 + Math.random() * 200;
+    const cx = Math.random() * S;
+    const cy = Math.random() * S;
+    const light = Math.random() < 0.5;
+    wrapped(S, cx, cy, r, (ox, oy) => {
+      const g = x.createRadialGradient(cx + ox, cy + oy, 0, cx + ox, cy + oy, r);
+      g.addColorStop(0, light ? 'rgba(150,95,55,.18)' : 'rgba(30,15,6,.18)');
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      x.fillStyle = g;
+      x.fillRect(cx + ox - r, cy + oy - r, r * 2, r * 2);
+    });
+  }
+  // pebbled grain
+  for (let i = 0; i < 26000; i++) {
+    const px = Math.random() * S;
+    const py = Math.random() * S;
+    const r = 1 + Math.random() * 2.5;
+    b.fillStyle = `rgba(${Math.random() < 0.5 ? '40,40,40' : '200,200,200'},.35)`;
+    b.beginPath();
+    b.arc(px, py, r, 0, Math.PI * 2);
+    b.fill();
+    x.fillStyle = `rgba(20,10,4,${Math.random() * 0.08})`;
+    x.fillRect(px, py, r, r);
+  }
+  // creases
+  for (let i = 0; i < 26; i++) {
+    let px = Math.random() * S;
+    let py = Math.random() * S;
+    let a = Math.random() * Math.PI * 2;
+    b.strokeStyle = 'rgba(30,30,30,.5)';
+    x.strokeStyle = 'rgba(25,12,5,.18)';
+    b.lineWidth = x.lineWidth = 1.5;
+    b.beginPath();
+    x.beginPath();
+    b.moveTo(px, py);
+    x.moveTo(px, py);
+    for (let k = 0; k < 14; k++) {
+      a += (Math.random() - 0.5) * 0.6;
+      px += Math.cos(a) * 9;
+      py += Math.sin(a) * 9;
+      b.lineTo(px, py);
+      x.lineTo(px, py);
+    }
+    b.stroke();
+    x.stroke();
+  }
+  return { map: tiled(c), bump: tiledData(bc), bumpScale: 1.5, roughness: 0.62, color: '#ffffff', repeat: 5 };
+}
+
+/** Slate flagstones with dark mortar joints. */
+function stoneSurface(): Surface {
+  const S = 1024;
+  const [c, x] = canvas(S);
+  const [bc, b] = canvas(S);
+  x.fillStyle = '#2a2722';
+  x.fillRect(0, 0, S, S);
+  b.fillStyle = '#202020';
+  b.fillRect(0, 0, S, S);
+  // a running bond of irregular slabs
+  const rows = 4;
+  const rh = S / rows;
+  for (let r = 0; r < rows; r++) {
+    const cols = 3;
+    const cw = S / cols;
+    const shift = r % 2 ? cw / 2 : 0;
+    for (let k = -1; k < cols; k++) {
+      const x0 = k * cw + shift;
+      const g = 6;
+      const tone = 30 + Math.random() * 12;
+      const hue = 30 + Math.random() * 20;
+      for (const ox of [0, S, -S]) {
+        const px = x0 + ox + g;
+        if (px > S || px + cw < 0) continue;
+        x.fillStyle = `hsl(${hue},6%,${tone}%)`;
+        x.beginPath();
+        x.roundRect(px, r * rh + g, cw - 2 * g, rh - 2 * g, 10);
+        x.fill();
+        b.fillStyle = '#9a9a9a';
+        b.beginPath();
+        b.roundRect(px, r * rh + g, cw - 2 * g, rh - 2 * g, 10);
+        b.fill();
+      }
+    }
+  }
+  // mottling and chips
+  for (let i = 0; i < 60; i++) {
+    const r = 20 + Math.random() * 70;
+    const cx = Math.random() * S;
+    const cy = Math.random() * S;
+    wrapped(S, cx, cy, r, (ox, oy) => {
+      const g = x.createRadialGradient(cx + ox, cy + oy, 0, cx + ox, cy + oy, r);
+      g.addColorStop(0, Math.random() < 0.5 ? 'rgba(255,240,220,.06)' : 'rgba(0,0,0,.1)');
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      x.fillStyle = g;
+      x.fillRect(cx + ox - r, cy + oy - r, r * 2, r * 2);
+    });
+  }
+  noise(x, S, S, 0.1, 40000, 2);
+  noise(b, S, S, 0.25, 40000, 2);
+  return { map: tiled(c), bump: tiledData(bc), bumpScale: 3, roughness: 0.88, color: '#ffffff', repeat: 4 };
+}
+
+const surfaces = new Map<TableKind, Surface>();
+export function tableSurface(kind: TableKind): Surface {
+  let s = surfaces.get(kind);
+  if (!s) {
+    s =
+      kind === 'oak'
+        ? oakSurface()
+        : kind === 'wool'
+          ? woolSurface()
+          : kind === 'leather'
+            ? leatherSurface()
+            : kind === 'stone'
+              ? stoneSurface()
+              : { map: clothTexture(), roughness: 0.95, color: '#b9bba8', repeat: 8 };
+    s.map.repeat.set(s.repeat, s.repeat);
+    s.bump?.repeat.set(s.repeat, s.repeat);
+    surfaces.set(kind, s);
+  }
+  return s;
 }

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { COIN_TOTAL_MS, CoinScene } from '../three/CoinScene';
 import { POWERS_PER_PLAYER, POWER_IDS, PowerId } from '../engine/data';
 import type { GameState, Seat } from '../engine/engine';
+import { usePadHandler, usePadHints } from './gamepad';
 import { FaceGlyph, TokenGlyph } from './icons';
 import { FavorCard } from './parts';
 import { sfx } from './sound';
@@ -18,7 +19,25 @@ export function Draft({
   local: boolean;
 }) {
   const [chosen, setChosen] = useState<PowerId[]>([]);
-  useEffect(() => setChosen([]), [seat]);
+  useEffect(() => {
+    setChosen([]);
+    // the next player starts from the first card, not wherever the last one left the focus
+    (document.activeElement as HTMLElement | null)?.blur?.();
+  }, [seat]);
+  usePadHints(
+    seat === null
+      ? []
+      : [
+          [['up', 'down', 'left', 'right'], 'Руна'],
+          ['a', 'Взяти / прибрати'],
+          ['y', 'Підтвердити вибір'],
+        ],
+  );
+  usePadHandler((b) => {
+    if (b !== 'y') return false;
+    document.querySelector<HTMLButtonElement>('.draft-footer .btn.primary:not([disabled])')?.click();
+    return true;
+  }, []);
   if (seat === null) {
     return (
       <div className="screen draft">
@@ -28,7 +47,7 @@ export function Draft({
     );
   }
   const toggle = (id: PowerId) => {
-    sfx.select();
+    sfx.card();
     setChosen((c) => (c.includes(id) ? c.filter((x) => x !== id) : c.length >= POWERS_PER_PLAYER ? c : [...c, id]));
   };
   return (
@@ -180,6 +199,12 @@ export function Rules({ onClose }: { onClose: () => void }) {
           <li>Наступний раунд першим кидає інший гравець.</li>
         </ol>
         <p className="muted">Порада: жетони накопичуються між раундами. Іноді краще пропустити руну і вдарити потужніше потім.</p>
+        <h3>Подяки</h3>
+        <p className="muted small credits">
+          Іконки: <a href="https://game-icons.net" target="_blank" rel="noreferrer">game-icons.net</a> (Lorc, Delapouite), CC BY 3.0.
+          Звуки: <a href="https://kenney.nl" target="_blank" rel="noreferrer">Kenney</a>, CC0. Музика: RandomMind («Kings Feast»), Eldritch Grim
+          («Viking Tales»), камін: PagDev, усе з <a href="https://opengameart.org" target="_blank" rel="noreferrer">OpenGameArt</a>, CC0.
+        </p>
       </div>
     </div>
   );

@@ -3,7 +3,8 @@ import { FaceKind, MAX_HP, POWERS, PowerId, ROLLS_PER_ROUND } from '../engine/da
 import { Action, GameState, Pick, ResolveEvent, Seat, face, other } from '../engine/engine';
 import { Focus, Insets, Mark, Scene3D, SyncInfo } from '../three/Scene3D';
 import { simulateRoll } from '../three/physics';
-import { TokenGlyph } from './icons';
+import { Hint, PadBtn, usePad, usePadHandler, usePadHints } from './gamepad';
+import { Icon, TokenGlyph } from './icons';
 import { FavorCard } from './parts';
 import { sfx } from './sound';
 
@@ -203,6 +204,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote }: Props
   };
 
   const markOf = (s: Seat, i: number): Mark => {
+    if (cur !== null && s === state.turn && i === cur) return 'cursor';
     const e = curEvent;
     if (!e) return null;
     if (e.t === 'gold' && e.p === s && e.dice.includes(i)) return 'gold';
@@ -333,7 +335,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote }: Props
         latest.current.dispatch({ type: 'toggle', by: s, die: i });
       },
       onTabletClick: (s, id) => {
-        sfx.select();
+        sfx.page();
         latest.current.setViewCard({ seat: s, id });
       },
     });
@@ -360,13 +362,25 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote }: Props
   // Camera framing: zoom in on the bowl while someone is rolling, on the kept dice
   // while a rune is being chosen, and show the whole table otherwise.
   const pickerEl = useRef<HTMLDivElement>(null);
+  const footEl = useRef<HTMLDivElement>(null);
   const rolling = state.phase === 'roll' && (turnP.hasRolled || rollBusy);
   const framingRows = state.phase === 'favor' && pickerSeat !== null && pickerOpen;
   useEffect(() => {
     const sc = scene.current;
     if (!sc) return;
-    if (rolling) return sc.setFocus({ kind: 'bowl', seat: state.turn });
-    if (!framingRows) return sc.setFocus({ kind: 'all' });
+    // on phones the footer (your plate + action panel) covers the bottom of the screen
+    const footInset = (): Partial<Insets> => {
+      const f = footEl.current?.getBoundingClientRect();
+      const b = hostEl.current?.getBoundingClientRect();
+      return f && b && f.height > 0 ? { bottom: Math.max(0, b.bottom - f.top) + 6 } : {};
+    };
+    if (rolling || !framingRows) {
+      const apply = () => sc.setFocus(rolling ? { kind: 'bowl', seat: state.turn } : { kind: 'all' }, footInset());
+      apply();
+      const obs = new ResizeObserver(apply);
+      if (footEl.current) obs.observe(footEl.current);
+      return () => obs.disconnect();
+    }
     const apply = () => {
       const el = pickerEl.current;
       const host = hostEl.current;
@@ -387,78 +401,234 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote }: Props
     return () => obs.disconnect();
   }, [rolling, framingRows, state.turn]);
 
+  const doContinue = () => {
+    sfx.ui();
+    if (local) {
+      dispatch({ type: 'continue', by: 0 });
+      dispatch({ type: 'continue', by: 1 });
+    } else dispatch({ type: 'continue', by: bottom });
+  };
+
+  // ---------- Gamepad ----------
+  const pad = usePad();
+  const [cursor, setCursor] = useState<number | null>(null);
+  useEffect(() => setCursor(null), [state.turn, turnP.rolls, state.phase]);
+  const canPick = state.phase === 'roll' && myTurn && turnP.hasRolled && !lastRoll && !rollBusy;
+  const freeDice = canPick ? turnP.dice.map((d, i) => (d.kept ? -1 : i)).filter((i) => i >= 0) : [];
+  /** Free dice from left to right as they lie on screen. */
+  const byScreen = () =>
+    [...freeDice].sort((a, b) => (scene.current?.dieScreen(state.turn, a).x ?? a) - (scene.current?.dieScreen(state.turn, b).x ?? b));
+  const cur = !pad || !canPick ? null : cursor !== null && freeDice.includes(cursor) ? cursor : (byScreen()[0] ?? null);
+
+  const padRef = useRef<(b: PadBtn) => boolean>(() => false);
+  padRef.current = (b) => {
+    if (b === 'start' || b === 'select') return false;
+    if (viewCard) {
+      if (b === 'a' || b === 'b') setViewCard(null);
+      return true;
+    }
+    if (state.phase === 'roll') {
+      if (!myTurn || rollBusy) return true;
+      if (!turnP.hasRolled) {
+        if (b === 'a' || b === 'y') doRoll();
+      } else if (lastRoll) {
+        if (b === 'a' || b === 'y') doEnd();
+      } else if (b === 'left' || b === 'right' || b === 'up' || b === 'down') {
+        const ord = byScreen();
+        if (!ord.length) return true;
+        const i = cur === null ? -1 : ord.indexOf(cur);
+        const step = b === 'left' || b === 'up' ? -1 : 1;
+        setCursor(ord[(i + step + ord.length) % ord.length]);
+        sfx.ui();
+      } else if (b === 'a' && cur !== null) {
+        sfx.select();
+        dispatch({ type: 'toggle', by: state.turn, die: cur });
+      } else if (b === 'y') doEnd();
+      return true;
+    }
+    if (state.phase === 'favor') {
+      if (pickerSeat === null || !pickerP) return true;
+      if (!pickerOpen) {
+        if (b === 'a' || b === 'b') setPickerOpen(true);
+        return true;
+      }
+      const ids = pickerP.powers;
+      if (b === 'left' || b === 'right') {
+        const i = sel ? ids.indexOf(sel.power) : -1;
+        const next = ids[(i + (b === 'right' ? 1 : -1) + ids.length + (i < 0 && b === 'left' ? 1 : 0)) % ids.length];
+        sfx.card();
+        setSel({ power: next, level: 0, x: 0 });
+      } else if ((b === 'up' || b === 'down') && sel) {
+        const level = Math.max(0, Math.min(2, sel.level + (b === 'down' ? 1 : -1))) as 0 | 1 | 2;
+        if (level !== sel.level) sfx.select();
+        setSel({ ...sel, level });
+      } else if ((b === 'a' || b === 'y') && sel) {
+        sfx.power();
+        dispatch({ type: 'pick', by: pickerSeat, pick: sel });
+      } else if (b === 'a' && !sel) {
+        sfx.card();
+        setSel({ power: ids[0], level: 0, x: 0 });
+      } else if (b === 'x') dispatch({ type: 'pick', by: pickerSeat, pick: null });
+      else if (b === 'b') setPickerOpen(false);
+      return true;
+    }
+    if (resolving) {
+      if (b === 'a') {
+        if (playing) setStep(state.events.length);
+        else if (local || !state.players[bottom].continueReady) doContinue();
+      }
+      return true;
+    }
+    return true;
+  };
+  usePadHandler((b) => padRef.current(b), []);
+  useEffect(() => {
+    if (pad && state.phase === 'favor' && pickerOpen && pickerSeat !== null && !sel) {
+      setSel({ power: state.players[pickerSeat].powers[0], level: 0, x: 0 });
+    }
+  }, [pad, state.phase, pickerOpen, pickerSeat, sel, state.players]);
+
+  let hints: Hint[] = [];
+  if (viewCard) hints = [['b', 'Закрити картку']];
+  else if (state.phase === 'roll' && myTurn && !rollBusy) {
+    if (!turnP.hasRolled) hints = [['a', 'Кинути кістки']];
+    else if (lastRoll) hints = [['a', 'Готово']];
+    else
+      hints = [
+        [['left', 'right'], 'Кубик'],
+        ['a', turnP.dice[cur ?? -1]?.selected ? 'Повернути в миску' : 'Залишити кубик'],
+        ['y', turnP.dice.some((d) => !d.kept && d.selected) ? 'Залишити й перекинути' : 'Перекинути все'],
+      ];
+  } else if (state.phase === 'favor' && pickerSeat !== null) {
+    hints = pickerOpen
+      ? [
+          [['left', 'right'], 'Руна'],
+          [['up', 'down'], 'Рівень'],
+          ['a', 'Закликати'],
+          ['x', 'Без руни'],
+          ['b', 'Сховати'],
+        ]
+      : [['a', 'Обрати руну']];
+  } else if (resolving) hints = [['a', playing ? 'Пропустити' : state.winner === null ? 'Наступний раунд' : 'Далі']];
+  usePadHints(hints);
+
   // ---------- HUD ----------
   const renderPlate = (s: Seat, pos: 'top' | 'bottom') => {
     const p = state.players[s];
     const active = (state.phase === 'roll' && state.turn === s) || (state.phase === 'favor' && !p.pickDone);
     let sub = '';
-    if (state.phase === 'roll') sub = state.turn === s ? 'кидає кістки' : p.rolls >= ROLLS_PER_ROUND ? 'готово' : '';
+    if (state.phase === 'roll') sub = state.turn === s ? 'кидає кістки' : p.rolls >= ROLLS_PER_ROUND ? 'готово' : 'чекає';
     if (state.phase === 'favor') sub = p.pickDone ? 'руну обрано' : 'обирає руну…';
     const pk = revealed ? p.pick : null;
+    const h = hp(s);
+    const mine = !local && s === bottom;
     return (
-      <div className={`plate ${pos} ${active ? 'active' : ''}`}>
-        <div className="plate-name">
-          {p.name}
-          {state.first === s && <span className="first-mark" title="Ходить першим цього раунду">ᛟ</span>}
+      <div className={`plate ${pos} ${active ? 'active' : ''} ${h <= 5 ? 'low' : ''}`}>
+        <div className="plate-sigil" aria-hidden>
+          {/* default names all start with the same letter, so those show the seat number */}
+          {/\d$/.test(p.name.trim()) || !p.name.trim() ? s + 1 : p.name.trim().charAt(0).toUpperCase()}
         </div>
-        <div className="plate-stats">
-          <span className="st hp" title="Здоровʼя">
-            <i className="gem-ico" />
-            {hp(s)}
-          </span>
-          <span className="st tk" title="Жетони">
-            <TokenGlyph />
-            {tokens(s)}
-          </span>
-          <span className="pips" title="Кидки цього раунду">
-            {Array.from({ length: ROLLS_PER_ROUND }, (_, k) => (
-              <i key={k} className={k < p.rolls ? 'used' : ''} />
-            ))}
-          </span>
+        <div className="plate-body">
+          <div className="plate-name">
+            <span className="plate-title">{p.name}</span>
+            {mine && <span className="plate-you">ти</span>}
+            {state.first === s && (
+              <span className="first-mark" title="Ходить першим цього раунду">
+                ᛟ
+              </span>
+            )}
+          </div>
+          <div className="plate-hp" title={`Здоровʼя: ${h} з ${MAX_HP}`}>
+            <i style={{ width: `${(Math.max(0, h) / MAX_HP) * 100}%` }} />
+          </div>
+          <div className="plate-stats">
+            <span className="st hp" title="Здоровʼя">
+              <i className="gem-ico" />
+              {h}
+            </span>
+            <span className="st tk" title="Жетони">
+              <TokenGlyph />
+              {tokens(s)}
+            </span>
+            <span className="pips" title="Кидки цього раунду">
+              {Array.from({ length: ROLLS_PER_ROUND }, (_, k) => (
+                <i key={k} className={k < p.rolls ? 'used' : ''} />
+              ))}
+            </span>
+          </div>
+          {pk ? (
+            <button className="plate-sub link" onClick={() => setViewCard({ seat: s, id: pk.power })}>
+              {POWERS[pk.power].rune} {POWERS[pk.power].name} · рівень {pk.level + 1}
+            </button>
+          ) : (
+            sub && <div className="plate-sub">{sub}</div>
+          )}
         </div>
-        {pk ? (
-          <button className="plate-sub link" onClick={() => setViewCard({ seat: s, id: pk.power })}>
-            {POWERS[pk.power].rune} {POWERS[pk.power].name} · рівень {pk.level + 1}
-          </button>
-        ) : (
-          sub && <div className="plate-sub">{sub}</div>
-        )}
       </div>
     );
   };
 
+  const keyHint = (text: string) =>
+    !pad && (
+      <span className="key-hint">
+        <kbd>Пробіл</kbd> {text}
+      </span>
+    );
+
   const renderDock = () => {
     if (state.phase === 'roll') {
       const n = turnP.name;
-      const selected = turnP.dice.some((d) => d.selected);
+      const keep = turnP.dice.filter((d) => !d.kept && d.selected).length;
+      const free = turnP.dice.filter((d) => !d.kept).length;
+      const roll = Math.min(turnP.rolls + (turnP.hasRolled ? 0 : 1), ROLLS_PER_ROUND);
       return (
         <>
           <div className="phase-tag">
-            Раунд {state.round} · кидок {Math.min(turnP.rolls + (turnP.hasRolled ? 0 : 1), 3)}/3
+            Раунд {state.round}
+            <span className="roll-steps" aria-label={`Кидок ${roll} з ${ROLLS_PER_ROUND}`}>
+              {Array.from({ length: ROLLS_PER_ROUND }, (_, k) => (
+                <i key={k} className={k < roll - 1 ? 'done' : k === roll - 1 ? 'now' : ''} />
+              ))}
+            </span>
+            кидок {roll}/{ROLLS_PER_ROUND}
           </div>
           {myTurn ? (
             !turnP.hasRolled ? (
-              <button className="btn primary big" onClick={doRoll} disabled={rollBusy}>
-                {local ? `${n}: кинути` : 'Кинути кістки'}
-              </button>
+              <>
+                <div className="dock-title">{local ? `Хід: ${n}` : 'Твій хід'}</div>
+                <button className="btn primary big go" onClick={doRoll} disabled={rollBusy}>
+                  <Icon name="dice" className="btn-ico" /> Кинути кістки
+                </button>
+                {keyHint('кинути')}
+              </>
             ) : (
-              <button className="btn primary big" onClick={doEnd} disabled={rollBusy}>
-                {lastRoll ? 'Готово' : selected ? 'Залишити вибрані' : 'Перекинути все'}
-              </button>
+              <>
+                <div className="dock-title">
+                  {rollBusy
+                    ? 'Кістки котяться…'
+                    : lastRoll
+                      ? 'Останній кидок: усі кубики залишаються'
+                      : keep
+                        ? `Залишаєш ${keep}, перекинеш ${free - keep}`
+                        : 'Обери кубики, які залишаєш'}
+                </div>
+                <button className="btn primary big go" onClick={doEnd} disabled={rollBusy}>
+                  {!lastRoll && <Icon name="dice" className="btn-ico" />}
+                  {lastRoll ? 'Готово' : keep === free ? 'Залишити всі' : keep ? 'Залишити й перекинути' : 'Перекинути все'}
+                </button>
+                {!rollBusy && !lastRoll && <div className="hint">{pad ? 'Обери кубики курсором' : 'Тапни кубики в мисці, які залишаєш'}</div>}
+                {!rollBusy && keyHint('підтвердити')}
+              </>
             )
           ) : (
             <div className="waiting">Кидає {n}…</div>
           )}
-          <div className="hint">
-            {myTurn && rollBusy && 'Кістки котяться…'}
-            {myTurn && !rollBusy && turnP.hasRolled && !lastRoll && 'Тапни кубики в мисці, які залишаєш. Решту перекинеш.'}
-            {myTurn && !rollBusy && turnP.hasRolled && lastRoll && 'Останній кидок: усі кубики залишаються.'}
-            {myTurn && !turnP.hasRolled && !rollBusy && 'Пробіл: кинути / підтвердити'}
-          </div>
         </>
       );
     }
     if (state.phase === 'favor') {
+      // the open rune picker is the panel now
+      if (pickerSeat !== null && pickerOpen) return null;
       return (
         <>
           <div className="phase-tag">Раунд {state.round} · руни</div>
@@ -467,7 +637,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote }: Props
           ) : (
             !pickerOpen && (
               <button className="btn primary" onClick={() => setPickerOpen(true)}>
-                Обрати руну
+                <Icon name="rune" className="btn-ico" /> Обрати руну
               </button>
             )
           )}
@@ -489,15 +659,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote }: Props
             (waitingOther ? (
               <div className="waiting">Чекаємо суперника…</div>
             ) : (
-              <button
-                className="btn primary"
-                onClick={() => {
-                  if (local) {
-                    dispatch({ type: 'continue', by: 0 });
-                    dispatch({ type: 'continue', by: 1 });
-                  } else dispatch({ type: 'continue', by: bottom });
-                }}
-              >
+              <button className="btn primary go" onClick={doContinue}>
                 {state.winner === null ? 'Наступний раунд' : 'Далі'}
               </button>
             ))}
@@ -512,6 +674,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote }: Props
     return null;
   };
 
+  const dock = renderDock();
   const reveal = resolving && step < 0;
   const pickerP = pickerSeat !== null ? state.players[pickerSeat] : null;
   const projected = pickerP ? pickerP.tokens + pickerP.dice.reduce((n, d, i) => n + (face(i, d)?.gold ? 1 : 0), 0) : 0;
@@ -520,11 +683,13 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote }: Props
   const vcLevel = viewCard && revealed && vcPick?.power === viewCard.id ? vcPick.level : viewCard && sel?.power === viewCard.id && viewCard.seat === pickerSeat ? sel.level : null;
 
   return (
-    <div className="board3d">
+    <div className={`board3d ${pad ? 'has-pad' : ''}`}>
       <div className="scene-host" ref={hostEl} />
       {renderPlate(top, 'top')}
-      {renderPlate(view, 'bottom')}
-      <div className={`dock ${state.phase}`}>{renderDock()}</div>
+      <div className="hud-foot" ref={footEl}>
+        {renderPlate(view, 'bottom')}
+        {dock && <div className={`dock ${state.phase}`}>{dock}</div>}
+      </div>
       {netNote && <div className="net-note">{netNote}</div>}
       {banner && (
         <div key={banner.key} className="turn-banner">
@@ -572,7 +737,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote }: Props
                 affordable={projected}
                 onClick={() => {
                   if (sel?.power !== id) {
-                    sfx.select();
+                    sfx.card();
                     setSel({ power: id, level: 0, x: 0 });
                   }
                 }}

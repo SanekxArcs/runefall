@@ -1,0 +1,4 @@
+Sound effects: Kenney (kenney.nl) - Casino Audio, RPG Audio, Impact Sounds, Interface Sounds. CC0.
+Music: "Medieval: Kings Feast" by RandomMind, "Viking Tales" by Eldritch Grim (opengameart.org). CC0.
+Fireplace loop: "Fireplace Sound Loop" by PagDev (opengameart.org). CC0.
+Icons (src/ui/gameIcons.ts): game-icons.net by Lorc and Delapouite. CC BY 3.0.

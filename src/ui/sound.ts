@@ -1,47 +1,176 @@
-// Small procedural sound kit (no audio files needed).
-let ctx: AudioContext | null = null;
-let muted = false;
-try {
-  muted = localStorage.getItem('runefall-muted') === '1';
-} catch {
-  /* ignore */
+// Sound: recorded effects (Kenney, CC0), tavern music and a crackling hearth (OpenGameArt, CC0).
+// Effects are decoded into Web Audio buffers on first use; music streams through media elements.
+// A couple of sounds with no good recording (the battle horn, rune shimmer) are synthesised.
+
+type Group =
+  | 'roll' | 'die' | 'shake' | 'clack' | 'select' | 'token' | 'steal' | 'chop' | 'punch' | 'clang' | 'glass'
+  | 'thud' | 'ting' | 'bell' | 'fail' | 'page' | 'card' | 'draw' | 'coinland' | 'ui';
+
+const FILES: Record<Group, string[]> = {
+  roll: ['roll-1', 'roll-2', 'roll-3'],
+  die: ['die-1', 'die-2', 'die-3', 'die-4'],
+  shake: ['shake-1', 'shake-2'],
+  clack: ['clack-0', 'clack-1', 'clack-2', 'clack-3', 'clack-4'],
+  select: ['select-1', 'select-2', 'select-3'],
+  token: ['token-1', 'token-2', 'token-3', 'token-4'],
+  steal: ['steal-1', 'steal-2'],
+  chop: ['chop-1'],
+  punch: ['punch-0', 'punch-1', 'punch-2'],
+  clang: ['clang-0', 'clang-1', 'clang-2'],
+  glass: ['glass-0', 'glass-1', 'glass-2'],
+  thud: ['thud-0', 'thud-1', 'thud-2'],
+  ting: ['ting-0', 'ting-1', 'ting-2'],
+  bell: ['bell-1', 'bell-2'],
+  fail: ['fail-1'],
+  page: ['page-1', 'page-2'],
+  card: ['card-1', 'card-2', 'card-3'],
+  draw: ['draw-1'],
+  coinland: ['coinland-1', 'coinland-2'],
+  ui: ['ui-1', 'ui-2', 'ui-3'],
+};
+
+const TRACKS = ['kings-feast', 'vikings-at-shore', 'ditty-at-the-camp'];
+const BASE = `${import.meta.env.BASE_URL}audio/`;
+
+// ---------- settings ----------
+
+export interface SoundSettings {
+  sfx: boolean;
+  music: boolean;
+  sfxVol: number;
+  musicVol: number;
+}
+const KEY = 'runefall-sound';
+const DEFAULTS: SoundSettings = { sfx: true, music: true, sfxVol: 0.8, musicVol: 0.45 };
+
+function loadSettings(): SoundSettings {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (raw) return { ...DEFAULTS, ...JSON.parse(raw) };
+    // older versions only stored a mute flag
+    if (localStorage.getItem('runefall-muted') === '1') return { ...DEFAULTS, sfx: false, music: false };
+  } catch {
+    /* storage blocked */
+  }
+  return { ...DEFAULTS };
+}
+let settings = loadSettings();
+const listeners = new Set<() => void>();
+
+export const getSound = () => settings;
+export function setSound(patch: Partial<SoundSettings>) {
+  settings = { ...settings, ...patch };
+  try {
+    localStorage.setItem(KEY, JSON.stringify(settings));
+  } catch {
+    /* ignore */
+  }
+  applyGains();
+  if (settings.music) startMusic();
+  else stopMusic();
+  listeners.forEach((f) => f());
+}
+export function onSound(f: () => void) {
+  listeners.add(f);
+  return () => {
+    listeners.delete(f);
+  };
+}
+/** Kept for the quick mute button: true when both effects and music are off. */
+export const isMuted = () => !settings.sfx && !settings.music;
+export function setMuted(m: boolean) {
+  setSound({ sfx: !m, music: !m });
 }
 
+// ---------- audio graph ----------
+
+let ctx: AudioContext | null = null;
+let sfxBus: GainNode;
+let musicBus: GainNode;
+
 function ac() {
-  if (!ctx) ctx = new AudioContext();
+  if (!ctx) {
+    ctx = new AudioContext();
+    sfxBus = ctx.createGain();
+    musicBus = ctx.createGain();
+    sfxBus.connect(ctx.destination);
+    musicBus.connect(ctx.destination);
+    applyGains();
+  }
   if (ctx.state === 'suspended') void ctx.resume();
   return ctx;
 }
 
-export const isMuted = () => muted;
-export function setMuted(m: boolean) {
-  muted = m;
-  try {
-    localStorage.setItem('runefall-muted', m ? '1' : '0');
-  } catch {
-    /* ignore */
-  }
+function applyGains() {
+  if (!ctx) return;
+  const t = ctx.currentTime;
+  sfxBus.gain.setTargetAtTime(settings.sfx ? settings.sfxVol : 0, t, 0.05);
+  musicBus.gain.setTargetAtTime(settings.music ? settings.musicVol : 0, t, 0.3);
 }
 
-function noise(dur: number, freq: number, q: number, gain: number, delay = 0) {
+const buffers = new Map<string, AudioBuffer>();
+const loading = new Map<string, Promise<void>>();
+function load(name: string) {
+  if (buffers.has(name) || loading.has(name)) return loading.get(name);
+  const p = fetch(`${BASE}sfx/${name}.mp3`)
+    .then((r) => r.arrayBuffer())
+    .then((a) => ac().decodeAudioData(a))
+    .then((b) => void buffers.set(name, b))
+    .catch(() => undefined);
+  loading.set(name, p);
+  return p;
+}
+function preloadAll() {
+  for (const names of Object.values(FILES)) names.forEach(load);
+}
+
+// Browsers only allow sound after a user gesture: unlock, preload and start music on the first one.
+let unlocked = false;
+function unlock() {
+  if (unlocked) return;
+  unlocked = true;
+  ac();
+  preloadAll();
+  if (settings.music) startMusic();
+}
+if (typeof window !== 'undefined') {
+  for (const ev of ['pointerdown', 'keydown', 'touchend'] as const) window.addEventListener(ev, unlock, { once: false, passive: true });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) pauseMusic();
+    else if (settings.music && unlocked) startMusic();
+  });
+}
+
+interface PlayOpts {
+  vol?: number;
+  rate?: number;
+  delay?: number;
+}
+const lastPick = new Map<Group, number>();
+function play(group: Group, o: PlayOpts = {}) {
+  if (!settings.sfx || !unlocked) return;
+  const names = FILES[group];
+  // never the same variant twice in a row
+  let i = Math.floor(Math.random() * names.length);
+  if (names.length > 1 && i === lastPick.get(group)) i = (i + 1) % names.length;
+  lastPick.set(group, i);
+  const buf = buffers.get(names[i]);
+  if (!buf) {
+    void load(names[i]);
+    return;
+  }
   const c = ac();
-  const len = Math.floor(c.sampleRate * dur);
-  const buf = c.createBuffer(1, len, c.sampleRate);
-  const data = buf.getChannelData(0);
-  for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3);
   const src = c.createBufferSource();
   src.buffer = buf;
-  const bp = c.createBiquadFilter();
-  bp.type = 'bandpass';
-  bp.frequency.value = freq;
-  bp.Q.value = q;
+  src.playbackRate.value = (o.rate ?? 1) * (0.94 + Math.random() * 0.12);
   const g = c.createGain();
-  g.gain.value = gain;
-  src.connect(bp).connect(g).connect(c.destination);
-  src.start(c.currentTime + delay);
+  g.gain.value = o.vol ?? 1;
+  src.connect(g).connect(sfxBus);
+  src.start(c.currentTime + (o.delay ?? 0));
 }
 
 function tone(freq: number, dur: number, type: OscillatorType, gain: number, delay = 0, slide = 0) {
+  if (!settings.sfx || !unlocked) return;
   const c = ac();
   const o = c.createOscillator();
   o.type = type;
@@ -50,60 +179,234 @@ function tone(freq: number, dur: number, type: OscillatorType, gain: number, del
   if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(30, freq + slide), t + dur);
   const g = c.createGain();
   g.gain.setValueAtTime(0.0001, t);
-  g.gain.exponentialRampToValueAtTime(gain, t + 0.01);
+  g.gain.exponentialRampToValueAtTime(gain, t + 0.02);
   g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-  o.connect(g).connect(c.destination);
+  o.connect(g).connect(sfxBus);
   o.start(t);
   o.stop(t + dur + 0.05);
 }
 
+/** A war horn: two detuned saws through a soft low-pass, with a slow swell and a little vibrato. */
+function horn(base: number, dur: number, delay = 0, level = 0.11) {
+  if (!settings.sfx || !unlocked) return;
+  const c = ac();
+  const t = c.currentTime + delay;
+  const lp = c.createBiquadFilter();
+  lp.type = 'lowpass';
+  lp.frequency.setValueAtTime(300, t);
+  lp.frequency.linearRampToValueAtTime(1100, t + 0.35);
+  lp.frequency.linearRampToValueAtTime(700, t + dur);
+  lp.Q.value = 2;
+  const g = c.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(level, t + 0.3);
+  g.gain.setValueAtTime(level, t + dur - 0.4);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  const vib = c.createOscillator();
+  vib.frequency.value = 5;
+  const vibAmt = c.createGain();
+  vibAmt.gain.value = 1.5;
+  vib.connect(vibAmt);
+  for (const [mul, det] of [
+    [1, -6],
+    [1, 7],
+    [1.5, 0],
+  ] as const) {
+    const o = c.createOscillator();
+    o.type = 'sawtooth';
+    o.frequency.setValueAtTime(base * mul * 0.94, t);
+    o.frequency.linearRampToValueAtTime(base * mul, t + 0.18);
+    o.detune.value = det;
+    vibAmt.connect(o.frequency);
+    const og = c.createGain();
+    og.gain.value = mul === 1 ? 0.5 : 0.25;
+    o.connect(og).connect(lp);
+    o.start(t);
+    o.stop(t + dur + 0.1);
+  }
+  vib.start(t);
+  vib.stop(t + dur + 0.1);
+  lp.connect(g).connect(sfxBus);
+}
+
+/** A soft rising shimmer for runes. */
+function shimmer(delay = 0) {
+  [523, 659, 784, 1047].forEach((f, k) => tone(f, 0.9, 'sine', 0.035, delay + k * 0.06));
+}
+
 export const sfx = {
   roll(n = 6) {
-    if (muted) return;
-    for (let i = 0; i < n * 2; i++) noise(0.05, 1800 + Math.random() * 1600, 3, 0.5, i * 0.045 + Math.random() * 0.03);
+    play('roll', { vol: 0.9 });
+    if (n > 3) play('die', { vol: 0.6, delay: 0.18 });
   },
   clack() {
-    if (muted) return;
-    noise(0.06, 2500, 4, 0.6);
+    play('clack', { vol: 0.7 });
   },
   select() {
-    if (muted) return;
-    noise(0.04, 3200, 6, 0.35);
-    tone(660, 0.08, 'triangle', 0.05);
+    play('select', { vol: 0.8 });
   },
-  hit() {
-    if (muted) return;
-    noise(0.25, 300, 1, 1.4);
-    tone(110, 0.25, 'sine', 0.35, 0, -60);
+  ui() {
+    play('ui', { vol: 0.5 });
   },
-  block() {
-    if (muted) return;
-    noise(0.12, 4000, 8, 0.7);
-    tone(1400, 0.2, 'triangle', 0.06);
+  card() {
+    play('card', { vol: 0.8 });
+  },
+  page() {
+    play('page', { vol: 0.7 });
+  },
+  hit(kind: 'axe' | 'arrow' | 'bolt' = 'axe') {
+    if (kind === 'axe') {
+      play('chop', { vol: 0.9 });
+      play('punch', { vol: 0.55 });
+    } else if (kind === 'arrow') play('thud', { vol: 0.9, rate: 1.2 });
+    else play('punch', { vol: 0.7, rate: 1.3 });
+  },
+  gem() {
+    play('glass', { vol: 0.45 });
+  },
+  heal() {
+    shimmer();
+  },
+  block(kind: 'axe' | 'arrow' = 'axe') {
+    if (kind === 'axe') play('clang', { vol: 0.75 });
+    else play('ting', { vol: 0.8 });
+  },
+  arrow() {
+    play('draw', { vol: 0.35, rate: 1.6 });
   },
   coin() {
-    if (muted) return;
-    tone(1568, 0.15, 'triangle', 0.08);
-    tone(2093, 0.25, 'triangle', 0.06, 0.07);
+    play('token', { vol: 0.7 });
   },
   steal() {
-    if (muted) return;
-    tone(900, 0.12, 'triangle', 0.07, 0, -300);
-    tone(700, 0.15, 'triangle', 0.06, 0.08, -300);
+    play('steal', { vol: 0.85 });
   },
   power() {
-    if (muted) return;
-    tone(196, 0.9, 'sawtooth', 0.05, 0, 100);
-    tone(294, 0.9, 'sine', 0.08, 0.05);
-    noise(0.6, 600, 0.7, 0.4);
+    play('bell', { vol: 0.5 });
+    shimmer(0.05);
   },
   fail() {
-    if (muted) return;
-    tone(220, 0.4, 'square', 0.04, 0, -120);
+    play('fail', { vol: 0.6 });
+    tone(196, 0.45, 'triangle', 0.05, 0.05, -80);
   },
   horn() {
-    if (muted) return;
-    tone(147, 1.4, 'sawtooth', 0.05, 0, 0);
-    tone(220, 1.4, 'sawtooth', 0.035, 0.15, 0);
+    horn(110, 1.5);
+    horn(110 * 1.5, 1.1, 0.25, 0.05);
+  },
+  coinFlick() {
+    play('ting', { vol: 0.6, rate: 1.4 });
+  },
+  coinLand() {
+    play('coinland', { vol: 0.8 });
+  },
+  shake() {
+    play('shake', { vol: 0.6 });
   },
 };
+
+// ---------- music ----------
+
+let deck: HTMLAudioElement[] = [];
+let deckGain: GainNode[] = [];
+let current = -1;
+let trackIdx = Math.floor(Math.random() * TRACKS.length);
+let fireSrc: AudioBufferSourceNode | null = null;
+let fireBuf: AudioBuffer | null = null;
+let playing = false;
+let fadeTimer: ReturnType<typeof setTimeout> | undefined;
+
+const FADE = 2.5;
+const FIRE_LEVEL = 0.35;
+
+function ensureDeck() {
+  if (deck.length) return;
+  const c = ac();
+  for (let i = 0; i < 2; i++) {
+    const a = new Audio();
+    a.preload = 'auto';
+    a.crossOrigin = 'anonymous';
+    const src = c.createMediaElementSource(a);
+    const g = c.createGain();
+    g.gain.value = 0;
+    src.connect(g).connect(musicBus);
+    a.addEventListener('timeupdate', () => {
+      // start the next track a little before this one ends
+      if (i === current && a.duration && a.duration - a.currentTime < FADE + 0.2) nextTrack();
+    });
+    deck.push(a);
+    deckGain.push(g);
+  }
+}
+
+function nextTrack() {
+  if (!playing) return;
+  const c = ac();
+  const prev = current;
+  current = current === 0 ? 1 : 0;
+  trackIdx = (trackIdx + 1) % TRACKS.length;
+  const a = deck[current];
+  a.src = `${BASE}music/${TRACKS[trackIdx]}.mp3`;
+  a.currentTime = 0;
+  void a.play().catch(() => undefined);
+  const t = c.currentTime;
+  deckGain[current].gain.cancelScheduledValues(t);
+  deckGain[current].gain.setValueAtTime(0.0001, t);
+  deckGain[current].gain.linearRampToValueAtTime(1, t + FADE);
+  if (prev >= 0) {
+    deckGain[prev].gain.cancelScheduledValues(t);
+    deckGain[prev].gain.setValueAtTime(deckGain[prev].gain.value, t);
+    deckGain[prev].gain.linearRampToValueAtTime(0, t + FADE);
+    const old = deck[prev];
+    clearTimeout(fadeTimer);
+    fadeTimer = setTimeout(() => old.pause(), FADE * 1000 + 100);
+  }
+}
+
+async function startFire() {
+  const c = ac();
+  if (fireSrc) return;
+  if (!fireBuf) {
+    try {
+      const r = await fetch(`${BASE}music/fire.mp3`);
+      fireBuf = await c.decodeAudioData(await r.arrayBuffer());
+    } catch {
+      return;
+    }
+  }
+  if (!playing || fireSrc) return;
+  const s = c.createBufferSource();
+  s.buffer = fireBuf;
+  s.loop = true;
+  // skip the encoder padding at both ends so the loop has no gap
+  s.loopStart = 0.06;
+  s.loopEnd = fireBuf.duration - 0.06;
+  const g = c.createGain();
+  g.gain.value = FIRE_LEVEL;
+  s.connect(g).connect(musicBus);
+  s.start(c.currentTime, 0.06);
+  fireSrc = s;
+}
+
+function startMusic() {
+  if (!unlocked || playing || document.hidden) return;
+  ac();
+  ensureDeck();
+  playing = true;
+  void startFire();
+  if (current >= 0 && deck[current].src && !deck[current].ended) {
+    void deck[current].play().catch(() => undefined);
+    const t = ac().currentTime;
+    deckGain[current].gain.setTargetAtTime(1, t, 0.4);
+  } else nextTrack();
+}
+
+function pauseMusic() {
+  if (!playing) return;
+  playing = false;
+  deck.forEach((a) => a.pause());
+  fireSrc?.stop();
+  fireSrc = null;
+}
+
+function stopMusic() {
+  pauseMusic();
+}

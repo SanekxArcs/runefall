@@ -6,16 +6,18 @@ import { floatText } from '../ui/fx';
 import { sfx } from '../ui/sound';
 import { BOWL_INNER_R, DIE, FACE_NORMALS, FLOOR_Y } from './physics';
 import {
-  clothTexture,
+  TableKind,
   dieFaceTexture,
   glowTexture,
   ringsTexture,
   runeSprite,
+  tableSurface,
   tabletTexture,
   tokenTexture,
   woodTexture,
 } from './textures';
 import { Tweens, ease } from './tween';
+import { getTable, onTable } from '../ui/prefs';
 
 // ---------- Layout ----------
 // Positions are given for seat 0 (the near side, +z); seat 1 is mirrored through the centre.
@@ -77,7 +79,7 @@ const TOKEN_H = 0.055;
 const STACK = 5;
 const MAX_TOKENS = 90;
 
-export type Mark = 'attack' | 'block' | 'gold' | 'steal' | 'target' | 'selected' | null;
+export type Mark = 'attack' | 'block' | 'gold' | 'steal' | 'target' | 'selected' | 'cursor' | null;
 
 export interface SceneHandlers {
   onDieClick: (seat: Seat, i: number) => void;
@@ -242,6 +244,7 @@ export class Scene3D {
 
   dispose() {
     cancelAnimationFrame(this.raf);
+    this.unTable?.();
     this.resizeObs.disconnect();
     this.renderer.domElement.removeEventListener('pointerdown', this.onPointer);
     this.renderer.domElement.removeEventListener('pointermove', this.onHover);
@@ -251,15 +254,25 @@ export class Scene3D {
 
   // ---------- building ----------
 
+  private table!: THREE.Mesh;
+  private unTable?: () => void;
   private buildTable() {
-    const cloth = new THREE.Mesh(
-      new THREE.PlaneGeometry(40, 40),
-      new THREE.MeshStandardMaterial({ map: clothTexture(), roughness: 0.95, color: '#b9bba8' }),
-    );
-    (cloth.material as THREE.MeshStandardMaterial).map!.repeat.set(8, 8);
-    cloth.rotation.x = -Math.PI / 2;
-    cloth.receiveShadow = true;
-    this.scene.add(cloth);
+    this.table = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.MeshStandardMaterial());
+    this.table.rotation.x = -Math.PI / 2;
+    this.table.receiveShadow = true;
+    this.scene.add(this.table);
+    this.setSurface(getTable());
+    this.unTable = onTable((t) => this.setSurface(t));
+  }
+  private setSurface(kind: TableKind) {
+    const s = tableSurface(kind);
+    const m = this.table.material as THREE.MeshStandardMaterial;
+    m.map = s.map;
+    m.bumpMap = s.bump ?? null;
+    m.bumpScale = s.bumpScale ?? 1;
+    m.roughness = s.roughness;
+    m.color.set(s.color);
+    m.needsUpdate = true;
   }
 
   private buildBowl(seat: Seat) {
@@ -731,7 +744,8 @@ export class Scene3D {
           }
         }
         // highlight
-        const mark = d.selected && !d.kept ? 'selected' : info.marks(s, i);
+        const given = info.marks(s, i);
+        const mark = given === 'cursor' ? given : d.selected && !d.kept ? 'selected' : given;
         const colors: Record<string, string> = {
           selected: '#ffb35c',
           attack: '#ff4a30',
@@ -739,6 +753,7 @@ export class Scene3D {
           gold: '#ffd060',
           steal: '#a070ff',
           target: '#e050ff',
+          cursor: '#ffffff',
         };
         o.halo.visible = !!mark;
         if (mark) (o.halo.material as THREE.MeshBasicMaterial).color.set(colors[mark]);
@@ -807,6 +822,7 @@ export class Scene3D {
     const dir = new THREE.Vector3((Math.random() - 0.5) * 0.8, 1, (Math.random() - 0.5) * 0.8);
     const id = (g.userData.anim = (g.userData.anim ?? 0) + 1);
     this.burst(home.clone().add(new THREE.Vector3(0, 0.15, 0)), 'blood', 10, 0.5);
+    sfx.gem();
     this.tweens.add(
       750,
       (k) => {
@@ -841,6 +857,7 @@ export class Scene3D {
     g.position.copy(this.gemPos(seat, j));
     g.scale.setScalar(0.001);
     this.burst(g.position.clone().add(new THREE.Vector3(0, 0.1, 0)), 'heal', 6, 0.4);
+    if (j % 3 === 0) sfx.heal();
     this.tweens.add(600, (k) => g.userData.anim === id && g.scale.setScalar(Math.max(0.001, s0 * k)), {
       ease: ease.outBack,
       delay: (j % 3) * 60,
@@ -1351,7 +1368,7 @@ export class Scene3D {
         const allHits = e.hitDice.length + Math.min(e.extraHits, 12);
         const blockedK = (k: number) => k < e.blocked && k < allHits;
         const strike = () => {
-          sfx.hit();
+          sfx.hit(melee ? 'axe' : 'arrow');
           this.burst(gems, 'blood', 10, 0.45);
           hit(o);
         };
@@ -1369,7 +1386,7 @@ export class Scene3D {
                 stopShort: DIE * 0.55,
                 lift: 0.4,
                 onContact: () => {
-                  sfx.block();
+                  sfx.block('axe');
                   this.burst(meet, 'spark', 14, 0.4);
                   this.flash(meet, 'spark', 0.9, 0.3);
                 },
@@ -1390,7 +1407,7 @@ export class Scene3D {
                 dur: 360,
                 arc: 0.4,
                 onLand: () => {
-                  sfx.block();
+                  sfx.block('arrow');
                   this.burst(catchPt, 'spark', 12, 0.35);
                 },
               });
@@ -1413,7 +1430,7 @@ export class Scene3D {
             arc: melee ? 1 : 1.4,
             onLand: () => {
               if (blocked) {
-                sfx.block();
+                sfx.block(melee ? 'axe' : 'arrow');
                 this.burst(tgt, 'spark', 8, 0.3);
               } else strike();
             },
@@ -1457,7 +1474,7 @@ export class Scene3D {
                 dur: 360,
                 arc: 0.2,
                 onLand: () => {
-                  sfx.hit();
+                  sfx.hit('bolt');
                   this.flash(this.gemsCenter(o), 'bolt', 1.4, 0.3);
                   hit(o);
                 },
@@ -1485,12 +1502,12 @@ export class Scene3D {
           case 'trick':
             (e.targets ?? []).forEach((d, k) => {
               const t = dieOf(o, d).targetPos.clone().add(new THREE.Vector3(0, 0.2, 0));
-              this.projectile('bolt', c, t, { delay: go + k * 160, dur: 420, arc: 0.3, onLand: () => (sfx.hit(), this.burst(t, 'steal', 10, 0.35)) });
+              this.projectile('bolt', c, t, { delay: go + k * 160, dur: 420, arc: 0.3, onLand: () => (sfx.hit('bolt'), this.burst(t, 'steal', 10, 0.35)) });
             });
             break;
           case 'thief': {
             const t = this.tabletPos(o, state.players[o].pick?.power);
-            this.projectile('bolt', c, t, { delay: go, dur: 420, onLand: () => (sfx.hit(), this.burst(t, 'spark', 14, 0.45)) });
+            this.projectile('bolt', c, t, { delay: go, dur: 420, onLand: () => (sfx.hit('bolt'), this.burst(t, 'spark', 14, 0.45)) });
             break;
           }
           case 'might':

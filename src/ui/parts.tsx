@@ -20,6 +20,19 @@ export function FavorCard(p: CardProps) {
       className={`card ${p.selected ? 'selected' : ''} ${p.onClick ? 'clickable' : ''} ${p.compact ? 'compact' : ''} ${p.dense ? 'dense' : ''}`}
       style={{ ['--hue' as string]: def.hue }}
       onClick={p.onClick}
+      tabIndex={p.onClick ? 0 : undefined}
+      role={p.onClick ? 'button' : undefined}
+      aria-pressed={p.onClick ? !!p.selected : undefined}
+      onKeyDown={
+        p.onClick
+          ? (e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                p.onClick!();
+              }
+            }
+          : undefined
+      }
     >
       <span className="corner tl" />
       <span className="corner tr" />
