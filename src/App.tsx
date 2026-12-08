@@ -1,4 +1,5 @@
 import { ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { BOT_LEVELS, BotLevel, botDraft } from './engine/bot';
 import { Action, GameState, Seat, apply, newGame, redactFor } from './engine/engine';
 import { CODE_LEN, Link, NetMsg, host, join, normalizeCode } from './net/net';
 import { Board } from './ui/Board';
@@ -10,7 +11,14 @@ import { QrCode, Scanner } from './ui/Qr';
 import { Settings } from './ui/Settings';
 import { getSound, isMuted, onSound, setMuted, sfx } from './ui/sound';
 
-type Mode = 'menu' | 'local' | 'host' | 'guest';
+type Mode = 'menu' | 'local' | 'bot' | 'host' | 'guest';
+
+const BOT_INFO: Record<BotLevel, { label: string; name: string; hint: string }> = {
+  easy: { label: 'Легкий', name: 'Юнга', hint: 'Кидає навмання, руни майже не кличе' },
+  normal: { label: 'Звичайний', name: 'Воїн', hint: 'Тримає добрі кубики і бʼє рунами' },
+  hard: { label: 'Важкий', name: 'Ярл', hint: 'Прораховує раунд наперед і читає твої руни' },
+};
+const BOT_SEAT: Seat = 1;
 
 function Stage({ children }: { children: ReactNode }) {
   return <div className="stage">{children}</div>;
@@ -68,6 +76,11 @@ export default function App() {
 
   useEffect(() => save('rf-name1', name1), [name1]);
   useEffect(() => save('rf-name2', name2), [name2]);
+  const [botLevel, setBotLevel] = useState<BotLevel>(() => {
+    const v = load('rf-bot', 'normal') as BotLevel;
+    return BOT_LEVELS.includes(v) ? v : 'normal';
+  });
+  useEffect(() => save('rf-bot', botLevel), [botLevel]);
 
   const commit = useCallback((n: GameState) => {
     gameRef.current = n;
@@ -107,6 +120,18 @@ export default function App() {
     setMode('local');
     commit(newGame([name1 || 'Гравець 1', name2 || 'Гравець 2']));
   };
+
+  const startBot = () => {
+    setMode('bot');
+    commit(newGame([name1 || 'Гравець 1', BOT_INFO[botLevel].name]));
+  };
+
+  // the bot picks its runes as soon as the draft opens (again after a rematch)
+  useEffect(() => {
+    if (mode !== 'bot' || game?.phase !== 'draft' || game.players[BOT_SEAT].draftDone) return;
+    const t = setTimeout(() => dispatch({ type: 'draft', by: BOT_SEAT, powers: botDraft(botLevel) }), 500);
+    return () => clearTimeout(t);
+  }, [mode, game, botLevel, dispatch]);
 
   const startHost = () => {
     setMode('host');
@@ -216,6 +241,32 @@ export default function App() {
             </button>
           </section>
           <section className="menu-card">
+            <h3>Проти бота</h3>
+            <label>
+              Твоє імʼя <input value={name1} maxLength={18} onChange={(e) => setName1(e.target.value)} />
+            </label>
+            <div className="level-pick" role="radiogroup" aria-label="Складність">
+              {BOT_LEVELS.map((l) => (
+                <button
+                  key={l}
+                  role="radio"
+                  aria-checked={botLevel === l}
+                  className={`btn small ${botLevel === l ? 'on' : 'ghost'}`}
+                  onClick={() => {
+                    sfx.select();
+                    setBotLevel(l);
+                  }}
+                >
+                  {BOT_INFO[l].label}
+                </button>
+              ))}
+            </div>
+            <p className="level-hint">{BOT_INFO[botLevel].hint}</p>
+            <button className="btn primary big" onClick={startBot}>
+              Грати з ботом
+            </button>
+          </section>
+          <section className="menu-card">
             <h3>Через мережу</h3>
             <label>
               Твоє імʼя <input value={name1} maxLength={18} onChange={(e) => setName1(e.target.value)} />
@@ -317,7 +368,17 @@ export default function App() {
       />
     );
   } else {
-    body = <Board state={game} bottom={seat} canAct={canAct} dispatch={dispatch} local={local} netNote={net || error} />;
+    body = (
+      <Board
+        state={game}
+        bottom={seat}
+        canAct={canAct}
+        dispatch={dispatch}
+        local={local}
+        netNote={net || error}
+        bot={mode === 'bot' ? { seat: BOT_SEAT, level: botLevel } : undefined}
+      />
+    );
   }
 
   return (

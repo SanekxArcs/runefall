@@ -1407,3 +1407,32 @@ button.card-lvl:hover {
 .caption {
   font-weight: 700;
 }
+
+/* ---------- menu: bot difficulty ---------- */
+.menu-cols {
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.level-pick {
+  display: flex;
+  gap: 6px;
+}
+.level-pick .btn {
+  flex: 1;
+  min-width: 0;
+  padding-left: 4px;
+  padding-right: 4px;
+  letter-spacing: 0.04em;
+}
+.level-pick .btn.on {
+  border-color: var(--gold);
+  color: var(--gold);
+  box-shadow: inset 0 0 0 1px var(--gold);
+}
+.level-hint {
+  margin: 0;
+  min-height: 2.6em;
+  font-size: 13px;
+  color: var(--parch-dim);
+  text-align: center;
+}

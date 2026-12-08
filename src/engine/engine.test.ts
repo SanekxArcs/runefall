@@ -92,3 +92,38 @@ describe('engine', () => {
     expect(s.phase).toBe('over');
   });
 });
+
+describe('round end', () => {
+  const lowHp = (hpA: number, hpB: number) => {
+    const s = toFavor(seq([0.7])); // every die shows an axe, nobody blocks
+    s.players[0].hp = hpA;
+    s.players[1].hp = hpB;
+    return s;
+  };
+
+  it('plays the whole round before deciding: both fall means a draw', () => {
+    let s = lowHp(3, 3);
+    s = apply(s, { type: 'pick', by: 0, pick: null });
+    s = apply(s, { type: 'pick', by: 1, pick: null });
+    expect(s.events.filter((e) => e.t === 'clash')).toHaveLength(2);
+    expect(s.winner).toBe('draw');
+  });
+
+  it('a fallen player still strikes back in the same round', () => {
+    let s = lowHp(3, 10);
+    s = apply(s, { type: 'pick', by: 0, pick: null });
+    s = apply(s, { type: 'pick', by: 1, pick: null });
+    // seat 0 falls, but its axes still land
+    expect(s.players[1].hp).toBe(4);
+    expect(s.winner).toBe(1);
+  });
+
+  it('late runes still fire after combat and can turn a loss into a draw', () => {
+    let s = lowHp(3, 8);
+    s.players[0].tokens = 10;
+    s = apply(s, { type: 'pick', by: 0, pick: { power: 'thunder', level: 0 } });
+    s = apply(s, { type: 'pick', by: 1, pick: null });
+    expect(s.players[1].hp).toBe(0);
+    expect(s.winner).toBe('draw');
+  });
+});

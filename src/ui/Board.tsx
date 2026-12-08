@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FaceKind, MAX_HP, POWERS, PowerId, ROLLS_PER_ROUND } from '../engine/data';
+import { BotLevel, botKeep, botPick } from '../engine/bot';
 import { Action, GameState, Pick, ResolveEvent, Seat, face, other } from '../engine/engine';
 import { Focus, Insets, Mark, Scene3D, SyncInfo } from '../three/Scene3D';
 import { simulateRoll } from '../three/physics';
@@ -16,6 +17,8 @@ interface Props {
   dispatch: (a: Action) => void;
   local: boolean;
   netNote?: string;
+  /** Seat played by the computer, if any. */
+  bot?: { seat: Seat; level: BotLevel };
 }
 
 const STAGGER = 280;
@@ -64,6 +67,7 @@ function caption(e: ResolveEvent, names: [string, string]): string {
       if (e.blocked) parts.push(`${e.blocked} заблоковано`);
       if (e.pierced) parts.push(`${e.pierced} крізь щити`);
       parts.push(e.dmg ? `${o} втрачає ${e.dmg}` : 'без шкоди');
+      if (e.dmg && e.hp[other(e.p)] === 0) parts.push(`${o} падає, але раунд дограється`);
       return parts.join(' · ');
     }
     case 'effect': {
@@ -118,7 +122,7 @@ function caption(e: ResolveEvent, names: [string, string]): string {
   return '';
 }
 
-export function Board({ state, bottom, canAct, dispatch, local, netNote }: Props) {
+export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: Props) {
   const names: [string, string] = [state.players[0].name, state.players[1].name];
   const hostEl = useRef<HTMLDivElement>(null);
   const scene = useRef<Scene3D | null>(null);
@@ -286,6 +290,43 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote }: Props
     sfx.clack();
     dispatch({ type: 'endTurn', by: state.turn });
   };
+
+  // ---------- Computer opponent ----------
+  // Plays its seat through the same actions a person would, with pauses so you can follow it.
+  const botPlan = useRef<{ key: string; keep: number[] } | null>(null);
+  const botSeat = bot?.seat;
+  const botLevel = bot?.level;
+  useEffect(() => {
+    if (botSeat === undefined || !botLevel) return;
+    const b = botSeat;
+    const me = state.players[b];
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const later = (ms: number, f: () => void) => {
+      t = setTimeout(f, ms);
+    };
+    if (state.phase === 'roll' && state.turn === b && !rollBusy) {
+      if (!me.hasRolled) later(800, doRoll);
+      else {
+        const lastRoll = me.rolls >= ROLLS_PER_ROUND;
+        const key = `${state.round}-${me.rolls}`;
+        if (botPlan.current?.key !== key) botPlan.current = { key, keep: lastRoll ? [] : botKeep(state, b, botLevel) };
+        const keep = botPlan.current.keep;
+        const wrong = lastRoll ? -1 : me.dice.findIndex((d, i) => !d.kept && d.selected !== keep.includes(i));
+        if (wrong >= 0)
+          later(450, () => {
+            sfx.select();
+            dispatch({ type: 'toggle', by: b, die: wrong });
+          });
+        else later(700, doEnd);
+      }
+    } else if (state.phase === 'favor' && !me.pickDone) {
+      later(1100, () => dispatch({ type: 'pick', by: b, pick: botPick(state, b, botLevel) }));
+    } else if (state.phase === 'resolve' && !me.continueReady) {
+      later(300, () => dispatch({ type: 'continue', by: b }));
+    }
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state, rollBusy, botSeat, botLevel]);
 
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
