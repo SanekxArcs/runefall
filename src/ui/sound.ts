@@ -57,8 +57,36 @@ function loadSettings(): SoundSettings {
 let settings = loadSettings();
 const listeners = new Set<() => void>();
 
+// What effects/music were set to before the quick mute button silenced both, so unmuting
+// restores exactly that (and doesn't switch on music the player had turned off).
+const PREMUTE_KEY = 'runefall-premute';
+type Premute = { sfx: boolean; music: boolean };
+function loadPremute(): Premute | null {
+  try {
+    const raw = localStorage.getItem(PREMUTE_KEY);
+    return raw ? (JSON.parse(raw) as Premute) : null;
+  } catch {
+    return null;
+  }
+}
+function savePremute(p: Premute | null) {
+  premute = p;
+  try {
+    if (p) localStorage.setItem(PREMUTE_KEY, JSON.stringify(p));
+    else localStorage.removeItem(PREMUTE_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+let premute = loadPremute();
+
 export const getSound = () => settings;
 export function setSound(patch: Partial<SoundSettings>) {
+  // a manual change of the toggles in the settings forgets the quick-mute memory
+  if ('sfx' in patch || 'music' in patch) savePremute(null);
+  writeSound(patch);
+}
+function writeSound(patch: Partial<SoundSettings>) {
   settings = { ...settings, ...patch };
   try {
     localStorage.setItem(KEY, JSON.stringify(settings));
@@ -79,7 +107,16 @@ export function onSound(f: () => void) {
 /** Kept for the quick mute button: true when both effects and music are off. */
 export const isMuted = () => !settings.sfx && !settings.music;
 export function setMuted(m: boolean) {
-  setSound({ sfx: !m, music: !m });
+  if (m) {
+    if (isMuted()) return;
+    savePremute({ sfx: settings.sfx, music: settings.music });
+    writeSound({ sfx: false, music: false });
+  } else {
+    // nothing remembered (e.g. both were switched off in the settings): bring back the effects only
+    const p = premute ?? { sfx: true, music: false };
+    savePremute(null);
+    writeSound(p.sfx || p.music ? p : { sfx: true });
+  }
 }
 
 // ---------- audio graph ----------
@@ -87,25 +124,42 @@ export function setMuted(m: boolean) {
 let ctx: AudioContext | null = null;
 let sfxBus: GainNode;
 let musicBus: GainNode;
+let ducked = false;
 
 function ac() {
   if (!ctx) {
     ctx = new AudioContext();
     sfxBus = ctx.createGain();
     musicBus = ctx.createGain();
-    sfxBus.connect(ctx.destination);
-    musicBus.connect(ctx.destination);
+    // a gentle limiter on the master so stacked hits and music don't clip
+    const master = ctx.createDynamicsCompressor();
+    master.threshold.value = -10;
+    master.knee.value = 6;
+    master.ratio.value = 12;
+    master.attack.value = 0.003;
+    master.release.value = 0.25;
+    sfxBus.connect(master);
+    musicBus.connect(master);
+    master.connect(ctx.destination);
     applyGains();
   }
-  if (ctx.state === 'suspended') void ctx.resume();
+  resume();
   return ctx;
 }
+
+/** Wakes the context up; iOS can leave it 'interrupted' after a call or Siri. */
+function resume() {
+  if (ctx && (ctx.state as string) !== 'running' && ctx.state !== 'closed') void ctx.resume().catch(() => undefined);
+}
+
+// sliders are linear 0..1; loudness is not, so square them for an even feel
+const curve = (v: number) => Math.max(0, Math.min(1, v)) ** 2;
 
 function applyGains() {
   if (!ctx) return;
   const t = ctx.currentTime;
-  sfxBus.gain.setTargetAtTime(settings.sfx ? settings.sfxVol : 0, t, 0.05);
-  musicBus.gain.setTargetAtTime(settings.music ? settings.musicVol : 0, t, 0.3);
+  sfxBus.gain.setTargetAtTime(settings.sfx ? curve(settings.sfxVol) : 0, t, 0.05);
+  musicBus.gain.setTargetAtTime(settings.music ? curve(settings.musicVol) * (ducked ? 0.45 : 1) : 0, t, ducked ? 0.25 : 0.3);
 }
 
 const buffers = new Map<string, AudioBuffer>();
@@ -127,17 +181,31 @@ function preloadAll() {
 // Browsers only allow sound after a user gesture: unlock, preload and start music on the first one.
 let unlocked = false;
 function unlock() {
-  if (unlocked) return;
+  if (unlocked) {
+    resume();
+    return;
+  }
   unlocked = true;
+  // iOS: play through the silent switch like a game, not like a ringtone
+  try {
+    const nav = navigator as Navigator & { audioSession?: { type: string } };
+    if ('audioSession' in navigator && nav.audioSession) nav.audioSession.type = 'playback';
+  } catch {
+    /* not supported */
+  }
   ac();
   preloadAll();
+  primeDeck();
   if (settings.music) startMusic();
 }
 if (typeof window !== 'undefined') {
   for (const ev of ['pointerdown', 'keydown', 'touchend'] as const) window.addEventListener(ev, unlock, { once: false, passive: true });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) pauseMusic();
-    else if (settings.music && unlocked) startMusic();
+    else {
+      resume();
+      if (settings.music && unlocked) startMusic();
+    }
   });
 }
 
@@ -147,6 +215,11 @@ interface PlayOpts {
   delay?: number;
 }
 const lastPick = new Map<Group, number>();
+// start times (context clock) of recent voices per group, to keep pile-ups from clipping
+const recent = new Map<Group, number[]>();
+const VOICE_WINDOW = 0.06;
+const VOICE_LEVELS = [1, 0.75, 0.55]; // a 4th voice inside the window is dropped
+
 function play(group: Group, o: PlayOpts = {}) {
   if (!settings.sfx || !unlocked) return;
   const names = FILES[group];
@@ -155,18 +228,34 @@ function play(group: Group, o: PlayOpts = {}) {
   if (names.length > 1 && i === lastPick.get(group)) i = (i + 1) % names.length;
   lastPick.set(group, i);
   const buf = buffers.get(names[i]);
-  if (!buf) {
-    void load(names[i]);
-    return;
-  }
+  if (buf) return start(group, buf, o);
+  // not decoded yet (usually the very first sound): play it if it arrives almost at once
+  const asked = performance.now();
+  void load(names[i])?.then(() => {
+    const late = (performance.now() - asked) / 1000;
+    const b = buffers.get(names[i]);
+    if (b && late <= 0.15 && settings.sfx) start(group, b, { ...o, delay: Math.max(0, (o.delay ?? 0) - late) });
+  });
+}
+
+function start(group: Group, buf: AudioBuffer, o: PlayOpts) {
   const c = ac();
+  const at = c.currentTime + (o.delay ?? 0);
+  const times = (recent.get(group) ?? []).filter((t) => t > c.currentTime - VOICE_WINDOW);
+  const near = times.filter((t) => Math.abs(t - at) < VOICE_WINDOW).length;
+  recent.set(group, times);
+  if (near >= VOICE_LEVELS.length) return;
+  times.push(at);
+  // groups with a single recording get a wider spread so repeats don't sound identical
+  const single = FILES[group].length === 1;
+  const spread = single ? 0.26 : 0.12;
   const src = c.createBufferSource();
   src.buffer = buf;
-  src.playbackRate.value = (o.rate ?? 1) * (0.94 + Math.random() * 0.12);
+  src.playbackRate.value = (o.rate ?? 1) * (1 - spread / 2 + Math.random() * spread);
   const g = c.createGain();
-  g.gain.value = o.vol ?? 1;
+  g.gain.value = (o.vol ?? 1) * VOICE_LEVELS[near] * (single ? 0.85 + Math.random() * 0.15 : 1);
   src.connect(g).connect(sfxBus);
-  src.start(c.currentTime + (o.delay ?? 0));
+  src.start(at);
 }
 
 function tone(freq: number, dur: number, type: OscillatorType, gain: number, delay = 0, slide = 0) {
@@ -301,7 +390,46 @@ export const sfx = {
   shake() {
     play('shake', { vol: 0.6 });
   },
+  /** Victory sting: a rising horn call (fifth then octave) crowned with bells. */
+  win() {
+    horn(147, 0.7, 0, 0.09);
+    horn(220, 0.7, 0.32, 0.08);
+    horn(294, 1.4, 0.64, 0.1);
+    play('bell', { vol: 0.55, delay: 0.66 });
+    play('bell', { vol: 0.4, delay: 0.9, rate: 1.26 });
+    shimmer(0.7);
+  },
+  /** Defeat sting: a low falling horn over a heavy thud. */
+  lose() {
+    play('thud', { vol: 0.8, rate: 0.7 });
+    horn(98, 0.9, 0.05, 0.09);
+    horn(82.4, 1.8, 0.75, 0.09);
+    tone(73.4, 1.6, 'triangle', 0.05, 0.8, -12);
+  },
+  /** Soft, quiet chime when it becomes this player's turn. */
+  turn() {
+    tone(880, 0.35, 'sine', 0.025);
+    tone(1318.5, 0.5, 'sine', 0.02, 0.08);
+  },
+  /** Online: the opponent joined (or came back). */
+  join() {
+    tone(659, 0.3, 'sine', 0.035);
+    tone(988, 0.45, 'sine', 0.03, 0.1);
+  },
+  /** Online: the opponent left or the connection dropped. */
+  leave() {
+    tone(523, 0.3, 'triangle', 0.04);
+    tone(392, 0.5, 'triangle', 0.035, 0.14);
+  },
 };
+
+/** Lowers the music (and silences the hearth) while a battle plays out; `false` brings it back. */
+export function duckMusic(on: boolean) {
+  if (ducked === on) return;
+  ducked = on;
+  applyGains();
+  if (ctx && fireGain) fireGain.gain.setTargetAtTime(on ? 0 : FIRE_LEVEL, ctx.currentTime, on ? 0.2 : 0.8);
+}
 
 // ---------- music ----------
 
@@ -311,6 +439,7 @@ let current = -1;
 let trackIdx = Math.floor(Math.random() * TRACKS.length);
 let fireSrc: AudioBufferSourceNode | null = null;
 let fireBuf: AudioBuffer | null = null;
+let fireGain: GainNode | null = null;
 let playing = false;
 let fadeTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -335,6 +464,26 @@ function ensureDeck() {
     deck.push(a);
     deckGain.push(g);
   }
+}
+
+/**
+ * iOS only lets a media element start playing from a user gesture. The next track is started
+ * later from 'timeupdate', so both deck elements get a muted play/pause during the unlock gesture.
+ */
+function primeDeck() {
+  ensureDeck();
+  deck.forEach((a, k) => {
+    if (!a.src) a.src = `${BASE}music/${TRACKS[(trackIdx + 1 + k) % TRACKS.length]}.mp3`;
+    a.muted = true;
+    a.play()
+      .then(() => {
+        if (k !== current || !playing) a.pause();
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        a.muted = false;
+      });
+  });
 }
 
 function nextTrack() {
@@ -380,10 +529,11 @@ async function startFire() {
   s.loopStart = 0.06;
   s.loopEnd = fireBuf.duration - 0.06;
   const g = c.createGain();
-  g.gain.value = FIRE_LEVEL;
+  g.gain.value = ducked ? 0 : FIRE_LEVEL;
   s.connect(g).connect(musicBus);
   s.start(c.currentTime, 0.06);
   fireSrc = s;
+  fireGain = g;
 }
 
 function startMusic() {
@@ -405,6 +555,7 @@ function pauseMusic() {
   deck.forEach((a) => a.pause());
   fireSrc?.stop();
   fireSrc = null;
+  fireGain = null;
 }
 
 function stopMusic() {

@@ -258,8 +258,8 @@ export function ringsTexture() {
   return tex(c);
 }
 
-/** Carved clay tablet face: a rune in a recessed arch and a name plate. */
-export function tabletTexture(rune: string, name: string, hue: number) {
+/** Carved clay tablet face: one big, bright rune in a recessed arch (readable on phones; the name lives in the HUD card). */
+export function tabletTexture(rune: string, hue: number) {
   const W = 360;
   const H = 560;
   const [c, x] = canvas(W, H);
@@ -270,55 +270,109 @@ export function tabletTexture(rune: string, name: string, hue: number) {
   x.fillStyle = g;
   x.fillRect(0, 0, W, H);
   noise(x, W, H, 0.12, 9000, 2);
-  // recessed arch
+  // recessed arch, almost the whole face
   x.save();
   x.beginPath();
-  x.moveTo(50, 400);
-  x.lineTo(50, 170);
-  x.arc(W / 2, 170, W / 2 - 50, Math.PI, 0);
-  x.lineTo(W - 50, 400);
+  x.moveTo(30, 520);
+  x.lineTo(30, 175);
+  x.arc(W / 2, 175, W / 2 - 30, Math.PI, 0);
+  x.lineTo(W - 30, 520);
   x.closePath();
-  x.fillStyle = 'rgba(40,12,6,.35)';
+  x.fillStyle = 'rgba(28,8,4,.62)';
   x.fill();
-  x.lineWidth = 6;
-  x.strokeStyle = 'rgba(30,8,4,.6)';
+  x.lineWidth = 7;
+  x.strokeStyle = 'rgba(30,8,4,.7)';
   x.stroke();
-  x.lineWidth = 2;
-  x.strokeStyle = 'rgba(255,190,150,.3)';
+  x.lineWidth = 2.5;
+  x.strokeStyle = 'rgba(255,190,150,.35)';
   x.stroke();
   x.restore();
-  // knotwork corners
-  x.strokeStyle = 'rgba(40,12,6,.55)';
-  x.lineWidth = 5;
-  for (const [cx, cy] of [
-    [W / 2, 60],
-    [70, 450],
-    [W - 70, 450],
-  ]) {
-    x.beginPath();
-    x.arc(cx, cy, 14, 0, Math.PI * 2);
-    x.stroke();
-  }
-  // rune
-  x.font = 'bold 190px serif';
+  // rune: light glyph with a dark outline and a soft coloured glow
+  x.font = 'bold 300px "Segoe UI Symbol", "Noto Sans Runic", serif';
   x.textAlign = 'center';
   x.textBaseline = 'middle';
-  x.fillStyle = 'rgba(255,220,190,.35)';
-  x.fillText(rune, W / 2 + 3, 265 + 4);
-  x.fillStyle = `hsl(${hue} 70% 22%)`;
-  x.fillText(rune, W / 2, 265);
-  // name plate
-  x.fillStyle = 'rgba(30,8,4,.45)';
-  x.fillRect(30, 470, W - 60, 64);
-  x.fillStyle = '#f1d9c4';
-  x.font = '600 30px Montserrat, sans-serif';
-  const words = name.split(' ');
-  if (words.length > 1 && x.measureText(name).width > W - 80) {
-    x.font = '600 24px Montserrat, sans-serif';
-    x.fillText(words[0], W / 2, 489);
-    x.fillText(words.slice(1).join(' '), W / 2, 516);
-  } else x.fillText(name, W / 2, 503);
+  x.lineJoin = 'round';
+  const cy = 330;
+  x.save();
+  x.shadowColor = `hsl(${hue} 90% 55%)`;
+  x.shadowBlur = 28;
+  x.fillStyle = `hsl(${hue} 85% 70%)`;
+  x.fillText(rune, W / 2, cy);
+  x.restore();
+  x.lineWidth = 14;
+  x.strokeStyle = 'rgba(20,5,2,.9)';
+  x.strokeText(rune, W / 2, cy);
+  x.fillStyle = `hsl(${hue} 90% 80%)`;
+  x.fillText(rune, W / 2, cy);
+  // a carved notch at the top of the arch
+  x.strokeStyle = 'rgba(40,12,6,.55)';
+  x.lineWidth = 5;
+  x.beginPath();
+  x.arc(W / 2, 40, 11, 0, Math.PI * 2);
+  x.stroke();
   return tex(c);
+}
+
+/** Soft ring painted white (tint it with the material colour); used for the "your side" marker. */
+export function ringGlowTexture() {
+  const S = 256;
+  const [c, x] = canvas(S);
+  const g = x.createRadialGradient(S / 2, S / 2, S * 0.3, S / 2, S / 2, S / 2);
+  g.addColorStop(0, 'rgba(255,255,255,0)');
+  g.addColorStop(0.55, 'rgba(255,255,255,.9)');
+  g.addColorStop(0.7, 'rgba(255,255,255,.45)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  x.fillStyle = g;
+  x.fillRect(0, 0, S, S);
+  return tex(c);
+}
+
+/** Soft-edged white strip (tint with the material colour); sits under a kept-dice row. */
+export function stripGlowTexture() {
+  const W = 512;
+  const H = 64;
+  const [c, x] = canvas(W, H);
+  const gy = x.createLinearGradient(0, 0, 0, H);
+  gy.addColorStop(0, 'rgba(255,255,255,0)');
+  gy.addColorStop(0.5, 'rgba(255,255,255,1)');
+  gy.addColorStop(1, 'rgba(255,255,255,0)');
+  x.fillStyle = gy;
+  x.fillRect(0, 0, W, H);
+  // fade the ends
+  x.globalCompositeOperation = 'destination-in';
+  const gx = x.createLinearGradient(0, 0, W, 0);
+  gx.addColorStop(0, 'rgba(0,0,0,0)');
+  gx.addColorStop(0.12, 'rgba(0,0,0,1)');
+  gx.addColorStop(0.88, 'rgba(0,0,0,1)');
+  gx.addColorStop(1, 'rgba(0,0,0,0)');
+  x.fillStyle = gx;
+  x.fillRect(0, 0, W, H);
+  return tex(c);
+}
+
+/** Frees every geometry, material and texture under `root` (plus any extra textures/materials). */
+export function disposeTree(root: THREE.Object3D, extra: (THREE.Texture | THREE.Material | THREE.BufferGeometry | null | undefined)[] = []) {
+  const geos = new Set<THREE.BufferGeometry>();
+  const mats = new Set<THREE.Material>();
+  const texs = new Set<THREE.Texture>();
+  const addMat = (m: THREE.Material) => {
+    mats.add(m);
+    for (const v of Object.values(m)) if (v && (v as THREE.Texture).isTexture) texs.add(v as THREE.Texture);
+  };
+  root.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (m.geometry) geos.add(m.geometry);
+    if (m.material) (Array.isArray(m.material) ? m.material : [m.material]).forEach(addMat);
+  });
+  for (const e of extra) {
+    if (!e) continue;
+    if ((e as THREE.Texture).isTexture) texs.add(e as THREE.Texture);
+    else if ((e as THREE.Material).isMaterial) addMat(e as THREE.Material);
+    else geos.add(e as THREE.BufferGeometry);
+  }
+  geos.forEach((g) => g.dispose());
+  mats.forEach((m) => m.dispose());
+  texs.forEach((t) => t.dispose());
 }
 
 /** Soft round particle sprite. */

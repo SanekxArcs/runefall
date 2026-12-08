@@ -8,11 +8,14 @@ import { BOWL_INNER_R, DIE, FACE_NORMALS, FLOOR_Y } from './physics';
 import {
   TableKind,
   dieFaceTexture,
+  disposeTree,
   glowTexture,
+  ringGlowTexture,
   ringsTexture,
   runeSprite,
   tableSurface,
   tabletTexture,
+  stripGlowTexture,
   tokenTexture,
   woodTexture,
 } from './textures';
@@ -78,6 +81,15 @@ const FIRE_POS = new THREE.Vector3(-6, 3, 1);
 const TOKEN_H = 0.055;
 const STACK = 5;
 const MAX_TOKENS = 90;
+/** Your side is marked warm gold, the opponent's cool steel. */
+const OWN_TINT = new THREE.Color('#ffb347');
+const FOE_TINT = new THREE.Color('#7f9ab8');
+
+/** Phones and tablets: cheaper pixel ratio and shadows. */
+export function isSmallScreen() {
+  const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+  return Math.min(window.innerWidth, window.innerHeight) < 700 || coarse;
+}
 
 export type Mark = 'attack' | 'block' | 'gold' | 'steal' | 'target' | 'selected' | 'cursor' | null;
 
@@ -138,6 +150,29 @@ export class Scene3D {
   private azimuth = 0;
   private viewSeat: Seat = 0;
   private raf = 0;
+  private disposed = false;
+  /**
+   * Animation speed multiplier, 1 = normal. The scene runs on its own clock that advances
+   * `speed` times faster than real time, so every tween, delay, roll replay and camera glide
+   * started by playEvent/playRoll is sped up by the same factor (matching Board's timing()/speed).
+   */
+  speed = 1;
+  /** No flashes, no flicker, no pulsing glow, shorter camera and dice moves. */
+  reducedMotion = false;
+  setSpeed(mult: number) {
+    this.speed = Math.max(0.25, Math.min(4, Number.isFinite(mult) ? mult : 1));
+    this.dirty = true;
+  }
+  setReducedMotion(on: boolean) {
+    this.reducedMotion = on;
+    this.dirty = true;
+  }
+  /** Scene clock in ms (advances speed× real time); the tweens run on it. */
+  private clock = 0;
+  /** Something changed that needs a fresh frame even if nothing is animating. */
+  private dirty = true;
+  private lastRender = 0;
+  private sfxGate = new Map<string, number>();
   private last = 0;
   private resizeObs: ResizeObserver;
   private raycaster = new THREE.Raycaster();
@@ -192,7 +227,8 @@ export class Scene3D {
     private handlers: SceneHandlers,
   ) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    const small = isSmallScreen();
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, small ? 1.5 : 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -209,7 +245,7 @@ export class Scene3D {
     const key = (this.key = new THREE.DirectionalLight('#ffdcb0', 2.4));
     key.position.copy(KEY_POS);
     key.castShadow = true;
-    key.shadow.mapSize.set(2048, 2048);
+    key.shadow.mapSize.set(small ? 1024 : 2048, small ? 1024 : 2048);
     key.shadow.camera.left = -9;
     key.shadow.camera.right = 9;
     key.shadow.camera.top = 9;
@@ -226,6 +262,7 @@ export class Scene3D {
     this.scene.add(this.fire);
 
     this.buildTable();
+    this.buildSideMarks();
     for (const s of [0, 1] as Seat[]) {
       this.buildBowl(s);
       this.buildDice(s);
@@ -238,19 +275,54 @@ export class Scene3D {
     this.resize();
     this.renderer.domElement.addEventListener('pointerdown', this.onPointer);
     this.renderer.domElement.addEventListener('pointermove', this.onHover);
+    document.addEventListener('visibilitychange', this.onVisibility);
     this.last = performance.now();
     this.raf = requestAnimationFrame(this.loop);
   }
 
   dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
     cancelAnimationFrame(this.raf);
+    this.raf = 0;
     this.unTable?.();
     this.resizeObs.disconnect();
+    document.removeEventListener('visibilitychange', this.onVisibility);
     this.renderer.domElement.removeEventListener('pointerdown', this.onPointer);
     this.renderer.domElement.removeEventListener('pointermove', this.onHover);
+    this.tweens.clear();
+    this.rollPlays = [];
+    this.particles = [];
+    // everything still in the scene (dice, gems, tablets with their own canvas textures, live
+    // projectiles and particles), plus shared resources that might not be attached right now
+    disposeTree(this.scene, [
+      ...Object.values(this.geo),
+      ...Object.values(this.mat),
+      ...Object.values(this.sprites),
+      ...faceMaterials.values(),
+    ]);
+    // the die-face materials are cached per module; drop them so a new scene starts clean
+    faceMaterials.clear();
+    this.scene.clear();
+    this.tablets.clear();
+    this.renderer.renderLists.dispose();
+    this.renderer.forceContextLoss();
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }
+
+  /** Stop the loop while the tab is hidden; pick up without a time jump when it comes back. */
+  private onVisibility = () => {
+    if (this.disposed) return;
+    if (document.hidden) {
+      cancelAnimationFrame(this.raf);
+      this.raf = 0;
+    } else if (!this.raf) {
+      this.last = performance.now();
+      this.dirty = true;
+      this.raf = requestAnimationFrame(this.loop);
+    }
+  };
 
   // ---------- building ----------
 
@@ -273,6 +345,55 @@ export class Scene3D {
     m.roughness = s.roughness;
     m.color.set(s.color);
     m.needsUpdate = true;
+    this.dirty = true;
+  }
+
+  // "your side" marker: a soft gold ring round your bowl and a strip under your kept row,
+  // cool steel on the opponent's side. Follows viewSeat (the seat at the near edge).
+  private sideMarks: { ring: THREE.Mesh; strip: THREE.Mesh }[] = [];
+  private buildSideMarks() {
+    const ringTex = ringGlowTexture();
+    const stripTex = stripGlowTexture();
+    const ringGeo = new THREE.PlaneGeometry(1, 1);
+    const stripGeo = new THREE.PlaneGeometry(1, 1);
+    for (let s = 0; s < 2; s++) {
+      const mk = (map: THREE.Texture, geo: THREE.PlaneGeometry) => {
+        const m = new THREE.Mesh(
+          geo,
+          new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }),
+        );
+        m.rotation.x = -Math.PI / 2;
+        m.renderOrder = 1;
+        this.scene.add(m);
+        return m;
+      };
+      this.sideMarks.push({ ring: mk(ringTex, ringGeo), strip: mk(stripTex, stripGeo) });
+    }
+    this.paintSideMarks();
+  }
+  private placeSideMarks() {
+    const l = this.layout;
+    const R = (BOWL_INNER_R + 0.8) * 2;
+    for (const s of [0, 1] as Seat[]) {
+      const { ring, strip } = this.sideMarks[s];
+      ring.position.copy(this.bowlCenter(s)).setY(0.004);
+      ring.scale.set(R, R, 1);
+      const r = l.row;
+      strip.position.copy(this.P(s, r.x0 + 2.5 * r.step, 0.003, r.z));
+      strip.scale.set(6 * r.step + 0.5, DIE + 0.55, 1);
+    }
+  }
+  private paintSideMarks() {
+    for (const s of [0, 1] as Seat[]) {
+      const own = s === this.viewSeat;
+      const tint = own ? OWN_TINT : FOE_TINT;
+      const { ring, strip } = this.sideMarks[s];
+      const rm = ring.material as THREE.MeshBasicMaterial;
+      const sm = strip.material as THREE.MeshBasicMaterial;
+      rm.color.copy(tint).multiplyScalar(own ? 0.42 : 0.22);
+      sm.color.copy(tint).multiplyScalar(own ? 0.3 : 0.16);
+    }
+    this.dirty = true;
   }
 
   private buildBowl(seat: Seat) {
@@ -397,7 +518,14 @@ export class Scene3D {
     if (this.tabletIds[seat].join() === ids.join()) return;
     for (const id of this.tabletIds[seat]) {
       const t = this.tablets.get(`${seat}:${id}`);
-      if (t) this.scene.remove(t);
+      if (t) {
+        this.scene.remove(t);
+        // the clay material is shared; the front face (with its own canvas texture) and the geometry are not
+        const front = (t.material as THREE.Material[])[0] as THREE.MeshStandardMaterial;
+        front.map?.dispose();
+        front.dispose();
+        t.geometry.dispose();
+      }
       this.tablets.delete(`${seat}:${id}`);
     }
     this.tabletIds[seat] = ids.slice();
@@ -413,7 +541,7 @@ export class Scene3D {
     const geo = new THREE.ExtrudeGeometry(shape, { depth: 0.07, bevelEnabled: true, bevelThickness: 0.025, bevelSize: 0.025, bevelSegments: 3, curveSegments: 24 });
     ids.forEach((id) => {
       const def = POWERS[id];
-      const map = tabletTexture(def.rune, def.name, def.hue);
+      const map = tabletTexture(def.rune, def.hue);
       map.repeat.set(1 / (2 * w), 1 / 1.25);
       map.offset.set(0.5, 0.62 / 1.25);
       const front = new THREE.MeshStandardMaterial({ map, roughness: 0.8, emissive: new THREE.Color('#ffd49a'), emissiveMap: map, emissiveIntensity: 0 });
@@ -483,9 +611,28 @@ export class Scene3D {
         const tl = this.layout.tablets;
         m.userData.home = this.P(s, tl.x + (k - 1) * tl.dx, 0.03, tl.z + (k - 1) * tl.dz);
         m.position.copy(m.userData.home);
-        m.quaternion.copy(this.yaw(s)).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0)));
-        m.userData.homeQ = m.quaternion.clone();
+        m.userData.homeQ = this.tabletQ();
+        if (!m.userData.casting) m.quaternion.copy(m.userData.homeQ);
       });
+    }
+    this.placeSideMarks();
+    this.dirty = true;
+  }
+
+  /** Tablets lie flat, turned to whoever is looking (they follow the camera), so no rune is ever upside down. */
+  private tabletQ() {
+    return new THREE.Quaternion()
+      .setFromAxisAngle(UP, this.azimuth)
+      .multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0)));
+  }
+  private tabletAz = NaN;
+  private turnTablets() {
+    if (this.tabletAz === this.azimuth) return;
+    this.tabletAz = this.azimuth;
+    const q = this.tabletQ();
+    for (const m of this.tablets.values()) {
+      m.userData.homeQ = q.clone();
+      if (!m.userData.casting) m.quaternion.copy(q);
     }
   }
 
@@ -494,16 +641,18 @@ export class Scene3D {
   setView(seat: Seat, animate = true) {
     if (seat === this.viewSeat && animate) return;
     this.viewSeat = seat;
+    this.paintSideMarks();
     const target = seat === 0 ? 0 : Math.PI;
     if (!animate) {
       this.azimuth = target;
+      this.dirty = true;
       return;
     }
     const from = this.azimuth;
     let to = target;
     // always turn the same way round
     if (Math.abs(to - from) > Math.PI) to += to < from ? Math.PI * 2 : -Math.PI * 2;
-    this.tweens.add(1300, (k) => (this.azimuth = from + (to - from) * k), {
+    this.tweens.add(this.reducedMotion ? 450 : 1300, (k) => (this.azimuth = from + (to - from) * k), {
       ease: ease.inOutCubic,
       done: () => (this.azimuth = ((target % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)),
     });
@@ -525,6 +674,7 @@ export class Scene3D {
     this.camera.updateProjectionMatrix();
     this.fitCache.clear();
     this.placeStatics();
+    this.dirty = true;
   }
 
   // ---------- camera framing ----------
@@ -542,6 +692,7 @@ export class Scene3D {
   setFocus(focus: Focus, hud: Partial<Insets> = {}) {
     this.focus = focus;
     this.hud = hud;
+    this.dirty = true;
   }
 
   private insets(): Insets {
@@ -568,7 +719,16 @@ export class Scene3D {
       const [bx, bz] = l.bowl;
       box(this.focus.seat, Math.min(bx - R, rowX0), Math.max(bx + R, rowX1), r.z - 0.3, bz + R, 0.62);
     } else if (this.focus.kind === 'rows') {
-      box(0, rowX0, rowX1, -(r.z + 0.3), r.z + 0.3, 0.45);
+      // both kept rows, large, plus the gem piles so hits read (token changes get floating numbers).
+      // Phones are width-bound in portrait, so there only the inner half of the gem pile is
+      // required to be in view; the tall screen has room to reach the gems' far edge anyway.
+      const g = l.gems;
+      const gemRows = Math.ceil(MAX_HP / g.cols);
+      const gemFar = g.z + ((gemRows - 1) / 2) * g.d + 0.2;
+      const tall = l === TALL;
+      const gx0 = tall ? g.x - g.d * 0.5 : g.x - (g.cols / 2) * g.d;
+      const zFar = Math.max(r.z + 0.3, gemFar);
+      for (const s of [0, 1] as Seat[]) box(s, Math.min(rowX0, gx0), rowX1, r.z - 0.3, zFar, 0.45);
     } else {
       const e = extent(l);
       box(0, e.x0, e.x1, -e.z1, e.z1, 0.62);
@@ -648,9 +808,17 @@ export class Scene3D {
     return res;
   }
 
+  /** Glides the camera toward its framing; returns true while it is still visibly moving. */
   private updateCamera(dt: number, snap = false) {
     const t = this.frame();
-    const k = snap || this.cam.dist === 0 ? 1 : 1 - Math.exp(-dt * 3.2);
+    const moving =
+      this.cam.look.distanceToSquared(t.look) > 1e-6 ||
+      Math.abs(t.dist - this.cam.dist) > 1e-3 ||
+      Math.abs(t.offX - this.cam.offX) > 0.05 ||
+      Math.abs(t.offY - this.cam.offY) > 0.05;
+    if (!moving && !snap && this.camAz === this.azimuth && !this.dirty) return false;
+    this.camAz = this.azimuth;
+    const k = snap || this.cam.dist === 0 ? 1 : 1 - Math.exp(-dt * (this.reducedMotion ? 9 : 3.2));
     this.cam.look.lerp(t.look, k);
     this.cam.dist += (t.dist - this.cam.dist) * k;
     this.cam.offX += (t.offX - this.cam.offX) * k;
@@ -672,7 +840,9 @@ export class Scene3D {
     this.key.position.copy(KEY_POS).applyAxisAngle(UP, this.azimuth);
     this.fill.position.copy(FILL_POS).applyAxisAngle(UP, this.azimuth);
     this.fire.position.copy(FIRE_POS).applyAxisAngle(UP, this.azimuth);
+    return moving;
   }
+  private camAz = NaN;
 
   // ---------- input ----------
 
@@ -703,6 +873,7 @@ export class Scene3D {
   sync(state: GameState, info: SyncInfo, force = false) {
     this.state = state;
     this.lastInfo = info;
+    this.dirty = true;
     for (const s of [0, 1] as Seat[]) {
       const p = state.players[s];
       this.ensureTablets(s, p.powers);
@@ -779,7 +950,7 @@ export class Scene3D {
     }
   }
 
-  private arcTo(o: DieObj, pos: THREE.Vector3, quat: THREE.Quaternion, dur = 650) {
+  private arcTo(o: DieObj, pos: THREE.Vector3, quat: THREE.Quaternion, dur = this.reducedMotion ? 300 : 650) {
     const p0 = o.mesh.position.clone();
     const q0 = o.mesh.quaternion.clone();
     const h = 0.6 + p0.distanceTo(pos) * 0.15;
@@ -822,7 +993,7 @@ export class Scene3D {
     const dir = new THREE.Vector3((Math.random() - 0.5) * 0.8, 1, (Math.random() - 0.5) * 0.8);
     const id = (g.userData.anim = (g.userData.anim ?? 0) + 1);
     this.burst(home.clone().add(new THREE.Vector3(0, 0.15, 0)), 'blood', 10, 0.5);
-    sfx.gem();
+    this.sound('gem', 140, () => sfx.gem());
     this.tweens.add(
       750,
       (k) => {
@@ -904,7 +1075,7 @@ export class Scene3D {
             done: () => {
               if (t.userData.anim !== id) return;
               t.userData.anim = 0;
-              sfx.coin();
+              this.sound('coin', 80, () => sfx.coin());
             },
           },
         );
@@ -1028,18 +1199,26 @@ export class Scene3D {
   // ---------- loop ----------
 
   private loop = (now: number) => {
+    if (this.disposed) return;
     this.raf = requestAnimationFrame(this.loop);
-    const dt = Math.min(0.05, (now - this.last) / 1000);
+    // real time since the last frame (capped, so a stalled tab doesn't jump), scaled by speed
+    const realMs = Math.min(100, Math.max(0, now - this.last));
     this.last = now;
-    this.tweens.tick(now);
+    this.clock += realMs * this.speed;
+    const dt = Math.min(0.05, realMs / 1000) * this.speed;
+    let busy = this.tweens.active || this.rollPlays.length > 0 || this.particles.length > 0;
+    this.tweens.tick(this.clock);
     this.stepRolls();
+    this.turnTablets();
     // dice ease toward their targets unless scripted
     const k = 1 - Math.exp(-dt * 12);
     for (const s of [0, 1] as Seat[])
       for (const o of this.dice[s]) {
-        if (o.busy > 0 || o.rollingUntil > now || !o.visible) continue;
+        if (o.busy > 0 || o.rollingUntil > this.clock || !o.visible) continue;
+        if (o.mesh.position.distanceToSquared(o.targetPos) < 1e-8 && Math.abs(o.mesh.quaternion.dot(o.targetQuat)) > 1 - 1e-9) continue;
         o.mesh.position.lerp(o.targetPos, k);
         o.mesh.quaternion.slerp(o.targetQuat, k);
+        busy = true;
       }
     // particles
     this.particles = this.particles.filter((p) => {
@@ -1047,18 +1226,24 @@ export class Scene3D {
       const u = p.age / p.life;
       if (u >= 1) {
         this.scene.remove(p.sprite);
+        p.sprite.material.dispose();
         return false;
       }
       p.sprite.position.addScaledVector(p.vel, dt);
       p.vel.multiplyScalar(0.92);
       p.sprite.scale.setScalar(p.sprite.scale.x + p.grow * dt);
-      (p.sprite.material as THREE.SpriteMaterial).opacity = 1 - u;
-      (p.sprite.material as THREE.SpriteMaterial).rotation += p.spin * dt;
+      p.sprite.material.opacity = 1 - u;
+      p.sprite.material.rotation += p.spin * dt;
       return true;
     });
-    // firelight flicker
-    this.fire.intensity = 8 + Math.sin(now * 0.011) * 1.2 + Math.sin(now * 0.027) * 0.8 + Math.random() * 0.6;
-    this.updateCamera(dt);
+    if (this.updateCamera(dt)) busy = true;
+    // Render on demand: every frame while something moves; when idle only ~20 fps for the
+    // firelight flicker, and not at all with reduced motion (the light is steady then).
+    const flicker = !this.reducedMotion;
+    if (!busy && !this.dirty && (!flicker || now - this.lastRender < 50)) return;
+    this.fire.intensity = flicker ? 8 + Math.sin(now * 0.011) * 1.2 + Math.sin(now * 0.027) * 0.8 + Math.random() * 0.6 : 8.6;
+    this.dirty = false;
+    this.lastRender = now;
     this.renderer.render(this.scene, this.camera);
   };
 
@@ -1084,6 +1269,7 @@ export class Scene3D {
   }
 
   private flash(at: THREE.Vector3, kind: keyof Scene3D['sprites'], size = 1.4, life = 0.5) {
+    if (this.reducedMotion) return;
     const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.sprites[kind], transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
     s.position.copy(at);
     s.scale.setScalar(size * 0.4);
@@ -1103,7 +1289,18 @@ export class Scene3D {
   }
 
   private float(at: THREE.Vector3, text: string, cls: string, delay = 0) {
-    this.tweens.after(delay, () => floatText(this.anchor(at), text, cls, 0));
+    // the delay runs on the scene clock; the DOM animation is shortened by the same speed
+    this.tweens.after(delay, () =>
+      floatText(this.anchor(at), text, cls, 0, { duration: 1400 / this.speed, reduced: this.reducedMotion }),
+    );
+  }
+
+  /** Plays a sound at most once per `gap` ms of real time (keeps hit chains from turning into noise). */
+  private sound(key: string, gap: number, play: () => void) {
+    const t = performance.now();
+    if (t - (this.sfxGate.get(key) ?? -Infinity) < gap / this.speed) return;
+    this.sfxGate.set(key, t);
+    play();
   }
 
   /** Something flying along an arc; returns nothing, calls onLand at the end. */
@@ -1111,9 +1308,9 @@ export class Scene3D {
     kind: 'arrow' | 'axe' | 'coin' | 'bolt' | 'heal',
     from: THREE.Vector3,
     to: THREE.Vector3,
-    opts: { delay?: number; dur?: number; arc?: number; onLand?: () => void } = {},
+    opts: { delay?: number; dur?: number; arc?: number; onLand?: () => void; onLaunch?: () => void } = {},
   ) {
-    const { delay = 0, dur = 520, arc = 0.8, onLand } = opts;
+    const { delay = 0, dur = 520, arc = 0.8, onLand, onLaunch } = opts;
     let obj: THREE.Object3D;
     if (kind === 'coin') {
       obj = new THREE.Mesh(this.geo.token, [this.mat.gold, this.mat.gold, this.mat.tokenTop, this.mat.gold, this.mat.gold, this.mat.gold]);
@@ -1157,14 +1354,26 @@ export class Scene3D {
           if (kind === 'axe') obj.rotation.z -= 0.45;
           if (kind === 'coin') obj.rotation.x += 0.35;
         }
-        if (kind === 'bolt' && Math.random() < 0.6) this.burst(p, 'bolt', 1, 0.25);
+        // the crackling trail is a flicker: left out with reduced motion
+        if (kind === 'bolt' && !this.reducedMotion && Math.random() < 0.6) this.burst(p, 'bolt', 1, 0.25);
         prev.copy(p);
       },
       {
         delay,
         ease: kind === 'arrow' ? ease.linear : ease.inOutCubic,
+        onStart: () => {
+          if (kind === 'arrow') this.sound('arrow', 70, () => sfx.arrow());
+          onLaunch?.();
+        },
         done: () => {
           this.scene.remove(obj);
+          // coins reuse the shared token geometry/materials; everything else was made for this throw
+          if (kind !== 'coin')
+            obj.traverse((c) => {
+              const m = c as THREE.Mesh;
+              if (m.geometry) m.geometry.dispose();
+              if (m.material) (Array.isArray(m.material) ? m.material : [m.material]).forEach((x) => x.dispose());
+            });
           onLand?.();
         },
       },
@@ -1253,6 +1462,19 @@ export class Scene3D {
   private centre() {
     return new THREE.Vector3(0, 1.3, 0);
   }
+  /** Where damage/heal numbers go: just past the gem pile, toward the middle of the table (not on the gems). */
+  private gemLabel(seat: Seat) {
+    const g = this.layout.gems;
+    const rows = Math.ceil(MAX_HP / g.cols);
+    return this.P(seat, g.x, 0.5, g.z - (rows / 2) * g.d - 0.25);
+  }
+  /** Over the middle of a seat's blocking dice (or its kept row when none are given). */
+  private rowLabel(seat: Seat, dice: number[]) {
+    const pts = dice.length ? dice.map((i) => this.dice[seat][i].targetPos) : [0, 5].map((i) => this.slotPos(seat, i));
+    const c = new THREE.Vector3();
+    pts.forEach((p) => c.add(p));
+    return c.divideScalar(pts.length).setY(DIE + 0.45);
+  }
 
   /** Raises a tablet, turns it toward the camera and lets the rune flare over the table. */
   private cast(seat: Seat, id: PowerId, ok: boolean) {
@@ -1260,7 +1482,6 @@ export class Scene3D {
     const def = POWERS[id];
     if (!m) return;
     const home: THREE.Vector3 = m.userData.home.clone();
-    const homeQ: THREE.Quaternion = m.userData.homeQ.clone();
     const front = (m.material as THREE.Material[])[0] as THREE.MeshStandardMaterial;
     const up = home.clone().lerp(new THREE.Vector3(0, 0, 0), 0.25);
     up.y = 1.4;
@@ -1273,14 +1494,14 @@ export class Scene3D {
         m.position.lerpVectors(home, up, a);
         // face the camera while raised
         camQ.copy(this.camera.quaternion);
-        m.quaternion.slerpQuaternions(homeQ, camQ, a);
-        front.emissiveIntensity = ok ? a * (0.8 + Math.sin(raw * 30) * 0.2) : 0;
+        m.quaternion.slerpQuaternions(m.userData.homeQ, camQ, a);
+        front.emissiveIntensity = ok ? a * (this.reducedMotion ? 0.8 : 0.8 + Math.sin(raw * 30) * 0.2) : 0;
       },
       {
         ease: ease.linear,
         done: () => {
           m.position.copy(home);
-          m.quaternion.copy(homeQ);
+          m.quaternion.copy(m.userData.homeQ);
           m.userData.casting = false;
           if (this.state && this.lastInfo) this.sync(this.state, this.lastInfo);
         },
@@ -1301,7 +1522,15 @@ export class Scene3D {
         (s.material as THREE.SpriteMaterial).opacity = raw < 0.7 ? 1 : 1 - (raw - 0.7) / 0.3;
         if (!ok) (s.material as THREE.SpriteMaterial).color.set('#777');
       },
-      { delay: 250, ease: ease.linear, done: () => this.scene.remove(s) },
+      {
+        delay: 250,
+        ease: ease.linear,
+        done: () => {
+          this.scene.remove(s);
+          s.material.map?.dispose();
+          s.material.dispose();
+        },
+      },
     );
     if (ok) this.tweens.after(750, () => this.flash(this.centre(), 'gold', 2.2, 0.6));
   }
@@ -1329,7 +1558,6 @@ export class Scene3D {
         break;
 
       case 'steal': {
-        sfx.steal();
         e.dice.forEach((d, k) => {
           const die = dieOf(e.p, d);
           const target = this.tokensTop(o);
@@ -1340,6 +1568,8 @@ export class Scene3D {
             stopShort: 0.25,
             lift: 0.8,
             onContact: () => {
+              // the grab sound lands with the hit, once per die (a few at most)
+              if (k < 3) sfx.steal();
               this.burst(target, 'steal', 8, 0.35);
               if (k < e.amount) {
                 this.projectile('coin', target, die.targetPos.clone().add(new THREE.Vector3(0, 0.45, 0)), { dur: 560, arc: 0.6 });
@@ -1370,6 +1600,13 @@ export class Scene3D {
         const strike = () => {
           sfx.hit(melee ? 'axe' : 'arrow');
           this.burst(gems, 'blood', 10, 0.45);
+          hit(o);
+        };
+        // extra hits come in a fast chain: one light sound each, the full one every 3rd
+        const chainStrike = (x: number) => {
+          if (x % 3 === 0) sfx.hit(melee ? 'axe' : 'arrow');
+          else this.sound('chain', 60, () => sfx.hit('bolt'));
+          this.burst(gems, 'blood', 6, 0.4);
           hit(o);
         };
         e.hitDice.forEach((d, k) => {
@@ -1430,25 +1667,31 @@ export class Scene3D {
             arc: melee ? 1 : 1.4,
             onLand: () => {
               if (blocked) {
-                sfx.block(melee ? 'axe' : 'arrow');
+                if (x % 3 === 0) sfx.block(melee ? 'axe' : 'arrow');
                 this.burst(tgt, 'spark', 8, 0.3);
-              } else strike();
+              } else chainStrike(x);
             },
           });
         }
         const last = Math.max(0, e.hitDice.length - 1) * STAGGER + 400 + (extra ? e.hitDice.length * STAGGER + extra * EXTRA + 300 : 0);
-        this.float(gems, e.dmg ? `-${e.dmg}` : 'заблоковано', e.dmg ? 'loss' : 'muted', last + 120);
+        // damage beside the defender's gems, blocks over the defender's blocking dice
+        const nBlocked = Math.min(e.blocked, allHits);
+        if (e.dmg) this.float(this.gemLabel(o), `-${e.dmg}`, 'loss', last + 120);
+        if (nBlocked) {
+          const txt = e.dmg ? `${nBlocked} заблоковано` : 'заблоковано';
+          this.float(this.rowLabel(o, e.blockDice), txt, 'block', e.dmg ? last + 260 : last + 120);
+        } else if (!e.dmg) this.float(this.rowLabel(o, e.blockDice), 'заблоковано', 'block', last + 120);
         break;
       }
 
       case 'effect': {
         this.cast(e.p, e.power, true);
         if (e.kind === 'heal') {
-          this.projectile('heal', this.centre(), this.gemsCenter(e.p), { delay: 800, dur: 520, arc: 0.6 });
-          this.float(this.gemsCenter(e.p), `+${e.amount}`, 'heal', 1000);
+          this.projectile('heal', this.centre(), this.gemsCenter(e.p), { delay: 800, dur: 520, arc: 0.6, onLand: () => sfx.heal() });
+          this.float(this.gemLabel(e.p), `+${e.amount}`, 'heal', 1000);
         } else {
           for (let k = 0; k < Math.min(8, e.amount); k++)
-            this.projectile('coin', this.centre(), this.tokensTop(e.p), { delay: 800 + k * 90, dur: 480, onLand: () => sfx.coin() });
+            this.projectile('coin', this.centre(), this.tokensTop(e.p), { delay: 800 + k * 90, dur: 480, onLand: () => this.sound('coin', 80, () => sfx.coin()) });
           this.float(this.tokensTop(e.p), `+${e.amount}`, 'gain', 1000);
         }
         break;
@@ -1479,23 +1722,25 @@ export class Scene3D {
                   hit(o);
                 },
               });
-            if (amt) this.float(this.gemsCenter(o), `-${amt}`, 'loss', go + 600);
+            if (amt) this.float(this.gemLabel(o), `-${amt}`, 'loss', go + 600);
             break;
           case 'apple':
-            this.projectile('heal', c, this.gemsCenter(e.p), { delay: go, dur: 520 });
-            this.float(this.gemsCenter(e.p), `+${amt}`, 'heal', go + 500);
+            this.projectile('heal', c, this.gemsCenter(e.p), { delay: go, dur: 520, onLand: () => sfx.heal() });
+            this.float(this.gemLabel(e.p), `+${amt}`, 'heal', go + 500);
             break;
           case 'skald':
           case 'offering':
-            if (e.sacrificed) this.float(this.gemsCenter(e.p), `-${e.sacrificed}`, 'loss', 300);
+            if (e.sacrificed) this.float(this.gemLabel(e.p), `-${e.sacrificed}`, 'loss', 300);
             for (let k = 0; k < Math.min(8, amt); k++)
-              this.projectile('coin', c, this.tokensTop(e.p), { delay: go + k * 100, dur: 480, onLand: () => sfx.coin() });
+              this.projectile('coin', c, this.tokensTop(e.p), { delay: go + k * 100, dur: 480, onLand: () => this.sound('coin', 80, () => sfx.coin()) });
             if (amt) this.float(this.tokensTop(e.p), `+${amt}`, 'gain', go + 500);
             break;
           case 'doom':
           case 'bloodpledge':
-            if (e.sacrificed) this.float(this.gemsCenter(e.p), `-${e.sacrificed}`, 'loss', 300);
-            for (let k = 0; k < Math.min(8, amt); k++) this.projectile('coin', this.tokensTop(o), c, { delay: go + k * 90, dur: 420, arc: 0.5 });
+            if (e.sacrificed) this.float(this.gemLabel(e.p), `-${e.sacrificed}`, 'loss', 300);
+            if (amt) this.tweens.after(go, () => sfx.steal());
+            for (let k = 0; k < Math.min(8, amt); k++)
+              this.projectile('coin', this.tokensTop(o), c, { delay: go + k * 90, dur: 420, arc: 0.5, onLand: () => this.sound('coin', 80, () => sfx.coin()) });
             if (amt) this.float(this.tokensTop(o), `-${amt}`, 'loss', go + 200);
             this.tweens.after(go + 500, () => this.burst(c, 'blood', 16, 0.5));
             break;
@@ -1514,7 +1759,14 @@ export class Scene3D {
             state.players[o].dice.forEach((d, i) => {
               if (d.face >= 0 && DICE[i][d.face].kind === 'helm') {
                 const t = dieOf(o, i).targetPos.clone().add(new THREE.Vector3(0, 0.2, 0));
-                this.projectile('bolt', c, t, { delay: go, dur: 420, onLand: () => this.burst(t, 'spark', 10, 0.3) });
+                this.projectile('bolt', c, t, {
+                  delay: go,
+                  dur: 420,
+                  onLand: () => {
+                    this.sound('might', 80, () => sfx.block('axe'));
+                    this.burst(t, 'spark', 10, 0.3);
+                  },
+                });
               }
             });
             break;
@@ -1530,7 +1782,10 @@ export class Scene3D {
                 (e.power === 'grip' && k === 'axe');
               if (on) {
                 this.hop(dieOf(e.p, i), go + i * 60, 0.3);
-                this.tweens.after(go + i * 60, () => this.flash(dieOf(e.p, i).targetPos.clone(), 'gold', 0.9, 0.4));
+                this.tweens.after(go + i * 60, () => {
+                  this.sound('empower', 90, () => sfx.clack());
+                  this.flash(dieOf(e.p, i).targetPos.clone(), 'gold', 0.9, 0.4);
+                });
               }
             });
         }

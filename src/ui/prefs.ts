@@ -37,3 +37,39 @@ export function onTable(f: (t: TableKind) => void) {
     listeners.delete(f);
   };
 }
+
+// ---------- battle speed ----------
+// 1x/2x/3x. Against the computer everything speeds up; between two people only the
+// animations do, and at most 2x (see Board).
+
+export type BattleSpeed = 1 | 2 | 3;
+export const SPEEDS: BattleSpeed[] = [1, 2, 3];
+const SPEED_KEY = 'runefall-speed';
+let battleSpeed: BattleSpeed = (() => {
+  try {
+    const v = Number(localStorage.getItem(SPEED_KEY));
+    return SPEEDS.includes(v as BattleSpeed) ? (v as BattleSpeed) : 1;
+  } catch {
+    return 1;
+  }
+})();
+const speedListeners = new Set<(s: BattleSpeed) => void>();
+
+export const getBattleSpeed = () => battleSpeed;
+export function setBattleSpeed(s: BattleSpeed) {
+  battleSpeed = s;
+  try {
+    localStorage.setItem(SPEED_KEY, String(s));
+  } catch {
+    /* ignore */
+  }
+  speedListeners.forEach((f) => f(s));
+}
+export function onBattleSpeed(f: (s: BattleSpeed) => void) {
+  speedListeners.add(f);
+  return () => {
+    speedListeners.delete(f);
+  };
+}
+/** Next speed in the 1x → 2x → 3x → 1x cycle. */
+export const nextSpeed = (s: BattleSpeed): BattleSpeed => SPEEDS[(SPEEDS.indexOf(s) + 1) % SPEEDS.length];

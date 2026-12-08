@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { sfx } from '../ui/sound';
 import { getTable } from '../ui/prefs';
-import { coinEdgeTexture, coinFaceTextures, tableSurface } from './textures';
+import { coinEdgeTexture, coinFaceTextures, disposeTree, tableSurface } from './textures';
+import { isSmallScreen } from './Scene3D';
 
 // The coin toss that decides who goes first: a silver penny flicked into the air,
 // spinning end over end, then bouncing and rattling flat on the cloth.
@@ -27,6 +28,9 @@ export class CoinScene {
   private t0 = performance.now();
   private obs: ResizeObserver;
   private sounds = new Set<string>();
+  private pmrem: THREE.PMREMGenerator;
+  private disposed = false;
+  private hiddenAt = 0;
 
   constructor(
     private host: HTMLElement,
@@ -34,7 +38,7 @@ export class CoinScene {
     private onLand: () => void,
   ) {
     const r = this.renderer;
-    r.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    r.setPixelRatio(Math.min(window.devicePixelRatio, isSmallScreen() ? 1.5 : 2));
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFShadowMap;
     r.toneMapping = THREE.ACESFilmicToneMapping;
@@ -42,7 +46,7 @@ export class CoinScene {
     r.domElement.className = 'scene-canvas';
     host.appendChild(r.domElement);
 
-    const pmrem = new THREE.PMREMGenerator(r);
+    const pmrem = (this.pmrem = new THREE.PMREMGenerator(r));
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     this.scene.environmentIntensity = 0.55;
     this.scene.background = new THREE.Color('#0b0806');
@@ -88,17 +92,43 @@ export class CoinScene {
     this.obs = new ResizeObserver(() => this.resize());
     this.obs.observe(host);
     this.resize();
+    document.addEventListener('visibilitychange', this.onVisibility);
     this.raf = requestAnimationFrame(this.loop);
   }
 
   dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
     cancelAnimationFrame(this.raf);
+    this.raf = 0;
     this.obs.disconnect();
+    document.removeEventListener('visibilitychange', this.onVisibility);
+    disposeTree(this.scene, [this.scene.environment]);
+    this.scene.environment = null;
+    this.scene.clear();
+    this.pmrem.dispose();
+    this.renderer.renderLists.dispose();
+    this.renderer.forceContextLoss();
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }
 
+  /** Pause while the tab is hidden and carry on from the same moment of the toss afterwards. */
+  private onVisibility = () => {
+    if (this.disposed) return;
+    if (document.hidden) {
+      cancelAnimationFrame(this.raf);
+      this.raf = 0;
+      this.hiddenAt = performance.now();
+    } else if (!this.raf) {
+      if (this.hiddenAt) this.t0 += performance.now() - this.hiddenAt;
+      this.hiddenAt = 0;
+      this.raf = requestAnimationFrame(this.loop);
+    }
+  };
+
   private resize() {
+    this.dirty = true;
     const w = this.host.clientWidth || 1;
     const h = this.host.clientHeight || 1;
     this.renderer.setSize(w, h);
@@ -160,8 +190,15 @@ export class CoinScene {
   }
 
   private loop = (now: number) => {
+    if (this.disposed) return;
     this.raf = requestAnimationFrame(this.loop);
-    this.pose((now - this.t0) / 1000);
+    const t = (now - this.t0) / 1000;
+    // once the coin has settled, only redraw when the canvas changed size
+    const still = this.sounds.has('done') && t > COIN_TOTAL_MS / 1000 + 0.2;
+    if (still && !this.dirty) return;
+    this.dirty = false;
+    this.pose(t);
     this.renderer.render(this.scene, this.camera);
   };
+  private dirty = true;
 }

@@ -6,6 +6,8 @@ import {
   POWERS_PER_PLAYER,
   PowerId,
   ROLLS_PER_ROUND,
+  SURGE_EVERY,
+  SURGE_FROM_ROUND,
   isPreCombat,
 } from './data';
 
@@ -97,6 +99,7 @@ export type ResolveEvent = Snap &
 export type Phase = 'lobby' | 'draft' | 'coin' | 'roll' | 'favor' | 'resolve' | 'over';
 
 export interface GameState {
+  opts?: GameOptions;
   phase: Phase;
   round: number;
   first: Seat;
@@ -116,7 +119,8 @@ export type Action =
   | { type: 'draft'; by: Seat; powers: PowerId[] }
   | { type: 'coinDone'; by: Seat }
   | { type: 'roll'; by: Seat; result?: { faces: number[]; poses: number[][] }; anim?: RollAnim }
-  | { type: 'toggle'; by: Seat; die: number }
+  /** `on` sets the die's selection explicitly (idempotent); without it the selection flips. */
+  | { type: 'toggle'; by: Seat; die: number; on?: boolean }
   | { type: 'endTurn'; by: Seat }
   | { type: 'pick'; by: Seat; pick: Pick | null }
   | { type: 'continue'; by: Seat }
@@ -139,13 +143,24 @@ const newPlayer = (name: string): PlayerState => ({
   continueReady: false,
 });
 
-export function newGame(names: [string, string]): GameState {
+/** Per-game setup, kept in the state so a rematch repeats it. */
+export interface GameOptions {
+  /** Starting health per seat (1..MAX_HP); healing still caps at MAX_HP. */
+  hp?: [number, number];
+}
+
+export function newGame(names: [string, string], opts: GameOptions = {}): GameState {
+  const players: [PlayerState, PlayerState] = [newPlayer(names[0]), newPlayer(names[1])];
+  opts.hp?.forEach((h, i) => {
+    if (Number.isInteger(h) && h >= 1 && h <= MAX_HP) players[i].hp = h;
+  });
   return {
+    opts,
     phase: 'draft',
     round: 1,
     first: 0,
     turn: 0,
-    players: [newPlayer(names[0]), newPlayer(names[1])],
+    players,
     events: [],
     before: null,
     shattered: [[], []],
@@ -167,20 +182,54 @@ const clone = (s: GameState): GameState => structuredClone(s);
 
 export type Rng = () => number;
 
-/** Apply an action. Returns the same object when the action is not allowed. */
+/** Apply an action. Returns the same object when the action is not allowed or malformed. */
 export function apply(prev: GameState, action: Action, rng: Rng = Math.random): GameState {
+  try {
+    return applyUnsafe(prev, action, rng);
+  } catch {
+    return prev;
+  }
+}
+
+/** Same as Object.hasOwn(POWERS, x): rejects inherited keys like 'constructor' or '__proto__'. */
+const isPowerId = (x: unknown): x is PowerId =>
+  typeof x === 'string' && Object.prototype.hasOwnProperty.call(POWERS, x);
+const isSeat = (x: unknown): x is Seat => x === 0 || x === 1;
+const isFiniteNum = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
+
+/** A recorded roll animation from the network, checked against the dice actually rolled. */
+function validAnim(anim: unknown, free: number[]): anim is RollAnim {
+  if (!anim || typeof anim !== 'object') return false;
+  const x = anim as Partial<RollAnim>;
+  if (typeof x.id !== 'string') return false;
+  if (!Array.isArray(x.dice) || x.dice.length !== free.length) return false;
+  if (new Set(x.dice).size !== x.dice.length) return false;
+  if (!x.dice.every((d) => Number.isInteger(d) && free.includes(d))) return false;
+  if (!isFiniteNum(x.fps) || x.fps < 10 || x.fps > 240) return false;
+  if (!Array.isArray(x.frames) || x.frames.length > 900) return false;
+  const width = x.dice.length * 7;
+  return x.frames.every((f) => Array.isArray(f) && f.length === width && f.every(isFiniteNum));
+}
+
+function applyUnsafe(prev: GameState, action: Action, rng: Rng): GameState {
+  if (!action || typeof action !== 'object' || !isSeat(action.by)) return prev;
   let a = action;
   const s = clone(prev);
   if (a.type !== 'roll') s.rollAnim = null;
   const me = s.players[a.by];
   switch (a.type) {
     case 'rename': {
-      me.name = a.name.slice(0, 18) || me.name;
+      if (typeof a.name !== 'string') return prev;
+      const name = a.name.trim().slice(0, 18) || me.name;
+      if (name === me.name) return prev;
+      me.name = name;
       break;
     }
     case 'draft': {
       if (s.phase !== 'draft' || me.draftDone) return prev;
-      const uniq = Array.from(new Set(a.powers)).filter((p) => p in POWERS);
+      if (!Array.isArray(a.powers)) return prev;
+      if (!a.powers.every((p) => typeof p === 'string' && isPowerId(p))) return prev;
+      const uniq = Array.from(new Set(a.powers));
       if (uniq.length !== POWERS_PER_PLAYER) return prev;
       me.powers = uniq;
       me.draftDone = true;
@@ -193,7 +242,8 @@ export function apply(prev: GameState, action: Action, rng: Rng = Math.random): 
       break;
     }
     case 'coinDone': {
-      if (s.phase !== 'coin') return prev;
+      // the host (seat 0) drives the coin animation
+      if (s.phase !== 'coin' || a.by !== 0) return prev;
       startRound(s);
       break;
     }
@@ -203,10 +253,13 @@ export function apply(prev: GameState, action: Action, rng: Rng = Math.random): 
       const r = a.result;
       const valid =
         !!r &&
+        typeof r === 'object' &&
+        Array.isArray(r.faces) &&
+        Array.isArray(r.poses) &&
         r.faces.length === free.length &&
         r.poses.length === free.length &&
-        r.faces.every((f) => Number.isInteger(f) && f >= 0 && f < 6) &&
-        r.poses.every((p) => Array.isArray(p) && p.length === 7 && p.every((n) => Number.isFinite(n)));
+        r.faces.every((f, k) => Number.isInteger(f) && f >= 0 && f < DICE[free[k]].length) &&
+        r.poses.every((p) => Array.isArray(p) && p.length === 7 && p.every(isFiniteNum));
       me.rolls += 1;
       me.hasRolled = true;
       free.forEach((i, k) => {
@@ -216,7 +269,10 @@ export function apply(prev: GameState, action: Action, rng: Rng = Math.random): 
         d.selected = false;
         d.rollId += 1;
       });
-      s.rollAnim = valid && a.anim && a.anim.dice.length === free.length ? { ...a.anim, seat: a.by } : null;
+      s.rollAnim =
+        valid && validAnim(a.anim, free)
+          ? { id: a.anim.id, seat: a.by, dice: a.anim.dice, frames: a.anim.frames, fps: a.anim.fps }
+          : null;
       if (me.rolls >= ROLLS_PER_ROUND) {
         me.dice.forEach((d) => {
           d.selected = !d.kept;
@@ -227,9 +283,13 @@ export function apply(prev: GameState, action: Action, rng: Rng = Math.random): 
     case 'toggle': {
       if (s.phase !== 'roll' || s.turn !== a.by || !me.hasRolled) return prev;
       if (me.rolls >= ROLLS_PER_ROUND) return prev;
+      if (!Number.isInteger(a.die) || a.die < 0 || a.die >= me.dice.length) return prev;
+      if (a.on !== undefined && typeof a.on !== 'boolean') return prev;
       const d = me.dice[a.die];
       if (!d || d.kept) return prev;
-      d.selected = !d.selected;
+      const next = a.on === undefined ? !d.selected : a.on;
+      if (next === d.selected) return prev;
+      d.selected = next;
       break;
     }
     case 'endTurn': {
@@ -247,14 +307,18 @@ export function apply(prev: GameState, action: Action, rng: Rng = Math.random): 
     }
     case 'pick': {
       if (s.phase !== 'favor' || me.pickDone) return prev;
-      if (a.pick) {
-        if (!me.powers.includes(a.pick.power)) return prev;
-        if (![0, 1, 2].includes(a.pick.level)) return prev;
-        if (POWERS[a.pick.power].sacrifice) {
-          const x = Math.floor(a.pick.x ?? 0);
+      if (a.pick !== null) {
+        const pk = a.pick;
+        if (!pk || typeof pk !== 'object') return prev;
+        if (typeof pk.power !== 'string' || !isPowerId(pk.power)) return prev;
+        if (!me.powers.includes(pk.power)) return prev;
+        if (!Number.isInteger(pk.level) || ![0, 1, 2].includes(pk.level)) return prev;
+        if (pk.x !== undefined && !isFiniteNum(pk.x)) return prev;
+        if (POWERS[pk.power].sacrifice) {
+          const x = Math.floor(pk.x ?? 0);
           if (x < 0 || x > me.hp - 1) return prev;
-          a = { ...a, pick: { ...a.pick, x } };
-        } else a = { ...a, pick: { power: a.pick.power, level: a.pick.level } };
+          a = { ...a, pick: { power: pk.power, level: pk.level, x } };
+        } else a = { ...a, pick: { power: pk.power, level: pk.level } };
       }
       me.pick = a.pick;
       me.pickDone = true;
@@ -277,7 +341,7 @@ export function apply(prev: GameState, action: Action, rng: Rng = Math.random): 
     }
     case 'rematch': {
       if (s.phase !== 'over') return prev;
-      const g = newGame([s.players[0].name, s.players[1].name]);
+      const g = newGame([s.players[0].name, s.players[1].name], s.opts ?? {});
       g.seq = s.seq;
       return { ...g, seq: s.seq + 1 };
     }
@@ -319,6 +383,10 @@ function advanceTurn(s: GameState) {
 }
 
 // ---------- Resolution ----------
+
+/** Extra hits every melee and ranged attack gets in a long game: +1 from round 10, +2 from 15, ... */
+export const surgeHits = (round: number) =>
+  round < SURGE_FROM_ROUND ? 0 : 1 + Math.floor((round - SURGE_FROM_ROUND) / SURGE_EVERY);
 
 function snap(s: GameState): Snap {
   return {
@@ -384,12 +452,19 @@ export function resolveRound(s: GameState) {
     pl.hp += h;
     return h;
   };
+  /** Deals damage and returns how much actually landed (no overkill). */
   const damage = (target: Seat, amount: number) => {
     const pl = s.players[target];
-    const real = Math.min(pl.hp, amount);
+    const real = Math.max(0, Math.min(pl.hp, amount));
     pl.hp -= real;
-    mods[target].taken += amount;
-    return amount;
+    mods[target].taken += real;
+    if (pl.hp <= 0 && s.winner === null) s.winner = other(target);
+    return real;
+  };
+  /** The first player to fall loses on the spot: the rest of the round never happens. */
+  const KO = Symbol('ko');
+  const stopIfOver = () => {
+    if (s.winner !== null) throw KO;
   };
   const burn = (target: Seat, n: number) => {
     const real = Math.min(n, s.players[target].tokens);
@@ -412,7 +487,14 @@ export function resolveRound(s: GameState) {
   const entries = (pre: boolean) =>
     order
       .filter((p) => picks[p] && isPreCombat(picks[p]!.power) === pre)
-      .sort((a, b) => POWERS[picks[a]!.power].priority - POWERS[picks[b]!.power].priority);
+      .sort((a, b) => {
+        const pa = picks[a]!.power;
+        const pb = picks[b]!.power;
+        const d = POWERS[pa].priority - POWERS[pb].priority;
+        if (d) return d;
+        // thief goes before any other rune of the same priority, whoever plays first
+        return (pa === 'thief' ? 0 : 1) - (pb === 'thief' ? 0 : 1);
+      });
 
   const pay = (p: Seat): { v: number; cost: number; pick: Pick } | null => {
     const pick = picks[p];
@@ -446,7 +528,9 @@ export function resolveRound(s: GameState) {
           push({ ...base, amount: 0, text: 'nothing to steal' });
           break;
         }
-        const lvl = op.level - v;
+        // thief never turns a pick the opponent couldn't pay for into one they can
+        const couldPay = s.players[o].tokens >= POWERS[op.power].costs[op.level];
+        const lvl = couldPay ? op.level - v : -1;
         picks[o] = lvl < 0 ? null : { ...op, level: lvl as 0 | 1 | 2 };
         push({ ...base, amount: lvl < 0 ? -1 : lvl + 1, text: lvl < 0 ? 'cancelled' : `level ${lvl + 1}` });
         break;
@@ -529,6 +613,7 @@ export function resolveRound(s: GameState) {
       case 'thunder': {
         const d = damage(o, v);
         push({ ...base, amount: d, text: 'thunder' });
+        stopIfOver();
         break;
       }
       case 'apple': {
@@ -547,83 +632,103 @@ export function resolveRound(s: GameState) {
     }
   };
 
-  // 2. Pre-combat powers by priority.
-  for (const p of entries(true)) applyPower(p);
-
-  // 3. Combat: axes against helms, then arrows against shields.
-  for (const kind of ['melee', 'ranged'] as const) {
-    for (const p of order) {
-      const o = other(p);
-      const hitDice = diceOfKind(s, p, kind === 'melee' ? 'axe' : 'arrow');
-      const blockDice = diceOfKind(s, o, kind === 'melee' ? 'helm' : 'shield');
-      let hits: number;
-      if (kind === 'melee') hits = Math.ceil((hitDice.length + mods[p].extra.axe) * mods[p].axeMult);
-      else hits = hitDice.length * (1 + mods[p].arrowPerDie) + mods[p].extra.arrow;
-      if (hits === 0) continue;
-      const extraHits = hits - hitDice.length;
-      let blocks =
-        blockDice.length * (1 + mods[o].blockPerDie) + mods[o].extra[kind === 'melee' ? 'helm' : 'shield'];
-      if (kind === 'melee') blocks = Math.max(0, blocks - mods[o].helmRemoved);
-      const pierced = kind === 'ranged' ? Math.min(mods[p].pierce, hits) : 0;
-      const blocked = Math.min(hits - pierced, blocks);
-      const dmg = damage(o, hits - blocked);
-      mods[o].blocks += blocked;
-      if (kind === 'melee') mods[p].meleeDealt += dmg;
-      const shownBlockDice = kind === 'melee' && mods[o].helmRemoved ? blockDice.slice(0, Math.max(0, blockDice.length - mods[o].helmRemoved)) : blockDice;
-      push({
-        t: 'clash', kind, p, hitDice, extraHits, blockDice: shownBlockDice,
-        extraBlocks: Math.max(0, blocks - shownBlockDice.length), pierced, blocked, dmg, absorbed: 0,
-      });
-    }
+  try {
+    resolveFights();
+  } catch (e) {
+    if (e !== KO) throw e;
   }
-
-  // 4. Hands steal tokens.
-  for (const p of order) {
-    const hands = diceOfKind(s, p, 'hand');
-    const n = hands.length + mods[p].extra.hand;
-    if (!n) continue;
-    const o = other(p);
-    const amount = Math.min(n, s.players[o].tokens);
-    s.players[o].tokens -= amount;
-    s.players[p].tokens += amount;
-    push({ t: 'steal', p, dice: hands, amount });
-  }
-
-  // 5. Effects that depend on combat results.
-  for (const p of order) {
-    const m = mods[p];
-    if (m.watch && m.blocks) {
-      const h = heal(p, m.watch * m.blocks);
-      push({ t: 'effect', p, power: 'watch', kind: 'heal', amount: h });
-    }
-    if (m.grip && m.meleeDealt) {
-      const h = heal(p, m.grip * m.meleeDealt);
-      push({ t: 'effect', p, power: 'grip', kind: 'heal', amount: h });
-    }
-    if (m.wisdom && m.taken) {
-      const n = m.wisdom * m.taken;
-      s.players[p].tokens += n;
-      push({ t: 'effect', p, power: 'wisdom', kind: 'tokens', amount: n });
-    }
-  }
-
-  // 6. Post-combat powers by priority.
-  for (const p of entries(false)) applyPower(p);
-
   s.events = ev;
-  const dead = s.players.map((p) => p.hp <= 0);
-  if (dead[0] && dead[1]) s.winner = 'draw';
-  else if (dead[0]) s.winner = 1;
-  else if (dead[1]) s.winner = 0;
+
+  function resolveFights() {
+    // 2. Pre-combat powers by priority.
+    for (const p of entries(true)) applyPower(p);
+
+    // 3. Combat: axes against helms, then arrows against shields.
+    for (const kind of ['melee', 'ranged'] as const) {
+      for (const p of order) {
+        const o = other(p);
+        const hitDice = diceOfKind(s, p, kind === 'melee' ? 'axe' : 'arrow');
+        const blockDice = diceOfKind(s, o, kind === 'melee' ? 'helm' : 'shield');
+        let hits: number;
+        if (kind === 'melee') hits = Math.ceil((hitDice.length + mods[p].extra.axe) * mods[p].axeMult);
+        else hits = hitDice.length * (1 + mods[p].arrowPerDie) + mods[p].extra.arrow;
+        hits += surgeHits(s.round);
+        if (hits === 0) continue;
+        const extraHits = hits - hitDice.length;
+        let blocks =
+          blockDice.length * (1 + mods[o].blockPerDie) + mods[o].extra[kind === 'melee' ? 'helm' : 'shield'];
+        if (kind === 'melee') blocks = Math.max(0, blocks - mods[o].helmRemoved);
+        const pierced = kind === 'ranged' ? Math.min(mods[p].pierce, hits) : 0;
+        const blocked = Math.min(hits - pierced, blocks);
+        const dmg = damage(o, hits - blocked);
+        mods[o].blocks += blocked;
+        if (kind === 'melee') mods[p].meleeDealt += dmg;
+        const shownBlockDice = kind === 'melee' && mods[o].helmRemoved ? blockDice.slice(0, Math.max(0, blockDice.length - mods[o].helmRemoved)) : blockDice;
+        push({
+          t: 'clash', kind, p, hitDice, extraHits, blockDice: shownBlockDice,
+          extraBlocks: Math.max(0, blocks - shownBlockDice.length), pierced, blocked, dmg, absorbed: 0,
+        });
+        stopIfOver();
+      }
+    }
+
+    // 4. Hands steal tokens, both at once: amounts come from the purses before either steal.
+    const steals = order.map((p) => {
+      const hands = diceOfKind(s, p, 'hand');
+      const n = hands.length + mods[p].extra.hand;
+      return { p, hands, n, amount: Math.min(n, s.players[other(p)].tokens) };
+    });
+    for (const { p, hands, n, amount } of steals) {
+      if (!n) continue;
+      const o = other(p);
+      s.players[o].tokens -= amount;
+      s.players[p].tokens += amount;
+      push({ t: 'steal', p, dice: hands, amount });
+    }
+
+    // 5. Effects that depend on combat results.
+    for (const p of order) {
+      const m = mods[p];
+      if (m.watch && m.blocks) {
+        const h = heal(p, m.watch * m.blocks);
+        push({ t: 'effect', p, power: 'watch', kind: 'heal', amount: h });
+      }
+      if (m.grip && m.meleeDealt) {
+        const h = heal(p, m.grip * m.meleeDealt);
+        push({ t: 'effect', p, power: 'grip', kind: 'heal', amount: h });
+      }
+      if (m.wisdom && m.taken) {
+        const n = m.wisdom * m.taken;
+        s.players[p].tokens += n;
+        push({ t: 'effect', p, power: 'wisdom', kind: 'tokens', amount: n });
+      }
+    }
+
+    // 6. Post-combat powers by priority.
+    for (const p of entries(false)) applyPower(p);
+  }
 }
 
-/** Remove other player's secret pick before sending state to them. */
+/**
+ * Hide the other player's secrets before sending state to `viewer`: their drafted runes until
+ * the viewer has drafted too, and their rune pick (a placeholder once they've chosen, so a skip
+ * looks the same as a pick).
+ */
 export function redactFor(s: GameState, viewer: Seat): GameState {
-  if (s.phase !== 'favor') return s;
   const o = other(viewer);
-  const c = clone(s);
-  if (c.players[o].pick) c.players[o].pick = { power: c.players[o].powers[0], level: 0 };
-  return c;
+  if (s.phase === 'draft') {
+    if (s.players[viewer].draftDone || !s.players[o].powers.length) return s;
+    const c = clone(s);
+    c.players[o].powers = [];
+    return c;
+  }
+  if (s.phase === 'favor') {
+    const c = clone(s);
+    const op = c.players[o];
+    op.pick = op.pickDone ? { power: op.powers[0], level: 0 } : null;
+    return c;
+  }
+  return s;
 }
 
 export { POWERS };

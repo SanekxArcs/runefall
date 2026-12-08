@@ -1,0 +1,235 @@
+/* ---------- Progress screen: stats + achievements ---------- */
+.modal-card.progress {
+  width: min(820px, 94vw);
+  padding: 24px 28px;
+}
+.modal-card.progress h3 {
+  margin-top: 1.1em;
+  font-family: 'Cormorant SC', 'Cinzel', serif;
+  font-size: 21px;
+}
+.pg-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  margin: 10px 0 14px;
+}
+.pg-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 10px 6px;
+  border-radius: 10px;
+  background: #fff6;
+  border: 1px solid #8a6a3a55;
+  text-align: center;
+}
+.pg-tile b {
+  font-size: 22px;
+  color: #5a3a12;
+}
+.pg-tile span {
+  font-size: 12px;
+  color: #6a5432;
+  line-height: 1.2;
+}
+.pg-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.pg-table th,
+.pg-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid #8a6a3a33;
+  text-align: center;
+}
+.pg-table th[scope='row'],
+.pg-table thead th:first-child {
+  text-align: left;
+}
+.pg-table thead th {
+  font-size: 12px;
+  color: #6a5432;
+  font-weight: 600;
+}
+.pg-glyph {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 8px;
+  font-size: 22px;
+  background: #3a2a1a;
+  color: var(--gold);
+  border: 2px solid var(--gold-deep);
+}
+.pg-runes,
+.pg-ach,
+.pg-recent {
+  list-style: none;
+  padding: 0;
+  margin: 6px 0;
+}
+.pg-runes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+}
+.pg-runes li,
+.pg-ach li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.pg-runes b,
+.pg-ach b {
+  display: block;
+  font-size: 15px;
+}
+.pg-runes small,
+.pg-ach small {
+  display: block;
+  font-size: 12.5px;
+  color: #6a5432;
+  line-height: 1.3;
+}
+.pg-recent li {
+  display: grid;
+  grid-template-columns: 96px 1fr auto;
+  gap: 8px;
+  align-items: baseline;
+  padding: 5px 0;
+  border-bottom: 1px solid #8a6a3a22;
+  font-size: 13.5px;
+}
+.pg-res {
+  font-weight: 700;
+}
+.pg-win .pg-res {
+  color: #2f6b1f;
+}
+.pg-loss .pg-res {
+  color: #9a2a1e;
+}
+.pg-meta {
+  color: #4a3618;
+  overflow-wrap: anywhere;
+}
+.pg-recent time {
+  font-size: 12px;
+  color: #6a5432;
+  white-space: nowrap;
+}
+.pg-count {
+  font-family: var(--font);
+  font-size: 14px;
+  font-weight: 600;
+  color: #6a5432;
+}
+.pg-ach {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 8px;
+}
+.pg-ach li {
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid #8a6a3a55;
+  background: #fff7;
+}
+.pg-ach li.off {
+  background: #0000000d;
+  border-style: dashed;
+}
+.pg-ach li.off .pg-glyph {
+  background: #8a7a62;
+  color: #d8ccb4;
+  border-color: #7a6a52;
+  filter: grayscale(1);
+}
+.pg-ach li.off b {
+  color: #6a5a44;
+}
+.pg-ach .pg-date {
+  color: #2f6b1f;
+  font-weight: 600;
+}
+.pg-reset {
+  margin-top: 18px;
+  padding-top: 12px;
+  border-top: 1px solid #8a6a3a44;
+  text-align: center;
+}
+.pg-reset p {
+  margin: 0 0 8px;
+}
+
+@media (max-width: 560px) {
+  .modal-card.progress {
+    padding: 18px 14px;
+    max-height: 92vh;
+  }
+  .pg-tiles {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .pg-recent li {
+    grid-template-columns: 1fr auto;
+  }
+  .pg-recent .pg-meta {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .pg-ach {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ---------- achievement toast ---------- */
+.ach-toast-wrap {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  pointer-events: none;
+}
+.ach-toast {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 16px 8px 8px;
+  border-radius: 12px;
+  background: #1c130ce8;
+  border: 1px solid var(--gold-deep);
+  box-shadow: 0 8px 24px #000a;
+  color: var(--parch);
+  max-width: min(92vw, 360px);
+  animation: ach-in 0.35s ease-out;
+}
+.ach-toast small {
+  display: block;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--gold);
+}
+.ach-toast b {
+  font-size: 15px;
+}
+@keyframes ach-in {
+  from {
+    opacity: 0;
+    transform: translateY(-12px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ach-toast {
+    animation: none;
+  }
+}
+.modal-card.progress h2 {
+  padding-right: 36px;
+}

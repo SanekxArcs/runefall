@@ -10,43 +10,59 @@ interface CardProps {
   affordable?: number;
   compact?: boolean;
   dense?: boolean;
+  /** Number shown in a check badge (draft order). */
+  badge?: number;
+  /** Faded: cannot be taken right now. */
+  dim?: boolean;
 }
 
-/** Power card: name, effect, priority, and the three cost tiers. */
+/**
+ * Power card: name, effect, priority, and the three cost tiers.
+ * When clickable, the card's name is a real button stretched over the whole card (::after),
+ * and the level buttons sit above it as siblings, so no button is nested inside another.
+ * The click bubbles up to the card, so the name button needs no handler of its own.
+ */
 export function FavorCard(p: CardProps) {
   const def = POWERS[p.id];
-  return (
-    <div
-      className={`card ${p.selected ? 'selected' : ''} ${p.onClick ? 'clickable' : ''} ${p.compact ? 'compact' : ''} ${p.dense ? 'dense' : ''}`}
-      style={{ ['--hue' as string]: def.hue }}
-      onClick={p.onClick}
-      tabIndex={p.onClick ? 0 : undefined}
-      role={p.onClick ? 'button' : undefined}
-      aria-pressed={p.onClick ? !!p.selected : undefined}
-      onKeyDown={
-        p.onClick
-          ? (e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                p.onClick!();
-              }
-            }
-          : undefined
-      }
-    >
-      <span className="corner tl" />
-      <span className="corner tr" />
-      <span className="corner bl" />
-      <span className="corner br" />
+  const body = (
+    <>
       <div className="card-head">
-        <span className="card-rune">{def.rune}</span>
-        <h4>{def.name}</h4>
+        <span className="card-rune" aria-hidden>
+          {def.rune}
+        </span>
+        <h4>
+          {p.onClick ? (
+            <button type="button" className="card-main" aria-pressed={!!p.selected}>
+              {def.name}
+            </button>
+          ) : (
+            def.name
+          )}
+        </h4>
       </div>
       <p className="card-text">{def.text}</p>
       <div className="card-prio">
         <span>Пріоритет: {def.priority}</span>
         <small>{isPreCombat(p.id) ? 'до бою' : 'після бою'}</small>
       </div>
+    </>
+  );
+  return (
+    <div
+      className={`card ${p.selected ? 'selected' : ''} ${p.onClick ? 'clickable' : ''} ${p.compact ? 'compact' : ''} ${p.dense ? 'dense' : ''} ${p.dim ? 'dim' : ''}`}
+      style={{ ['--hue' as string]: def.hue }}
+      onClick={p.onClick}
+    >
+      <span className="corner tl" />
+      <span className="corner tr" />
+      <span className="corner bl" />
+      <span className="corner br" />
+      {p.badge !== undefined && (
+        <span className="card-badge" aria-hidden>
+          {p.badge}
+        </span>
+      )}
+      {body}
       <div className="card-levels">
         {def.costs.map((c, i) => {
           const lvl = i as 0 | 1 | 2;

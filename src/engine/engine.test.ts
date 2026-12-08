@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { apply, newGame, GameState, Seat } from './engine';
+import { apply, newGame, redactFor, surgeHits, Action, GameState, Seat } from './engine';
+import { DICE, FaceKind, POWERS, PowerId, SURGE_FROM_ROUND } from './data';
 
 const seq = (vals: number[]) => {
   let i = 0;
@@ -93,7 +94,20 @@ describe('engine', () => {
   });
 });
 
-describe('round end', () => {
+/** Set every die of `seat` to a face of the given kind, preferring plain (non-gilded) faces. */
+function setFaces(s: GameState, seat: Seat, kinds: FaceKind[]) {
+  s.players[seat].dice.forEach((d, i) => {
+    const faces = DICE[i];
+    let fi = faces.findIndex((f) => f.kind === kinds[i] && !f.gold);
+    if (fi < 0) fi = faces.findIndex((f) => f.kind === kinds[i]);
+    d.face = fi;
+  });
+}
+
+const pick = (s: GameState, by: Seat, power: PowerId | null, level: 0 | 1 | 2 = 0) =>
+  apply(s, { type: 'pick', by, pick: power ? { power, level } : null });
+
+describe('round end: first to fall loses on the spot', () => {
   const lowHp = (hpA: number, hpB: number) => {
     const s = toFavor(seq([0.7])); // every die shows an axe, nobody blocks
     s.players[0].hp = hpA;
@@ -101,29 +115,294 @@ describe('round end', () => {
     return s;
   };
 
-  it('plays the whole round before deciding: both fall means a draw', () => {
+  it('the first player wins when their axes kill, even if the reply would kill too', () => {
     let s = lowHp(3, 3);
-    s = apply(s, { type: 'pick', by: 0, pick: null });
-    s = apply(s, { type: 'pick', by: 1, pick: null });
-    expect(s.events.filter((e) => e.t === 'clash')).toHaveLength(2);
-    expect(s.winner).toBe('draw');
+    const f = s.first;
+    const o: Seat = f === 0 ? 1 : 0;
+    s = pick(s, 0, null);
+    s = pick(s, 1, null);
+    expect(s.winner).toBe(f);
+    expect(s.players[o].hp).toBe(0);
+    expect(s.players[f].hp).toBe(3);
+    const clashes = s.events.filter((e) => e.t === 'clash');
+    expect(clashes).toHaveLength(1);
+    expect(clashes[0].t === 'clash' && clashes[0].dmg).toBe(3); // real damage, no overkill
+    expect(s.events[s.events.length - 1].t).toBe('clash');
   });
 
-  it('a fallen player still strikes back in the same round', () => {
-    let s = lowHp(3, 10);
-    s = apply(s, { type: 'pick', by: 0, pick: null });
-    s = apply(s, { type: 'pick', by: 1, pick: null });
-    // seat 0 falls, but its axes still land
+  it('the second player still wins if they kill and the first does not', () => {
+    let s = lowHp(10, 3);
+    s.first = 0;
+    s = pick(s, 0, null);
+    s = pick(s, 1, null);
+    expect(s.winner).toBe(0);
+    s = lowHp(3, 10);
+    s.first = 0;
+    s = pick(s, 0, null);
+    s = pick(s, 1, null);
     expect(s.players[1].hp).toBe(4);
     expect(s.winner).toBe(1);
   });
 
-  it('late runes still fire after combat and can turn a loss into a draw', () => {
-    let s = lowHp(3, 8);
-    s.players[0].tokens = 10;
-    s = apply(s, { type: 'pick', by: 0, pick: { power: 'thunder', level: 0 } });
-    s = apply(s, { type: 'pick', by: 1, pick: null });
+  it('a lethal melee stops ranged, steals, effects and late runes', () => {
+    let s = toFavor(seq([0.7]));
+    s.first = 0;
+    s.players[0].powers = ['grip', 'apple', 'fury'];
+    s.players[1].powers = ['apple', 'watch', 'thief'];
+    setFaces(s, 0, ['axe', 'axe', 'axe', 'axe', 'arrow', 'hand']);
+    setFaces(s, 1, ['arrow', 'arrow', 'hand', 'hand', 'helm', 'helm']);
+    s.players[0].hp = 10;
+    s.players[0].tokens = 6;
+    s.players[1].hp = 2;
+    s.players[1].tokens = 10;
+    s = pick(s, 0, 'grip');
+    s = pick(s, 1, 'apple');
+    expect(s.winner).toBe(0);
     expect(s.players[1].hp).toBe(0);
-    expect(s.winner).toBe('draw');
+    expect(s.players[0].hp).toBe(10); // no grip heal
+    expect(s.events.some((e) => e.t === 'clash' && e.kind === 'ranged')).toBe(false);
+    expect(s.events.some((e) => e.t === 'steal' || e.t === 'effect')).toBe(false);
+    expect(s.events.some((e) => e.t === 'power' && e.p === 1)).toBe(false);
+    const last = s.events[s.events.length - 1];
+    expect(last.t === 'clash' && last.kind === 'melee' && last.p === 0).toBe(true);
+    expect(s.players[1].tokens).toBe(10 + s.events.filter((e) => e.t === 'gold' && e.p === 1).reduce((n, e) => n + (e.t === 'gold' ? e.amount : 0), 0));
+  });
+
+  it('a lethal thunder ends the round before later heals', () => {
+    let s = toFavor(seq([0.7]));
+    s.first = 1;
+    s.players[1].powers = ['apple', 'watch', 'thief'];
+    setFaces(s, 0, ['shield', 'shield', 'shield', 'shield', 'shield', 'shield']);
+    setFaces(s, 1, ['shield', 'shield', 'shield', 'shield', 'shield', 'shield']);
+    s.players[0].tokens = 10;
+    s.players[1].tokens = 10;
+    s.players[1].hp = 2;
+    s = pick(s, 0, 'thunder');
+    s = pick(s, 1, 'apple');
+    expect(s.winner).toBe(0);
+    expect(s.players[1].hp).toBe(0);
+    const last = s.events[s.events.length - 1];
+    expect(last.t === 'power' && last.power === 'thunder' && last.amount === 2).toBe(true);
+    expect(s.events.some((e) => e.t === 'power' && e.power === 'apple')).toBe(false);
+  });
+
+  it('a thunder that overkills reports only the real damage', () => {
+    let s = toFavor(seq([0.7]));
+    setFaces(s, 0, ['shield', 'shield', 'shield', 'shield', 'shield', 'shield']);
+    setFaces(s, 1, ['shield', 'shield', 'shield', 'shield', 'shield', 'shield']);
+    s.players[0].tokens = 20;
+    s.players[1].hp = 3;
+    s = pick(s, 0, 'thunder', 2);
+    s = pick(s, 1, null);
+    const e = s.events.find((x) => x.t === 'power' && x.power === 'thunder');
+    expect(e && e.t === 'power' && e.amount).toBe(3);
+  });
+
+  it('never ends in a draw', () => {
+    for (const seed of [0.7, 0.71, 0.72]) {
+      let s = toFavor(seq([seed]));
+      s.players[0].hp = 1;
+      s.players[1].hp = 1;
+      s = pick(s, 0, null);
+      s = pick(s, 1, null);
+      expect(s.winner).toBe(s.first);
+    }
+  });
+});
+
+describe('thief', () => {
+  it('goes before a same-priority rune of the first player', () => {
+    let s = toFavor(seq([0.7]));
+    s.first = 0;
+    s.players[0].powers = ['vengeance', 'apple', 'fury'];
+    s.players[0].tokens = 10;
+    s.players[1].tokens = 10;
+    s = pick(s, 0, 'vengeance');
+    s = pick(s, 1, 'thief');
+    const powers = s.events.filter((e) => e.t === 'power');
+    expect(powers[0].t === 'power' && powers[0].power).toBe('thief');
+    expect(powers[0].t === 'power' && powers[0].amount).toBe(-1);
+    expect(s.players[0].tokens).toBe(10);
+  });
+
+  it('cancels a pick the opponent could not afford instead of making it affordable', () => {
+    let s = toFavor(seq([0.7]));
+    // enough for fury level 2, not for level 3
+    const purse = POWERS.fury.costs[2] - 1;
+    expect(purse).toBeGreaterThanOrEqual(POWERS.fury.costs[1]);
+    s.players[0].tokens = purse;
+    s.players[1].tokens = 10;
+    s = pick(s, 0, 'fury', 2);
+    s = pick(s, 1, 'thief');
+    const t = s.events.find((e) => e.t === 'power' && e.power === 'thief');
+    expect(t && t.t === 'power' && t.amount).toBe(-1);
+    expect(s.events.some((e) => e.t === 'power' && e.power === 'fury')).toBe(false);
+    expect(s.players[0].tokens).toBe(purse);
+    expect(s.players[1].hp).toBe(15 - 6);
+  });
+
+  it('still lowers an affordable pick', () => {
+    let s = toFavor(seq([0.7]));
+    s.players[0].tokens = 20;
+    s.players[1].tokens = 10;
+    s = pick(s, 0, 'fury', 2);
+    s = pick(s, 1, 'thief');
+    const t = s.events.find((e) => e.t === 'power' && e.power === 'thief');
+    expect(t && t.t === 'power' && t.amount).toBe(2);
+    expect(s.players[0].tokens).toBe(20 - POWERS.fury.costs[1]);
+  });
+});
+
+describe('hand steals', () => {
+  it('both steals use the purses from before either steal', () => {
+    let s = toFavor(seq([0.7]));
+    s.first = 0;
+    setFaces(s, 0, ['axe', 'axe', 'hand', 'axe', 'hand', 'axe']);
+    setFaces(s, 1, ['axe', 'axe', 'hand', 'axe', 'hand', 'axe']);
+    s.players[0].tokens = 0;
+    s.players[1].tokens = 5;
+    s = pick(s, 0, null);
+    s = pick(s, 1, null);
+    expect(s.events.some((e) => e.t === 'gold')).toBe(false);
+    expect(s.players[0].tokens).toBe(2);
+    expect(s.players[1].tokens).toBe(3);
+    const steals = s.events.filter((e) => e.t === 'steal');
+    expect(steals.map((e) => e.t === 'steal' && e.amount)).toEqual([2, 0]);
+  });
+});
+
+describe('redactFor', () => {
+  it('hides the opponent runes during the draft until the viewer has drafted', () => {
+    let s = newGame(['A', 'B']);
+    s = apply(s, { type: 'draft', by: 0, powers: ['thunder', 'apple', 'fury'] });
+    expect(redactFor(s, 1).players[0].powers).toEqual([]);
+    expect(redactFor(s, 0).players[0].powers).toEqual(['thunder', 'apple', 'fury']);
+    expect(s.players[0].powers).toEqual(['thunder', 'apple', 'fury']); // original untouched
+  });
+
+  it('shows the same placeholder for a pick and a skip', () => {
+    const base = toFavor(seq([0.7]));
+    base.players[0].tokens = 10;
+    expect(redactFor(base, 1).players[0].pick).toBe(null);
+    const picked = pick(base, 0, 'thunder', 1);
+    const skipped = pick(base, 0, null);
+    const a = redactFor(picked, 1).players[0];
+    const b = redactFor(skipped, 1).players[0];
+    expect(a.pick).toEqual({ power: 'thunder', level: 0 });
+    expect(b.pick).toEqual(a.pick);
+    expect(redactFor(picked, 0).players[0].pick).toEqual({ power: 'thunder', level: 1 });
+  });
+});
+
+describe('hostile actions', () => {
+  const bad = (s: GameState, a: unknown) => apply(s, a as Action);
+
+  it('rejects drafts of prototype keys', () => {
+    const s = newGame(['A', 'B']);
+    expect(bad(s, { type: 'draft', by: 0, powers: ['constructor', 'toString', '__proto__'] })).toBe(s);
+    expect(bad(s, { type: 'draft', by: 0, powers: [1, 2, 3] })).toBe(s);
+    expect(bad(s, { type: 'draft', by: 0, powers: 'thunder' })).toBe(s);
+    expect(bad(s, { type: 'draft', by: 2, powers: ['thunder', 'apple', 'fury'] })).toBe(s);
+  });
+
+  it('rejects bad toggles and supports explicit selection', () => {
+    let s = newGame(['A', 'B']);
+    s = apply(s, { type: 'draft', by: 0, powers: ['thunder', 'apple', 'fury'] });
+    s = apply(s, { type: 'draft', by: 1, powers: ['watch', 'unbroken', 'thief'] });
+    s = apply(s, { type: 'coinDone', by: 0 });
+    const t = s.turn;
+    s = apply(s, { type: 'roll', by: t });
+    expect(bad(s, { type: 'toggle', by: t, die: 'length' })).toBe(s);
+    expect(bad(s, { type: 'toggle', by: t, die: 99 })).toBe(s);
+    expect(bad(s, { type: 'toggle', by: t, die: 1.5 })).toBe(s);
+    const on = apply(s, { type: 'toggle', by: t, die: 2, on: true });
+    expect(on.players[t].dice[2].selected).toBe(true);
+    expect(apply(on, { type: 'toggle', by: t, die: 2, on: true })).toBe(on);
+    expect(apply(on, { type: 'toggle', by: t, die: 2 }).players[t].dice[2].selected).toBe(false);
+  });
+
+  it('rejects bad renames and does not bump seq for the same name', () => {
+    const s = newGame(['A', 'B']);
+    expect(bad(s, { type: 'rename', by: 0, name: 123 })).toBe(s);
+    expect(apply(s, { type: 'rename', by: 0, name: '  A ' })).toBe(s);
+    const r = apply(s, { type: 'rename', by: 0, name: '  Bjorn the very long name ' });
+    expect(r.players[0].name).toBe('Bjorn the very lon');
+    expect(r.seq).toBe(s.seq + 1);
+  });
+
+  it('only the host finishes the coin', () => {
+    let s = newGame(['A', 'B']);
+    s = apply(s, { type: 'draft', by: 0, powers: ['thunder', 'apple', 'fury'] });
+    s = apply(s, { type: 'draft', by: 1, powers: ['watch', 'unbroken', 'thief'] });
+    expect(apply(s, { type: 'coinDone', by: 1 })).toBe(s);
+    expect(apply(s, { type: 'coinDone', by: 0 }).phase).toBe('roll');
+  });
+
+  it('rejects malformed picks', () => {
+    const s = toFavor(seq([0.7]));
+    expect(bad(s, { type: 'pick', by: 0, pick: { power: 'thunder', level: 1.5 } })).toBe(s);
+    expect(bad(s, { type: 'pick', by: 0, pick: { power: 'thunder', level: '1' } })).toBe(s);
+    expect(bad(s, { type: 'pick', by: 0, pick: { power: 'thunder', level: 0, x: NaN } })).toBe(s);
+    expect(bad(s, { type: 'pick', by: 0, pick: { power: 'constructor', level: 0 } })).toBe(s);
+    expect(bad(s, { type: 'pick', by: 0, pick: 'thunder' })).toBe(s);
+    expect(bad(s, null)).toBe(s);
+  });
+
+  it('drops a bad roll animation but still rolls', () => {
+    let s = newGame(['A', 'B']);
+    s = apply(s, { type: 'draft', by: 0, powers: ['thunder', 'apple', 'fury'] });
+    s = apply(s, { type: 'draft', by: 1, powers: ['watch', 'unbroken', 'thief'] });
+    s = apply(s, { type: 'coinDone', by: 0 });
+    const t = s.turn;
+    const result = { faces: [0, 1, 2, 3, 4, 5], poses: Array.from({ length: 6 }, () => [0, 0, 0, 0, 0, 0, 1]) };
+    const good = { id: 'r1', seat: t, dice: [0, 1, 2, 3, 4, 5], fps: 60, frames: [Array(42).fill(0)] };
+    const ok = apply(s, { type: 'roll', by: t, result, anim: good });
+    expect(ok.rollAnim?.id).toBe('r1');
+    const hostile = [
+      { ...good, id: 5 },
+      { ...good, dice: [0, 0, 1, 2, 3, 4] },
+      { ...good, dice: [0, 1, 2, 3, 4, 9] },
+      { ...good, fps: 1e9 },
+      { ...good, frames: [Array(41).fill(0)] },
+      { ...good, frames: [[...Array(41).fill(0), 'x']] },
+      { ...good, frames: Array(901).fill(Array(42).fill(0)) },
+      { ...good, frames: 'nope' },
+    ];
+    for (const anim of hostile) {
+      const r = bad(s, { type: 'roll', by: t, result, anim });
+      expect(r).not.toBe(s);
+      expect(r.rollAnim).toBe(null);
+      expect(r.players[t].dice[0].face).toBe(0);
+      expect(r.players[t].rolls).toBe(1);
+    }
+  });
+});
+
+describe('long games escalate', () => {
+  it('adds hits from round 10, one more every 5 rounds', () => {
+    expect(surgeHits(1)).toBe(0);
+    expect(surgeHits(SURGE_FROM_ROUND - 1)).toBe(0);
+    expect(surgeHits(SURGE_FROM_ROUND)).toBe(1);
+    expect(surgeHits(14)).toBe(1);
+    expect(surgeHits(15)).toBe(2);
+    expect(surgeHits(20)).toBe(3);
+  });
+
+  it('turns a full block into damage on both melee and ranged', () => {
+    const shieldWall = (round: number) => {
+      let s = toFavor(seq([0.7]));
+      s.round = round;
+      // seat 0: 3 axes + 3 arrows, seat 1: 3 helms + 3 shields, so every hit is blocked
+      setFaces(s, 0, ['axe', 'axe', 'axe', 'arrow', 'arrow', 'arrow']);
+      setFaces(s, 1, ['helm', 'helm', 'helm', 'shield', 'shield', 'shield']);
+      s = pick(s, 0, null);
+      return pick(s, 1, null);
+    };
+    const calm = shieldWall(SURGE_FROM_ROUND - 1);
+    expect(calm.players[1].hp).toBe(15);
+    const late = shieldWall(SURGE_FROM_ROUND);
+    expect(late.players[1].hp).toBe(15 - 2);
+    // the defender has no axes or arrows, but still strikes back with the surge hits
+    expect(late.players[0].hp).toBe(15 - 2);
   });
 });

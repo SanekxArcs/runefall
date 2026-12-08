@@ -770,28 +770,24 @@ button.card-lvl:hover {
   font-size: 20px;
 }
 .card.dense h4 {
-  font-size: 13px;
+  font-size: 13.5px;
 }
 .card.dense .card-text {
-  font-size: 11px;
-  min-height: 42px;
+  font-size: 12px;
+  min-height: 46px;
 }
 .card.dense .card-levels {
-  flex-direction: row;
-  gap: 3px;
+  flex-direction: column;
+  gap: 2px;
 }
 .card.dense .card-lvl {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  padding: 3px 2px;
-  text-align: center;
-  font-size: 10px;
-  line-height: 1.15;
+  grid-template-columns: 34px 1fr;
+  padding: 2px 6px;
+  font-size: 12px;
+  line-height: 1.2;
 }
 .card.dense .card-lvl .cost {
-  justify-content: center;
+  font-size: 12.5px;
 }
 .draft-grid {
   gap: 9px;
@@ -1046,7 +1042,8 @@ button.card-lvl:hover {
     bottom: 0;
     transform: none;
     width: 100%;
-    max-height: 78vh;
+    max-height: 82vh;
+    background: linear-gradient(#2e1d10, #1c1108);
     border-radius: 16px 16px 0 0;
     padding: 14px 10px calc(14px + env(safe-area-inset-bottom));
     justify-content: flex-start;
@@ -1055,16 +1052,68 @@ button.card-lvl:hover {
     font-size: 17px;
     padding-right: 40px;
   }
+  /* phones: the three runes as compact rows, all visible at once */
   .picker-cards {
     width: 100%;
-    overflow-x: auto;
-    scroll-snap-type: x mandatory;
-    padding: 4px 4px 10px;
-    justify-content: flex-start;
+    flex-direction: column;
+    gap: 8px;
+    padding: 2px 0;
   }
   .picker-cards .card {
-    flex: 0 0 auto;
-    scroll-snap-align: center;
+    width: 100%;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      'head levels'
+      'text levels';
+    align-items: center;
+    column-gap: 10px;
+    row-gap: 2px;
+    padding: 8px 10px;
+    text-align: left;
+  }
+  .picker-cards .card.selected {
+    transform: none;
+  }
+  .picker-cards .card-head {
+    grid-area: head;
+    flex-direction: row;
+    gap: 8px;
+  }
+  .picker-cards .card-rune {
+    font-size: 20px;
+  }
+  .picker-cards .card h4 {
+    font-size: 14px;
+  }
+  .picker-cards .card-text {
+    grid-area: text;
+    min-height: 0;
+    justify-content: flex-start;
+    font-size: 12px;
+  }
+  .picker-cards .card-prio {
+    display: none;
+  }
+  .picker-cards .card-levels {
+    grid-area: levels;
+    flex-direction: row;
+    gap: 4px;
+  }
+  .picker-cards .card-lvl {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0;
+    min-width: 48px;
+    min-height: 44px;
+    padding: 3px 4px;
+    text-align: center;
+    font-size: 10.5px;
+    line-height: 1.1;
+  }
+  .picker-cards .card-lvl .eff {
+    max-width: 60px;
   }
   .sacrifice {
     width: 100%;
@@ -1435,4 +1484,146 @@ button.card-lvl:hover {
   font-size: 13px;
   color: var(--parch-dim);
   text-align: center;
+}
+
+/* ---------- accessibility ---------- */
+/* keyboard focus ring for every interactive element (mouse clicks do not show it) */
+.btn:focus-visible,
+.icon-btn:focus-visible,
+.toggle:focus-visible,
+.table-pick:focus-visible,
+.card-lvl:focus-visible,
+.picker-hide:focus-visible,
+.speed-chip:focus-visible,
+.rune-chip:focus-visible,
+.plate-sub.link:focus-visible,
+.modal-card .close:focus-visible,
+a:focus-visible,
+input:focus-visible {
+  outline: 3px solid var(--gold);
+  outline-offset: 3px;
+  box-shadow: 0 0 0 6px #f0a83c33;
+}
+[role='dialog']:focus {
+  outline: none;
+}
+body.pad-mode [role='dialog']:focus {
+  outline: none;
+  box-shadow: none;
+}
+
+/* clickable power cards: the name is the real button, stretched over the card */
+.card-main {
+  appearance: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+  cursor: pointer;
+}
+.card-main::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 6px;
+}
+.card-main:focus {
+  outline: none;
+}
+.card:has(.card-main:focus-visible),
+body.pad-mode .card:has(.card-main:focus) {
+  outline: 3px solid var(--gold);
+  outline-offset: 3px;
+}
+.card .card-levels {
+  position: relative;
+  z-index: 1;
+}
+.card-badge {
+  position: absolute;
+  z-index: 2;
+  right: -8px;
+  top: -8px;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  font-weight: 900;
+  font-size: 14px;
+  color: #1d1006;
+  background: radial-gradient(circle at 35% 30%, #fff1c2, #e0ac3e 60%, #8a5a12);
+  box-shadow: 0 0 0 2px #1a0f07, 0 2px 8px #000a;
+}
+.card-badge::before {
+  content: '✓';
+  position: absolute;
+  left: -9px;
+  bottom: -4px;
+  font-size: 12px;
+  color: #3fe0a0;
+  text-shadow: 0 1px 0 #000;
+}
+.card.dim {
+  opacity: 0.45;
+  filter: saturate(0.5);
+}
+.card.dim:hover,
+.card.dim:focus-within {
+  opacity: 0.8;
+}
+
+/* settings: battle speed */
+.speed-pick {
+  display: flex;
+  gap: 10px;
+}
+.table-pick.speed {
+  flex: 1;
+  font-size: 18px;
+  padding: 10px 6px;
+}
+
+/* menu: bot level pills must fit "ЗВИЧАЙНИЙ" on narrow phones */
+.level-pick .btn {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 380px) {
+  .level-pick .btn {
+    letter-spacing: 0;
+    font-size: 10.5px;
+  }
+}
+
+/* reduced motion: no looping glows, pulses, banners or floating numbers */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .btn.go:not(:disabled),
+  .plate.active .plate-sigil,
+  .waiting,
+  .over-rune,
+  .scanner-frame,
+  .backdrop::after {
+    animation: none !important;
+  }
+  .turn-banner {
+    animation: none !important;
+    opacity: 1;
+  }
+  .fx-float {
+    animation: none !important;
+    transition: none !important;
+  }
 }

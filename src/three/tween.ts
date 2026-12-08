@@ -68,6 +68,11 @@ export class Tweens {
     this.list = this.list.filter((t) => !done.has(t));
   }
 
+  /** True while any tween (or delayed call) is pending. */
+  get active() {
+    return this.list.length > 0;
+  }
+
   clear() {
     this.list = [];
   }

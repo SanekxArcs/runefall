@@ -1,13 +1,15 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { FaceKind, MAX_HP, POWERS, PowerId, ROLLS_PER_ROUND } from '../engine/data';
-import { BotLevel, botKeep, botPick } from '../engine/bot';
-import { Action, GameState, Pick, ResolveEvent, Seat, face, other } from '../engine/engine';
+import { BotProfile, botKeep, botPick } from '../engine/bot';
+import { Action, Die, GameState, Pick, ResolveEvent, Seat, face, other } from '../engine/engine';
 import { Focus, Insets, Mark, Scene3D, SyncInfo } from '../three/Scene3D';
 import { simulateRoll } from '../three/physics';
 import { Hint, PadBtn, usePad, usePadHandler, usePadHints } from './gamepad';
-import { Icon, TokenGlyph } from './icons';
+import { FaceGlyph, Icon, TokenGlyph } from './icons';
+import { Modal, isModalOpen } from './Modal';
 import { FavorCard } from './parts';
-import { sfx } from './sound';
+import { getBattleSpeed, nextSpeed, onBattleSpeed, setBattleSpeed } from './prefs';
+import { duckMusic, sfx } from './sound';
 
 interface Props {
   state: GameState;
@@ -18,22 +20,22 @@ interface Props {
   local: boolean;
   netNote?: string;
   /** Seat played by the computer, if any. */
-  bot?: { seat: Seat; level: BotLevel };
+  bot?: { seat: Seat; profile: BotProfile };
 }
 
 const STAGGER = 280;
 const EXTRA_STAGGER = 110;
-/** When the event's numbers should land on the board, and when the next event starts. */
+/** When the event's numbers should land on the board, and when the next event starts (at 1x). */
 function timing(e: ResolveEvent): { land: number; total: number } {
   switch (e.t) {
     case 'gold':
-      return { land: 900, total: 1500 };
+      return { land: 750, total: 1200 };
     case 'steal':
       return { land: 1500, total: 2100 };
     case 'effect':
       return { land: 900, total: 1500 };
     case 'power':
-      return { land: e.ok ? 1700 : 1000, total: e.ok ? 2500 : 1600 };
+      return { land: e.ok ? 1500 : 900, total: e.ok ? 2200 : 1400 };
     case 'clash': {
       const diceHits = e.hitDice.length;
       const extra = Math.min(e.extraHits, 12);
@@ -43,6 +45,31 @@ function timing(e: ResolveEvent): { land: number; total: number } {
   }
 }
 
+/**
+ * Playback beats: usually one event each, but the gold of both players plays as one beat
+ * (UI only, the engine still records two events).
+ */
+interface Beat {
+  events: ResolveEvent[];
+  /** Index of the beat's last event in state.events. */
+  last: number;
+}
+function toBeats(events: ResolveEvent[]): Beat[] {
+  const out: Beat[] = [];
+  events.forEach((e, i) => {
+    const prev = out[out.length - 1];
+    if (e.t === 'gold' && prev && prev.events.every((x) => x.t === 'gold')) {
+      prev.events.push(e);
+      prev.last = i;
+    } else out.push({ events: [e], last: i });
+  });
+  return out;
+}
+function beatTiming(b: Beat, speed: number) {
+  const ts = b.events.map(timing);
+  return { land: Math.max(...ts.map((t) => t.land)) / speed, total: Math.max(...ts.map((t) => t.total)) / speed };
+}
+
 const plural = (n: number, one: string, few: string, many: string) => {
   const m10 = n % 10;
   const m100 = n % 100;
@@ -50,76 +77,281 @@ const plural = (n: number, one: string, few: string, many: string) => {
   if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few;
   return many;
 };
-const tok = (n: number) => `${n} ${plural(n, 'жетон', 'жетони', 'жетонів')}`;
-const FACE_UA: Record<FaceKind, string> = { axe: 'сокир', arrow: 'стріл', helm: 'шоломів', shield: 'щитів', hand: 'рук' };
+const KINDS: FaceKind[] = ['axe', 'arrow', 'helm', 'shield', 'hand'];
 
-function caption(e: ResolveEvent, names: [string, string]): string {
+// small inline glyphs for captions and the tally
+const Fi = ({ k }: { k: FaceKind }) => (
+  <span className={`ci face-${k}`}>
+    <FaceGlyph kind={k} />
+  </span>
+);
+const Ti = () => (
+  <span className="ci tok">
+    <TokenGlyph />
+  </span>
+);
+const Hp = ({ n }: { n: number }) => <b className={n < 0 ? 'neg' : 'pos'}>{`${n < 0 ? '−' : '+'}${Math.abs(n)} ♥`}</b>;
+const Tk = ({ n }: { n: number }) => (
+  <b className="tk">
+    {`${n < 0 ? '−' : '+'}${Math.abs(n)}`}
+    <Ti />
+  </b>
+);
+
+/**
+ * Battle caption. Names always come first in the nominative (Ukrainian declension of
+ * arbitrary player names is not possible), the rest is icons and arrows.
+ */
+function caption(beat: Beat, names: [string, string], prev: { hp: [number, number] }): ReactNode {
+  const e = beat.events[beat.events.length - 1];
   const n = names[e.p];
   const o = names[other(e.p)];
+  const fallen = ([0, 1] as Seat[]).filter((s) => prev.hp[s] > 0 && e.hp[s] <= 0);
+  const fall = fallen.length ? <span className="fall"> · {fallen.map((s) => names[s]).join(' і ')} падає!</span> : null;
+  const head = (name: string, title?: string) => (
+    <>
+      <span className="who">{name}</span>
+      {title && <span className="rn"> · {title}</span>}
+      {': '}
+    </>
+  );
+  let body: ReactNode = null;
   switch (e.t) {
     case 'gold':
-      return `${n}: золоті грані дають +${tok(e.amount)}`;
+      body = (
+        <>
+          <span className="rn">Золоті грані</span>
+          {': '}
+          {beat.events.map((g, i) => (
+            <span key={i}>
+              {i > 0 && ' · '}
+              <span className="who">{names[g.p]}</span> <Tk n={g.t === 'gold' ? g.amount : 0} />
+            </span>
+          ))}
+        </>
+      );
+      break;
     case 'steal':
-      return e.amount ? `${n} краде ${tok(e.amount)} у ${o}` : `${n} тягнеться по жетони, але в ${o} порожньо`;
+      body = e.amount ? (
+        <>
+          {head(n)}
+          <Fi k="hand" /> краде <Tk n={e.amount} /> → {o} <Tk n={-e.amount} />
+        </>
+      ) : (
+        <>
+          {head(n)}
+          <Fi k="hand" /> красти нічого, у суперника порожньо
+        </>
+      );
+      break;
     case 'clash': {
       const hits = e.hitDice.length + e.extraHits;
-      const parts = [`${e.kind === 'melee' ? 'Сокири' : 'Стріли'} ${n}: ${hits}`];
-      if (e.blocked) parts.push(`${e.blocked} заблоковано`);
-      if (e.pierced) parts.push(`${e.pierced} крізь щити`);
-      parts.push(e.dmg ? `${o} втрачає ${e.dmg}` : 'без шкоди');
-      if (e.dmg && e.hp[other(e.p)] === 0) parts.push(`${o} падає, але раунд дограється`);
-      return parts.join(' · ');
+      body = (
+        <>
+          {head(n)}
+          <Fi k={e.kind === 'melee' ? 'axe' : 'arrow'} /> {e.kind === 'melee' ? 'сокири' : 'стріли'} {hits}
+          {e.blocked > 0 && (
+            <>
+              {' → '}
+              <Fi k={e.kind === 'melee' ? 'helm' : 'shield'} /> {e.blocked} заблоковано
+            </>
+          )}
+          {e.pierced > 0 && <> · {e.pierced} крізь щити</>}
+          {' → '}
+          {e.dmg ? (
+            <>
+              {o} <Hp n={-e.dmg} />
+            </>
+          ) : (
+            'без шкоди'
+          )}
+        </>
+      );
+      break;
     }
     case 'effect': {
       const def = POWERS[e.power];
-      return e.kind === 'heal' ? `${n}: ${def.name} лікує ${e.amount}` : `${n}: ${def.name} дає +${tok(e.amount)}`;
+      body = (
+        <>
+          {head(n, def.name)}
+          {e.kind === 'heal' ? <Hp n={e.amount} /> : <Tk n={e.amount} />}
+        </>
+      );
+      break;
     }
     case 'power': {
       const def = POWERS[e.power];
-      if (!e.ok) return `${n}: ${def.name} не спрацювала, бракує жетонів (треба ${e.cost})`;
+      const h = head(n, def.name);
+      if (!e.ok) {
+        body = (
+          <>
+            {h}не спрацювала, треба {e.cost}
+            <Ti />
+          </>
+        );
+        break;
+      }
       const v = def.values[e.level];
       const a = e.amount ?? 0;
-      switch (e.power) {
-        case 'thief':
-          return a < 0 ? `${n}: ${def.name} скасовує руну ${o}!` : a === 0 ? `${n}: ${def.name}, але ${o} не закликав руну` : `${n}: ${def.name} знижує руну ${o} до рівня ${a}`;
-        case 'vengeance':
-          return `${n}: ${def.name}. Кожен витрачений жетон ${o} лікує на ${v}`;
-        case 'trick':
-          return `${n}: ${def.name} блокує ${a} ${plural(a, 'кубик', 'кубики', 'кубиків')} ${o}`;
-        case 'doom':
-          return `${n}: ${def.name} знищує ${tok(a)} ${o}`;
-        case 'bloodpledge':
-          return `${n} жертвує ${e.sacrificed ?? 0} ♥, ${def.name} знищує ${tok(a)} ${o}`;
-        case 'plenty':
-          return `${n}: ${def.name}, +${a} ${FACE_UA[e.face ?? 'axe']}`;
-        case 'skald':
-          return `${n}: ${def.name} дає +${tok(a)}`;
-        case 'watch':
-          return `${n}: ${def.name}. Кожен блок вилікує ${v}`;
-        case 'wisdom':
-          return `${n}: ${def.name}. Кожна шкода дасть ${tok(v)}`;
-        case 'might':
-          return `${n}: ${def.name} знімає ${v} шоломи ${o}`;
-        case 'fury':
-          return `${n}: ${def.name}, сокири ×${String(v).replace('.', ',')}`;
-        case 'grip':
-          return `${n}: ${def.name}. Удари сокирами лікуватимуть`;
-        case 'hunt':
-          return `${n}: ${def.name}, кожна стріла ×${v + 1}`;
-        case 'unbroken':
-          return `${n}: ${def.name}, кожен шолом і щит блокує ${v + 1}`;
-        case 'aim':
-          return `${n}: ${def.name}, ${v} стріли летять крізь щити`;
-        case 'thunder':
-          return `${n}: ${def.name} бʼє ${o} на ${a}`;
-        case 'apple':
-          return `${n}: ${def.name} лікує ${a}`;
-        case 'offering':
-          return `${n} жертвує ${e.sacrificed ?? 0} ♥ і отримує ${tok(a)}`;
-      }
+      const x = e.sacrificed ?? 0;
+      const lines: Record<PowerId, ReactNode> = {
+        thief: a < 0 ? 'руну суперника скасовано!' : a === 0 ? 'суперник без руни, красти нічого' : <>руна суперника → рівень {a}</>,
+        vengeance: <>кожен жетон, витрачений суперником, лікує {v} ♥</>,
+        trick: (
+          <>
+            {o}: {a} {plural(a, 'кубик', 'кубики', 'кубиків')} заблоковано
+          </>
+        ),
+        doom: (
+          <>
+            {o} <Tk n={-a} />
+          </>
+        ),
+        bloodpledge: (
+          <>
+            <Hp n={-x} /> → {o} <Tk n={-a} />
+          </>
+        ),
+        plenty: (
+          <>
+            +{a} <Fi k={e.face ?? 'axe'} />
+          </>
+        ),
+        skald: <Tk n={a} />,
+        watch: <>кожен блок лікує {v} ♥</>,
+        wisdom: (
+          <>
+            кожна рана дасть +{v}
+            <Ti />
+          </>
+        ),
+        might: (
+          <>
+            {o} −{v} <Fi k="helm" />
+          </>
+        ),
+        fury: (
+          <>
+            <Fi k="axe" /> ×{String(v).replace('.', ',')}
+          </>
+        ),
+        grip: (
+          <>
+            удари <Fi k="axe" /> лікують
+          </>
+        ),
+        hunt: (
+          <>
+            кожна <Fi k="arrow" /> ×{v + 1}
+          </>
+        ),
+        unbroken: (
+          <>
+            кожен <Fi k="helm" /> і <Fi k="shield" /> блокує {v + 1}
+          </>
+        ),
+        aim: (
+          <>
+            {v} <Fi k="arrow" /> летять крізь щити
+          </>
+        ),
+        thunder: (
+          <>
+            → {o} <Hp n={-a} />
+          </>
+        ),
+        apple: <Hp n={a} />,
+        offering: (
+          <>
+            <Hp n={-x} /> → <Tk n={a} />
+          </>
+        ),
+      };
+      body = (
+        <>
+          {h}
+          {lines[e.power]}
+        </>
+      );
+      break;
     }
   }
-  return '';
+  return (
+    <>
+      {body}
+      {fall}
+    </>
+  );
+}
+
+/** Faces showing on a player's dice (unknown faces are skipped, banned dice too). */
+function countFaces(dice: Die[], skip: number[] = []) {
+  const c: Record<FaceKind, number> & { gold: number } = { axe: 0, arrow: 0, helm: 0, shield: 0, hand: 0, gold: 0 };
+  dice.forEach((d, i) => {
+    const f = face(i, d);
+    if (!f) return;
+    if (f.gold) c.gold++;
+    if (skip.includes(i)) return;
+    c[f.kind]++;
+  });
+  return c;
+}
+
+/** Face counts per side plus what the faces alone would do in the battle (no runes). */
+function Tally({ state, seats, names }: { state: GameState; seats: Seat[]; names: [string, string] }) {
+  const counts = [0, 1].map((s) => countFaces(state.players[s].dice)) as [ReturnType<typeof countFaces>, ReturnType<typeof countFaces>];
+  if (!state.players.some((p) => p.dice.some((d) => d.face >= 0))) return null;
+  return (
+    <div className="tally" aria-label="Кубики і прогноз битви">
+      {seats.map((s) => {
+        const c = counts[s];
+        const oc = counts[other(s)];
+        const melee = Math.max(0, c.axe - oc.helm);
+        const ranged = Math.max(0, c.arrow - oc.shield);
+        return (
+          <div key={s} className="tally-side">
+            <div className="tally-row">
+              <span className="who">{names[s]}</span>
+              {KINDS.map((k) => (
+                <span key={k} className={`tc ${c[k] ? '' : 'zero'}`} title={k}>
+                  <Fi k={k} />
+                  {c[k]}
+                </span>
+              ))}
+              <span className={`tc ${c.gold ? '' : 'zero'}`} title="золоті грані">
+                <Ti />
+                {c.gold}
+              </span>
+            </div>
+            <div className="forecast">
+              <span>
+                <Fi k="axe" />
+                {c.axe} проти <Fi k="helm" />
+                {oc.helm} → <b className={melee ? 'neg' : ''}>{melee ? `−${melee}` : 0} ♥</b>
+              </span>
+              <span>
+                <Fi k="arrow" />
+                {c.arrow} проти <Fi k="shield" />
+                {oc.shield} → <b className={ranged ? 'neg' : ''}>{ranged ? `−${ranged}` : 0} ♥</b>
+              </span>
+              {(c.gold > 0 || c.hand > 0) && (
+                <span>
+                  {c.gold > 0 && <Tk n={c.gold} />}
+                  {c.gold > 0 && c.hand > 0 && ' '}
+                  {c.hand > 0 && (
+                    <>
+                      <Fi k="hand" />
+                      краде до {c.hand}
+                    </>
+                  )}
+                </span>
+              )}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
 }
 
 export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: Props) {
@@ -127,7 +359,17 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
   const hostEl = useRef<HTMLDivElement>(null);
   const scene = useRef<Scene3D | null>(null);
 
+  // ---------- Battle speed ----------
+  // Against the computer everything speeds up; between two people only the animations, capped at 2x.
+  const [battleSpeed, setBS] = useState(getBattleSpeed());
+  useEffect(() => onBattleSpeed(setBS), []);
+  const speed = bot ? battleSpeed : Math.min(battleSpeed, 2);
+  useEffect(() => {
+    scene.current?.setSpeed(speed);
+  }, [speed]);
+
   // ---------- Resolution playback ----------
+  const beats = useMemo(() => toBeats(state.events), [state.events]);
   const [stepState, setStep] = useState(Infinity);
   const [landed, setLanded] = useState(true);
   /** Damage already shown mid-event, one gem per hit. */
@@ -148,25 +390,31 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
   }, [resolving, state.round]);
 
   useEffect(() => {
+    duckMusic(resolving);
+    return () => duckMusic(false);
+  }, [resolving]);
+
+  useEffect(() => {
     const step = stepState;
     if (!resolving || step === Infinity) return;
-    if (step >= state.events.length) return;
+    if (step >= beats.length) return;
     if (step < 0) {
-      const t = setTimeout(() => setStep(0), 2200);
+      const t = setTimeout(() => setStep(0), 2200 / speed);
       return () => clearTimeout(t);
     }
-    const e = state.events[step];
-    const tm = timing(e);
+    const b = beats[step];
+    const tm = beatTiming(b, speed);
     setLanded(false);
     setTicks([0, 0]);
     const l = setTimeout(() => setLanded(true), tm.land);
-    scene.current?.playEvent(e, state, (seat) =>
-      setTicks((t) => {
-        const c: [number, number] = [t[0], t[1]];
-        c[seat] += 1;
-        return c;
-      }),
-    );
+    for (const e of b.events)
+      scene.current?.playEvent(e, state, (seat) =>
+        setTicks((t) => {
+          const c: [number, number] = [t[0], t[1]];
+          c[seat] += 1;
+          return c;
+        }),
+      );
     const t = setTimeout(() => setStep((x) => x + 1), tm.total);
     return () => {
       clearTimeout(t);
@@ -179,28 +427,32 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
   // treat it as the reveal already, so the board never flashes the round's final numbers.
   const fresh = resolving && playedRound.current !== state.round;
   const step = fresh ? -1 : stepState;
-  const playing = resolving && step < state.events.length;
-  const curEvent = playing && step >= 0 ? state.events[step] : null;
+  const playing = resolving && step < beats.length;
+  const curBeat = playing && step >= 0 ? beats[step] : null;
+  const curEvents = curBeat?.events ?? [];
+  const lastOf = (b: Beat | undefined) => (b ? state.events[b.last] : null);
 
+  const prevSnap = playing && step >= 0 ? (step > 0 ? lastOf(beats[step - 1]) : state.before) : null;
   const shown = useMemo(() => {
     if (!playing) return null;
     if (step < 0) return state.before;
-    if (landed) return state.events[step];
-    return step > 0 ? state.events[step - 1] : state.before;
-  }, [playing, step, landed, state]);
+    if (landed) return lastOf(beats[step]);
+    return step > 0 ? lastOf(beats[step - 1]) : state.before;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [playing, step, landed, state, beats]);
 
-  const prevSnap = playing && step >= 0 ? (step > 0 ? state.events[step - 1] : state.before) : null;
   const hp = (s: Seat) => {
     if (!shown) return state.players[s].hp;
-    if (!landed && prevSnap && curEvent) {
-      const target = state.events[step].hp[s];
+    if (!landed && prevSnap && curBeat) {
+      const target = lastOf(curBeat)!.hp[s];
       return Math.max(Math.min(target, prevSnap.hp[s]), prevSnap.hp[s] - ticks[s]);
     }
     return shown.hp[s];
   };
   const tokens = (s: Seat) => (shown ? shown.tokens[s] : state.players[s].tokens);
 
-  const banAt = state.events.findIndex((e) => e.t === 'power' && e.power === 'trick' && e.ok);
+  const banEvent = state.events.findIndex((e) => e.t === 'power' && e.power === 'trick' && e.ok);
+  const banAt = banEvent < 0 ? -1 : beats.findIndex((b) => b.last >= banEvent);
   const isBanned = (s: Seat, i: number) => {
     if (!state.shattered[s].includes(i)) return false;
     if (!resolving || !playing) return true;
@@ -209,17 +461,30 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
 
   const markOf = (s: Seat, i: number): Mark => {
     if (cur !== null && s === state.turn && i === cur) return 'cursor';
-    const e = curEvent;
-    if (!e) return null;
-    if (e.t === 'gold' && e.p === s && e.dice.includes(i)) return 'gold';
-    if (e.t === 'steal' && e.p === s && e.dice.includes(i)) return 'steal';
-    if (e.t === 'power' && e.power === 'trick' && e.p !== s && e.targets?.includes(i)) return 'target';
-    if (e.t === 'clash') {
-      if (e.p === s && e.hitDice.includes(i)) return 'attack';
-      if (e.p !== s && e.blockDice.slice(0, Math.min(e.blockDice.length, e.blocked)).includes(i)) return 'block';
+    for (const e of curEvents) {
+      if (e.t === 'gold' && e.p === s && e.dice.includes(i)) return 'gold';
+      if (e.t === 'steal' && e.p === s && e.dice.includes(i)) return 'steal';
+      if (e.t === 'power' && e.power === 'trick' && e.p !== s && e.targets?.includes(i)) return 'target';
+      if (e.t === 'clash') {
+        if (e.p === s && e.hitDice.includes(i)) return 'attack';
+        if (e.p !== s && e.blockDice.slice(0, Math.min(e.blockDice.length, e.blocked)).includes(i)) return 'block';
+      }
     }
     return null;
   };
+
+  // ---------- Who the sounds are for ----------
+  // The person at this screen: the bottom seat online and against the bot; nobody in particular in hotseat.
+  const human: Seat | null = bot ? other(bot.seat) : local ? null : bottom;
+  const decided = resolving && !playing && state.winner !== null;
+  const stingRound = useRef(-1);
+  useEffect(() => {
+    if (!decided || stingRound.current === state.round) return;
+    stingRound.current = state.round;
+    if (human === null || state.winner === human) sfx.win();
+    else sfx.lose();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [decided, state.round]);
 
   // ---------- Turn / phase banner ----------
   const [banner, setBanner] = useState<{ key: string; text: string } | null>(null);
@@ -228,6 +493,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
     if (state.phase === 'roll') {
       const fresh = state.players.every((p) => p.rolls === 0) && !state.players[state.turn].hasRolled;
       text = fresh ? `Раунд ${state.round} · ${state.players[state.turn].name}` : `Хід: ${state.players[state.turn].name}`;
+      if (human !== null && state.turn === human) sfx.turn();
     } else if (state.phase === 'favor') text = 'Час рун';
     else if (state.phase === 'resolve') text = 'Битва!';
     else return;
@@ -272,11 +538,13 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
     if (!a || a.id === seenAnim.current) return;
     seenAnim.current = a.id;
     setRollBusy(true);
-    const t = setTimeout(() => setRollBusy(false), (a.frames.length / a.fps) * 1000 + 450);
+    // the scene replays the throw `speed` times faster
+    const t = setTimeout(() => setRollBusy(false), ((a.frames.length / a.fps) * 1000 + 450) / speed);
     return () => {
       clearTimeout(t);
       setRollBusy(false);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.rollAnim]);
 
   const doRoll = () => {
@@ -290,57 +558,44 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
     sfx.clack();
     dispatch({ type: 'endTurn', by: state.turn });
   };
+  /** Keep or return one die (always with an explicit `on`, so repeats are harmless). */
+  const toggleDie = (s: Seat, i: number, on?: boolean) => {
+    sfx.select();
+    dispatch({ type: 'toggle', by: s, die: i, on: on ?? !state.players[s].dice[i].selected });
+  };
 
   // ---------- Computer opponent ----------
   // Plays its seat through the same actions a person would, with pauses so you can follow it.
   const botPlan = useRef<{ key: string; keep: number[] } | null>(null);
   const botSeat = bot?.seat;
-  const botLevel = bot?.level;
+  const botProfile = bot?.profile;
   useEffect(() => {
-    if (botSeat === undefined || !botLevel) return;
+    if (botSeat === undefined || !botProfile) return;
     const b = botSeat;
     const me = state.players[b];
     let t: ReturnType<typeof setTimeout> | undefined;
     const later = (ms: number, f: () => void) => {
-      t = setTimeout(f, ms);
+      t = setTimeout(f, ms / speed);
     };
     if (state.phase === 'roll' && state.turn === b && !rollBusy) {
       if (!me.hasRolled) later(800, doRoll);
       else {
         const lastRoll = me.rolls >= ROLLS_PER_ROUND;
         const key = `${state.round}-${me.rolls}`;
-        if (botPlan.current?.key !== key) botPlan.current = { key, keep: lastRoll ? [] : botKeep(state, b, botLevel) };
+        if (botPlan.current?.key !== key) botPlan.current = { key, keep: lastRoll ? [] : botKeep(state, b, botProfile) };
         const keep = botPlan.current.keep;
         const wrong = lastRoll ? -1 : me.dice.findIndex((d, i) => !d.kept && d.selected !== keep.includes(i));
-        if (wrong >= 0)
-          later(450, () => {
-            sfx.select();
-            dispatch({ type: 'toggle', by: b, die: wrong });
-          });
+        if (wrong >= 0) later(450, () => toggleDie(b, wrong, keep.includes(wrong)));
         else later(700, doEnd);
       }
     } else if (state.phase === 'favor' && !me.pickDone) {
-      later(1100, () => dispatch({ type: 'pick', by: b, pick: botPick(state, b, botLevel) }));
+      later(1100, () => dispatch({ type: 'pick', by: b, pick: botPick(state, b, botProfile) }));
     } else if (state.phase === 'resolve' && !me.continueReady) {
       later(300, () => dispatch({ type: 'continue', by: b }));
     }
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state, rollBusy, botSeat, botLevel]);
-
-  useEffect(() => {
-    const onKey = (ev: KeyboardEvent) => {
-      if (ev.code !== 'Space' && ev.code !== 'Enter') return;
-      if ((ev.target as HTMLElement)?.tagName === 'INPUT') return;
-      if (myTurn) {
-        ev.preventDefault();
-        if (!turnP.hasRolled) doRoll();
-        else doEnd();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  });
+  }, [state, rollBusy, botSeat, botProfile, speed]);
 
   // ---------- Card viewer (tap a tablet) ----------
   const [viewCard, setViewCard] = useState<{ seat: Seat; id: PowerId } | null>(null);
@@ -364,17 +619,14 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
     const d = p.dice[i];
     return state.phase === 'roll' && state.turn === s && canAct(s) && p.hasRolled && !d.kept && p.rolls < ROLLS_PER_ROUND && !rollBusy;
   };
-  const latest = useRef({ clickable, dispatch, setViewCard });
-  latest.current = { clickable, dispatch, setViewCard };
+  const latest = useRef({ clickable, toggleDie, setViewCard });
+  latest.current = { clickable, toggleDie, setViewCard };
 
   const firstSync = useRef(true);
   useEffect(() => {
     const sc = new Scene3D(hostEl.current!, {
       isDieClickable: (s, i) => latest.current.clickable(s, i),
-      onDieClick: (s, i) => {
-        sfx.select();
-        latest.current.dispatch({ type: 'toggle', by: s, die: i });
-      },
+      onDieClick: (s, i) => latest.current.toggleDie(s, i),
       onTabletClick: (s, id) => {
         sfx.page();
         latest.current.setViewCard({ seat: s, id });
@@ -382,10 +634,16 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
     });
     sc.skipRoll(state.rollAnim?.id);
     sc.setView(view, false);
+    sc.setSpeed(speed);
+    const rm = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    const onRm = () => sc.setReducedMotion(!!rm?.matches);
+    onRm();
+    rm?.addEventListener?.('change', onRm);
     scene.current = sc;
     firstSync.current = true;
     if (import.meta.env.DEV) (window as unknown as { __scene: Scene3D }).__scene = sc;
     return () => {
+      rm?.removeEventListener?.('change', onRm);
       sc.dispose();
       scene.current = null;
     };
@@ -400,47 +658,53 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
     scene.current?.setView(view);
   }, [view]);
 
-  // Camera framing: zoom in on the bowl while someone is rolling, on the kept dice
-  // while a rune is being chosen, and show the whole table otherwise.
+  // Camera framing: zoom in on the bowl while someone is rolling, on the kept dice while a rune
+  // is being chosen and during the battle, and show the whole table otherwise. The HUD panels
+  // that sit over the table (footer on phones, action panel or picker on wider screens) are
+  // passed as insets so the framed part stays visible.
   const pickerEl = useRef<HTMLDivElement>(null);
   const footEl = useRef<HTMLDivElement>(null);
+  const dockEl = useRef<HTMLDivElement>(null);
   const rolling = state.phase === 'roll' && (turnP.hasRolled || rollBusy);
-  const framingRows = state.phase === 'favor' && pickerSeat !== null && pickerOpen;
+  const framingPicker = state.phase === 'favor' && pickerSeat !== null && pickerOpen;
+  const focusKind: Focus['kind'] = framingPicker || resolving ? 'rows' : rolling ? 'bowl' : 'all';
+  const hasDock = !(state.phase === 'favor' && pickerSeat !== null && pickerOpen) && ['roll', 'favor', 'resolve'].includes(state.phase);
   useEffect(() => {
     const sc = scene.current;
     if (!sc) return;
-    // on phones the footer (your plate + action panel) covers the bottom of the screen
-    const footInset = (): Partial<Insets> => {
-      const f = footEl.current?.getBoundingClientRect();
-      const b = hostEl.current?.getBoundingClientRect();
-      return f && b && f.height > 0 ? { bottom: Math.max(0, b.bottom - f.top) + 6 } : {};
-    };
-    if (rolling || !framingRows) {
-      const apply = () => sc.setFocus(rolling ? { kind: 'bowl', seat: state.turn } : { kind: 'all' }, footInset());
-      apply();
-      const obs = new ResizeObserver(apply);
-      if (footEl.current) obs.observe(footEl.current);
-      return () => obs.disconnect();
-    }
     const apply = () => {
-      const el = pickerEl.current;
-      const host = hostEl.current;
-      if (!el || !host) return;
-      const r = el.getBoundingClientRect();
-      const b = host.getBoundingClientRect();
+      const host = hostEl.current?.getBoundingClientRect();
+      if (!host) return;
       const hud: Partial<Insets> = {};
-      // bottom sheet on phones, side panel on wider screens
-      if (r.width > b.width * 0.8) hud.bottom = Math.max(0, b.bottom - r.top) + 6;
-      else hud.left = Math.max(0, r.right - b.left) + 10;
-      if (hud.left !== undefined) hud.right = 20;
-      const f: Focus = { kind: 'rows' };
-      sc.setFocus(f, hud);
+      // phones: the footer (your plate + action panel) covers the bottom of the screen
+      const f = footEl.current?.getBoundingClientRect();
+      if (f && f.height > 0) hud.bottom = Math.max(0, host.bottom - f.top) + 6;
+      else {
+        // wider screens: the floating action panel covers one side
+        const d = dockEl.current?.getBoundingClientRect();
+        if (d && d.width > 0) {
+          if (d.left + d.width / 2 > host.left + host.width / 2) hud.right = Math.max(0, host.right - d.left) + 10;
+          else hud.left = Math.max(0, d.right - host.left) + 10;
+        }
+      }
+      const pk = framingPicker ? pickerEl.current?.getBoundingClientRect() : undefined;
+      if (pk) {
+        // bottom sheet on phones, side panel on wider screens
+        if (pk.width > host.width * 0.8) hud.bottom = Math.max(0, host.bottom - pk.top) + 6;
+        else {
+          hud.left = Math.max(0, pk.right - host.left) + 10;
+          hud.right = Math.max(hud.right ?? 0, 20);
+        }
+      }
+      const focus: Focus = focusKind === 'bowl' ? { kind: 'bowl', seat: state.turn } : { kind: focusKind };
+      sc.setFocus(focus, hud);
     };
     apply();
     const obs = new ResizeObserver(apply);
-    if (pickerEl.current) obs.observe(pickerEl.current);
+    for (const el of [footEl.current, dockEl.current, pickerEl.current, hostEl.current]) if (el) obs.observe(el);
     return () => obs.disconnect();
-  }, [rolling, framingRows, state.turn]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusKind, framingPicker, state.turn, state.phase, hasDock]);
 
   const doContinue = () => {
     sfx.ui();
@@ -450,8 +714,9 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
     } else dispatch({ type: 'continue', by: bottom });
   };
 
-  // ---------- Gamepad ----------
+  // ---------- Dice cursor (gamepad and keyboard) ----------
   const pad = usePad();
+  const [kbCursor, setKbCursor] = useState(false);
   const [cursor, setCursor] = useState<number | null>(null);
   useEffect(() => setCursor(null), [state.turn, turnP.rolls, state.phase]);
   const canPick = state.phase === 'roll' && myTurn && turnP.hasRolled && !lastRoll && !rollBusy;
@@ -459,8 +724,64 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
   /** Free dice from left to right as they lie on screen. */
   const byScreen = () =>
     [...freeDice].sort((a, b) => (scene.current?.dieScreen(state.turn, a).x ?? a) - (scene.current?.dieScreen(state.turn, b).x ?? b));
-  const cur = !pad || !canPick ? null : cursor !== null && freeDice.includes(cursor) ? cursor : (byScreen()[0] ?? null);
+  const cur = (!pad && !kbCursor) || !canPick ? null : cursor !== null && freeDice.includes(cursor) ? cursor : (byScreen()[0] ?? null);
+  const moveCursor = (dir: -1 | 1) => {
+    const ord = byScreen();
+    if (!ord.length) return;
+    const i = cur === null ? -1 : ord.indexOf(cur);
+    setCursor(ord[(i + dir + ord.length) % ord.length]);
+    sfx.ui();
+  };
+  useEffect(() => {
+    // mouse or touch hides the keyboard cursor again
+    const off = () => setKbCursor(false);
+    window.addEventListener('pointerdown', off, { passive: true });
+    return () => window.removeEventListener('pointerdown', off);
+  }, []);
 
+  // ---------- Keyboard ----------
+  // Space / Enter: roll or confirm. Left / Right: pick a die, Up: keep it, Down: return it,
+  // 1-6: toggle the n-th free die from the left. One listener for the board's lifetime.
+  const keyRef = useRef<(ev: KeyboardEvent) => void>(() => {});
+  keyRef.current = (ev) => {
+    if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    if (isModalOpen()) return;
+    const t = ev.target as HTMLElement | null;
+    if (t && (/^(INPUT|BUTTON|SELECT|TEXTAREA|A)$/.test(t.tagName) || t.isContentEditable)) return;
+    if (!myTurn) return;
+    if (ev.code === 'Space' || ev.code === 'Enter') {
+      ev.preventDefault();
+      if (!turnP.hasRolled) doRoll();
+      else doEnd();
+      return;
+    }
+    if (!canPick) return;
+    if (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') {
+      ev.preventDefault();
+      if (!kbCursor && !pad) {
+        setKbCursor(true);
+        return;
+      }
+      moveCursor(ev.key === 'ArrowLeft' ? -1 : 1);
+    } else if ((ev.key === 'ArrowUp' || ev.key === 'ArrowDown') && cur !== null) {
+      ev.preventDefault();
+      toggleDie(state.turn, cur, ev.key === 'ArrowUp');
+    } else if (/^[1-6]$/.test(ev.key)) {
+      const d = byScreen()[Number(ev.key) - 1];
+      if (d === undefined) return;
+      ev.preventDefault();
+      setKbCursor(true);
+      setCursor(d);
+      toggleDie(state.turn, d);
+    }
+  };
+  useEffect(() => {
+    const onKey = (ev: KeyboardEvent) => keyRef.current(ev);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  // ---------- Gamepad ----------
   const padRef = useRef<(b: PadBtn) => boolean>(() => false);
   padRef.current = (b) => {
     if (b === 'start' || b === 'select') return false;
@@ -475,15 +796,9 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
       } else if (lastRoll) {
         if (b === 'a' || b === 'y') doEnd();
       } else if (b === 'left' || b === 'right' || b === 'up' || b === 'down') {
-        const ord = byScreen();
-        if (!ord.length) return true;
-        const i = cur === null ? -1 : ord.indexOf(cur);
-        const step = b === 'left' || b === 'up' ? -1 : 1;
-        setCursor(ord[(i + step + ord.length) % ord.length]);
-        sfx.ui();
+        moveCursor(b === 'left' || b === 'up' ? -1 : 1);
       } else if (b === 'a' && cur !== null) {
-        sfx.select();
-        dispatch({ type: 'toggle', by: state.turn, die: cur });
+        toggleDie(state.turn, cur);
       } else if (b === 'y') doEnd();
       return true;
     }
@@ -515,9 +830,9 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
     }
     if (resolving) {
       if (b === 'a') {
-        if (playing) setStep(state.events.length);
+        if (playing) setStep(beats.length);
         else if (local || !state.players[bottom].continueReady) doContinue();
-      }
+      } else if (b === 'x') cycleSpeed();
       return true;
     }
     return true;
@@ -528,6 +843,11 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
       setSel({ power: state.players[pickerSeat].powers[0], level: 0, x: 0 });
     }
   }, [pad, state.phase, pickerOpen, pickerSeat, sel, state.players]);
+
+  const cycleSpeed = () => {
+    sfx.ui();
+    setBattleSpeed(nextSpeed(battleSpeed));
+  };
 
   let hints: Hint[] = [];
   if (viewCard) hints = [['b', 'Закрити картку']];
@@ -550,7 +870,11 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
           ['b', 'Сховати'],
         ]
       : [['a', 'Обрати руну']];
-  } else if (resolving) hints = [['a', playing ? 'Пропустити' : state.winner === null ? 'Наступний раунд' : 'Далі']];
+  } else if (resolving)
+    hints = [
+      ['a', playing ? 'Пропустити' : state.winner === null ? 'Наступний раунд' : 'Далі'],
+      ['x', `Швидкість ${speed}x`],
+    ];
   usePadHints(hints);
 
   // ---------- HUD ----------
@@ -560,6 +884,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
     let sub = '';
     if (state.phase === 'roll') sub = state.turn === s ? 'кидає кістки' : p.rolls >= ROLLS_PER_ROUND ? 'готово' : 'чекає';
     if (state.phase === 'favor') sub = p.pickDone ? 'руну обрано' : 'обирає руну…';
+    if (resolving) sub = 'без руни';
     const pk = revealed ? p.pick : null;
     const h = hp(s);
     const mine = !local && s === bottom;
@@ -591,30 +916,89 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
               <TokenGlyph />
               {tokens(s)}
             </span>
-            <span className="pips" title="Кидки цього раунду">
-              {Array.from({ length: ROLLS_PER_ROUND }, (_, k) => (
-                <i key={k} className={k < p.rolls ? 'used' : ''} />
-              ))}
-            </span>
+            {state.phase === 'roll' && (
+              <span className="pips" title={`Кидки: ${p.rolls} з ${ROLLS_PER_ROUND}`}>
+                {Array.from({ length: ROLLS_PER_ROUND }, (_, k) => (
+                  <i key={k} className={k < p.rolls ? 'used' : ''} />
+                ))}
+              </span>
+            )}
           </div>
           {pk ? (
             <button className="plate-sub link" onClick={() => setViewCard({ seat: s, id: pk.power })}>
               {POWERS[pk.power].rune} {POWERS[pk.power].name} · рівень {pk.level + 1}
             </button>
           ) : (
-            sub && <div className="plate-sub">{sub}</div>
+            // always present, so the plate keeps its height between phases
+            <div className="plate-sub">{sub || ' '}</div>
+          )}
+          {p.powers.length > 0 && (
+            <div className="plate-runes" aria-label={s === bottom && !local ? 'Твої руни' : `Руни: ${p.name}`}>
+              {p.powers.map((id) => (
+                <button
+                  key={id}
+                  className={`rune-chip ${revealed && p.pick?.power === id ? 'on' : ''}`}
+                  title={POWERS[id].name}
+                  aria-label={POWERS[id].name}
+                  style={{ ['--hue' as string]: POWERS[id].hue }}
+                  onClick={() => {
+                    sfx.page();
+                    setViewCard({ seat: s, id });
+                  }}
+                >
+                  {POWERS[id].rune}
+                </button>
+              ))}
+            </div>
           )}
         </div>
       </div>
     );
   };
 
-  const keyHint = (text: string) =>
+  const keyHint = (keys: string, text: string) =>
     !pad && (
       <span className="key-hint">
-        <kbd>Пробіл</kbd> {text}
+        <kbd>{keys}</kbd> {text}
       </span>
     );
+
+  /** HP and token change of the whole round, per player. */
+  const summary = () => {
+    const b = state.before;
+    if (!b) return null;
+    const parts = [view, top].map((s) => {
+      const dh = state.players[s].hp - b.hp[s];
+      const dt = state.players[s].tokens - b.tokens[s];
+      const who = human === s ? 'Ти' : names[s];
+      return (
+        <span key={s} className="sum-side">
+          <span className="who">{who}</span> {dh ? <Hp n={dh} /> : <b>0 ♥</b>}
+          {dt !== 0 && (
+            <>
+              {' · '}
+              <Tk n={dt} />
+            </>
+          )}
+        </span>
+      );
+    });
+    return (
+      <div className="round-sum">
+        {parts[0]}
+        <span className="sep" aria-hidden>
+          |
+        </span>
+        {parts[1]}
+      </div>
+    );
+  };
+
+  const speedChip = (
+    <button className="speed-chip" onClick={cycleSpeed} aria-label={`Швидкість битви: ${speed}x. Змінити`} title={bot ? 'Швидкість гри' : 'Швидкість анімацій (між гравцями до 2x)'}>
+      {speed}x
+    </button>
+  );
 
   const renderDock = () => {
     if (state.phase === 'roll') {
@@ -628,7 +1012,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
             Раунд {state.round}
             <span className="roll-steps" aria-label={`Кидок ${roll} з ${ROLLS_PER_ROUND}`}>
               {Array.from({ length: ROLLS_PER_ROUND }, (_, k) => (
-                <i key={k} className={k < roll - 1 ? 'done' : k === roll - 1 ? 'now' : ''} />
+                <i key={k} className={`${k < turnP.rolls ? 'done' : ''} ${k === roll - 1 ? 'now' : ''}`} />
               ))}
             </span>
             кидок {roll}/{ROLLS_PER_ROUND}
@@ -640,7 +1024,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
                 <button className="btn primary big go" onClick={doRoll} disabled={rollBusy}>
                   <Icon name="dice" className="btn-ico" /> Кинути кістки
                 </button>
-                {keyHint('кинути')}
+                {keyHint('Пробіл', 'кинути')}
               </>
             ) : (
               <>
@@ -658,12 +1042,19 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
                   {lastRoll ? 'Готово' : keep === free ? 'Залишити всі' : keep ? 'Залишити й перекинути' : 'Перекинути все'}
                 </button>
                 {!rollBusy && !lastRoll && <div className="hint">{pad ? 'Обери кубики курсором' : 'Тапни кубики в мисці, які залишаєш'}</div>}
-                {!rollBusy && keyHint('підтвердити')}
+                {!rollBusy && !lastRoll && !pad && (
+                  <span className="key-hint">
+                    <kbd>←</kbd>
+                    <kbd>→</kbd> кубик · <kbd>↑</kbd> залишити · <kbd>↓</kbd> повернути · <kbd>1-6</kbd>
+                  </span>
+                )}
+                {!rollBusy && keyHint('Пробіл', 'підтвердити')}
               </>
             )
           ) : (
             <div className="waiting">Кидає {n}…</div>
           )}
+          {!rollBusy && <Tally state={state} seats={[top, view]} names={names} />}
         </>
       );
     }
@@ -688,24 +1079,30 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
     if (resolving) {
       const done = !playing;
       const waitingOther = !local && state.players[bottom].continueReady;
+      const w = state.winner;
       return (
         <>
-          <div className="phase-tag">Раунд {state.round} · битва</div>
-          <div className="caption" key={step}>
-            {step < 0 && 'Руни розкрито!'}
-            {curEvent && caption(curEvent, names)}
-            {done && (state.winner === null ? 'Раунд завершено' : state.winner === 'draw' ? 'Обидва впали. Нічия!' : `${names[state.winner]} перемагає!`)}
+          <div className="phase-tag">
+            Раунд {state.round} · битва {speedChip}
           </div>
+          <div className="caption-live" aria-live="polite" aria-atomic="true">
+            <div className="caption" key={step}>
+              {step < 0 && 'Руни розкрито!'}
+              {curBeat && caption(curBeat, names, prevSnap ?? state.before ?? { hp: [MAX_HP, MAX_HP] })}
+              {done && (w === null ? 'Раунд завершено' : w === 'draw' ? 'Обидва впали. Нічия!' : `${names[w]} перемагає!`)}
+            </div>
+          </div>
+          {done && summary()}
           {done &&
             (waitingOther ? (
               <div className="waiting">Чекаємо суперника…</div>
             ) : (
               <button className="btn primary go" onClick={doContinue}>
-                {state.winner === null ? 'Наступний раунд' : 'Далі'}
+                {w === null ? 'Наступний раунд' : 'Далі'}
               </button>
             ))}
           {playing && (
-            <button className="btn ghost small" onClick={() => setStep(state.events.length)}>
+            <button className="btn ghost small" onClick={() => setStep(beats.length)}>
               Пропустити
             </button>
           )}
@@ -722,18 +1119,26 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
   const selDef = sel ? POWERS[sel.power] : null;
   const vcPick = viewCard ? state.players[viewCard.seat].pick : null;
   const vcLevel = viewCard && revealed && vcPick?.power === viewCard.id ? vcPick.level : viewCard && sel?.power === viewCard.id && viewCard.seat === pickerSeat ? sel.level : null;
+  const pickerShown = pickerSeat !== null && !!pickerP && pickerOpen;
 
   return (
-    <div className={`board3d ${pad ? 'has-pad' : ''}`}>
+    <div className={`board3d ${pad ? 'has-pad' : ''} ${pickerShown ? 'picker-open' : ''}`}>
       <div className="scene-host" ref={hostEl} />
       {renderPlate(top, 'top')}
       <div className="hud-foot" ref={footEl}>
         {renderPlate(view, 'bottom')}
-        {dock && <div className={`dock ${state.phase}`}>{dock}</div>}
+        {dock && (
+          <div className={`dock ${state.phase}`} ref={dockEl}>
+            {dock}
+          </div>
+        )}
       </div>
       {netNote && <div className="net-note">{netNote}</div>}
+      <div className="sr-only" aria-live="polite">
+        {banner?.text}
+      </div>
       {banner && (
-        <div key={banner.key} className="turn-banner">
+        <div key={banner.key} className="turn-banner" aria-hidden>
           {banner.text}
         </div>
       )}
@@ -758,15 +1163,16 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
         </div>
       )}
 
-      {pickerSeat !== null && pickerP && pickerOpen && (
+      {pickerShown && pickerP && pickerSeat !== null && (
         <div className="picker" ref={pickerEl}>
-          <button className="picker-hide" title="Подивитись на стіл" onClick={() => setPickerOpen(false)}>
+          <button className="picker-hide" title="Подивитись на стіл" aria-label="Сховати і подивитись на стіл" onClick={() => setPickerOpen(false)}>
             ▾
           </button>
           <h2>{local ? `${names[pickerSeat]}, обери` : 'Обери'} руну на раунд</h2>
           <p className="muted">
             Жетони на момент бою: <b>{projected}</b> (з золотими гранями, якщо суперник не вкраде).
           </p>
+          <Tally state={state} seats={[other(pickerSeat), pickerSeat]} names={names} />
           <div className="picker-cards">
             {pickerP.powers.map((id) => (
               <FavorCard
@@ -820,30 +1226,28 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
       )}
 
       {viewCard && (
-        <div className="card-modal" onClick={() => setViewCard(null)}>
-          <div className="card-modal-inner" onClick={(e) => e.stopPropagation()}>
-            <div className="card-owner">
-              Руна гравця <b>{names[viewCard.seat]}</b>
-            </div>
-            <FavorCard
-              id={viewCard.id}
-              level={vcLevel}
-              onPickLevel={
-                viewCard.seat === pickerSeat && pickerP?.powers.includes(viewCard.id)
-                  ? (level) => {
-                      sfx.select();
-                      setSel({ power: viewCard.id, level, x: sel?.power === viewCard.id ? sel.x : 0 });
-                      setPickerOpen(true);
-                      setViewCard(null);
-                    }
-                  : undefined
-              }
-            />
-            <button className="btn small" onClick={() => setViewCard(null)}>
-              Закрити
-            </button>
+        <Modal onClose={() => setViewCard(null)} className="card-modal" cardClassName="card-modal-inner" label={`Руна: ${POWERS[viewCard.id].name}`}>
+          <div className="card-owner">
+            Руна гравця <b>{names[viewCard.seat]}</b>
           </div>
-        </div>
+          <FavorCard
+            id={viewCard.id}
+            level={vcLevel}
+            onPickLevel={
+              viewCard.seat === pickerSeat && pickerP?.powers.includes(viewCard.id)
+                ? (level) => {
+                    sfx.select();
+                    setSel({ power: viewCard.id, level, x: sel?.power === viewCard.id ? sel.x : 0 });
+                    setPickerOpen(true);
+                    setViewCard(null);
+                  }
+                : undefined
+            }
+          />
+          <button className="btn small" onClick={() => setViewCard(null)}>
+            Закрити
+          </button>
+        </Modal>
       )}
     </div>
   );
