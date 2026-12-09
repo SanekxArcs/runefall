@@ -932,7 +932,9 @@ export class Scene3D {
     } else if (this.focus.kind === 'bowl') {
       const [bx, bz] = l.bowl;
       box(this.focus.seat, Math.min(bx - R, rowX0), Math.max(bx + R, rowX1), r.z - 0.3, bz + R, 0.62);
-    } else if (this.focus.kind === 'rows') {
+    } else if (this.focus.kind === 'rows' && this.layout !== TALL) {
+      // (phones in portrait frame the whole table instead: zoomed on the rows, the rune
+      // pillars and gem piles were cut at the edges and under the plates)
       // both kept rows, large, plus the gem piles so hits read (token changes get floating numbers).
       // Phones are width-bound in portrait, so there only the inner half of the gem pile is
       // required to be in view; the tall screen has room to reach the gems' far edge anyway.

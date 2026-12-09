@@ -1033,7 +1033,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
     const p = state.players[s];
     const active = (state.phase === 'roll' && state.turn === s) || (state.phase === 'favor' && !p.pickDone);
     let sub = '';
-    if (state.phase === 'roll') sub = t(state.turn === s ? 'plate.rolling' : p.rolls >= ROLLS_PER_ROUND ? 'plate.ready' : 'plate.waiting');
+    if (state.phase === 'roll') sub = state.turn === s ? t('plate.rolling') : p.rolls >= ROLLS_PER_ROUND ? t('plate.ready') : '';
     if (state.phase === 'favor') sub = t(p.pickDone ? 'plate.picked' : 'plate.picking');
     if (resolving) sub = '';
     const pk = revealed ? p.pick : null;
@@ -1376,7 +1376,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
           <button className="picker-hide" title={t('picker.peek')} aria-label={t('picker.hide')} onClick={() => setPickerOpen(false)}>
             ▾
           </button>
-          <h2>{local ? t('picker.titleNamed', { name: names[pickerSeat] }) : t('picker.title')}</h2>
+          <h2>{broke ? t('picker.broke') : local ? t('picker.titleNamed', { name: names[pickerSeat] }) : t('picker.title')}</h2>
           <p className="muted picker-budget">
             {tx('picker.projected', {
               n: (

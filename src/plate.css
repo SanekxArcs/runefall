@@ -438,3 +438,81 @@ button.pl-status.link {
   align-items: center;
   gap: 8px;
 }
+
+/* ---------- round 4 ---------- */
+@media (max-width: 720px) {
+  /* one frame per panel, like the plates */
+  .dock::before {
+    display: none;
+  }
+  /* the panel title uses the heading face, like the picker and the game over */
+  .dock .dock-title {
+    font-family: 'Cormorant SC', 'Cinzel', serif;
+    font-weight: 700;
+    font-size: 20px;
+    line-height: 1.15;
+    letter-spacing: 0.02em;
+    color: var(--parch);
+  }
+  /* both names the same size and weight; the "ти" badge marks yours */
+  .pl-head .plate-title {
+    font-size: 15px;
+    font-weight: 800;
+  }
+  /* picker: the hide button sits in the title row, not on a row of its own */
+  .board3d .picker .picker-hide {
+    position: absolute;
+    left: auto;
+    right: 10px;
+    top: 10px;
+    transform: none;
+    margin: 0;
+    width: 44px;
+    height: 44px;
+  }
+  .board3d .picker h2 {
+    margin-top: 4px;
+    padding: 0 52px;
+  }
+  .board3d .picker-budget {
+    margin-top: -4px;
+  }
+  /* stronger dim behind the sheet: the task, not the table */
+  .board3d.picker-open::after {
+    background: #0a0603e6;
+  }
+  /* other screens: an opaque top row */
+  .stage:not(:has(.board3d)) > .toolbar::before {
+    height: calc(76px + env(safe-area-inset-top));
+    background: linear-gradient(#0d0906 0 calc(100% - 16px), #0d090600);
+  }
+  /* battle tools: finger-sized */
+  .dock-tools .speed-chip,
+  .dock-tools .skip {
+    min-height: 44px;
+  }
+}
+/* prices you can't pay yet: darker red, >= 5:1 on the tile */
+.card-lvl.too .cost {
+  color: #9e2a20;
+}
+/* rune glyphs on parchment: dark enough to read */
+.card .card-rune {
+  color: hsl(var(--hue) 75% 24%);
+}
+/* game over: share is a quiet text action; tighter rhythm */
+.over-card {
+  gap: 12px;
+}
+.over-card .row {
+  gap: 10px;
+}
+.over-card .row .btn.ghost:last-child {
+  border-color: transparent;
+  background: none;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.over-score small {
+  margin-top: -2px;
+}
