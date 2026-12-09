@@ -575,8 +575,9 @@ export class Scene3D {
       const rm = ring.material as THREE.MeshBasicMaterial;
       const sm = strip.material as THREE.MeshBasicMaterial;
       rm.color.copy(tint).multiplyScalar(own ? 0.42 : 0.22);
-      // the strip under the kept row is only a hint: bright, it read as a stray light bar
-      sm.color.copy(tint).multiplyScalar(own ? 0.12 : 0.06);
+      // no strip under the kept rows: even dimmed it read as a stray light bar
+      sm.color.setScalar(0);
+      strip.visible = false;
     }
     this.dirty = true;
   }

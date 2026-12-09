@@ -371,7 +371,10 @@ export function GameOver({
           {state.players.map((p, i) => (
             <span key={i} className={w === i ? 'won' : ''} aria-hidden>
               <b>{p.name}</b>
-              <span className="over-hp">{p.hp} ♥</span>
+              <span className="over-hp">
+                <i className="gem-ico" />
+                {p.hp}
+              </span>
             </span>
           ))}
           <small aria-hidden>{t('over.rounds', { r: state.round })}</small>

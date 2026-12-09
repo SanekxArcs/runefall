@@ -289,3 +289,68 @@ button.pl-status.link {
     width: 100%;
   }
 }
+
+/* ---------- round 2 ---------- */
+/* phones: your own plate has no status line, the pill and the action panel say it */
+@media (max-width: 720px) {
+  .plate.own .pl-status {
+    display: none;
+  }
+}
+/* rune chips: dark glyphs on parchment (>= 3:1) */
+.rune-chip {
+  color: hsl(var(--hue) 75% 22%);
+  font-weight: 700;
+}
+/* the picked level reads as picked: filled gold, dark text */
+.card .card-levels .card-lvl.on {
+  border-color: var(--gold-deep);
+  background: linear-gradient(#f2c46b, #d59633);
+  color: #1d1006;
+  box-shadow: 0 0 0 1px var(--gold-deep), 0 2px 8px #8a531455;
+}
+.cast-cost {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 6px;
+}
+.cast-cost svg {
+  width: 16px;
+  height: 16px;
+}
+/* draft: runes you can't add anymore stay readable */
+.card.dim {
+  opacity: 1;
+  filter: grayscale(0.55) brightness(0.8);
+}
+/* coin: the title uses the heading face like every other screen */
+.coin-pick h2 {
+  font-family: 'Cormorant SC', 'Cinzel', serif;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: var(--parch);
+}
+/* game over: health as the same green gem as on the plates */
+.over-hp {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #8dffc8;
+}
+/* battle tools: speed chip and skip share a height, skip fits its text */
+.dock-tools .speed-chip {
+  min-height: 36px;
+  min-width: 44px;
+}
+.dock-tools .skip {
+  flex: none;
+  width: auto;
+  min-height: 36px;
+}
+.picker-actions .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+}

@@ -793,7 +793,12 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
       const hud: Partial<Insets> = {};
       // phones: the footer (your plate + action panel) covers the bottom of the screen
       const f = footEl.current?.getBoundingClientRect();
-      if (f && f.height > 0) hud.bottom = Math.max(0, host.bottom - f.top) + 6;
+      if (f && f.height > 0) {
+        hud.bottom = Math.max(0, host.bottom - f.top) + 6;
+        // and the top row plus the foe's plate cover the top
+        const tp = hostEl.current?.parentElement?.querySelector('.plate.top')?.getBoundingClientRect();
+        if (tp && tp.height > 0) hud.top = Math.max(0, tp.bottom - host.top) + 6;
+      }
       else {
         // wider screens: the floating action panel covers one side
         const d = dockEl.current?.getBoundingClientRect();
@@ -1036,7 +1041,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
     const mine = !local && s === bottom;
     const bubble = emotes ? bubbles[s] : null;
     return (
-      <div className={`plate ${pos} ${active ? 'active' : ''} ${h <= 5 ? 'low' : ''}`} onClick={(e) => plateTap(e, pos)}>
+      <div className={`plate ${pos} ${mine ? 'own' : ''} ${active ? 'active' : ''} ${h <= 5 ? 'low' : ''}`} onClick={(e) => plateTap(e, pos)}>
         {bubble && (
           <div key={bubble.id} className={`emote-bubble ${pos}`} role="status">
             <span className="sr-only">{t('emote.from', { name: p.name, text: '' })}</span>
@@ -1429,6 +1434,12 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
                 }}
               >
                 {t('hint.cast')}
+                {sel && (
+                  <span className="cast-cost">
+                    · {POWERS[sel.power].costs[sel.level]}
+                    <TokenGlyph />
+                  </span>
+                )}
               </button>
             )}
           </div>
