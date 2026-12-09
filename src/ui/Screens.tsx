@@ -369,8 +369,11 @@ export function GameOver({
         <h1 className="title-sm">{title}</h1>
         <div className="over-score" aria-label={t('over.score', { n1: state.players[0].name, h1: state.players[0].hp, n2: state.players[1].name, h2: state.players[1].hp, r: state.round })}>
           {state.players.map((p, i) => (
-            <span key={i} className={w === i ? 'won' : ''} aria-hidden>
-              <b>{p.name}</b>
+            <span key={i} className={!local && i === bottom ? 'own' : ''} aria-hidden>
+              <b>
+                {p.name}
+                {!local && i === bottom && <span className="plate-you">{t('plate.you')}</span>}
+              </b>
               <span className="over-hp">
                 <i className="gem-ico" />
                 {p.hp}

@@ -633,7 +633,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
    * for the round and the rest go back in the bowl for your next throw (after the opponent's).
    */
   const endLabel = (dice: Die[]): { main: string; sub?: string } => {
-    if (lastRoll) return { main: t('common.done') };
+    if (lastRoll) return { main: t('dock.endTurn') };
     const free = dice.filter((d) => !d.kept).length;
     const keep = dice.filter((d) => !d.kept && d.selected).length;
     if (!keep) return { main: t('hint.rerollAll') };
@@ -794,7 +794,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
       // phones: the footer (your plate + action panel) covers the bottom of the screen
       const f = footEl.current?.getBoundingClientRect();
       if (f && f.height > 0) {
-        hud.bottom = Math.max(0, host.bottom - f.top) + 6;
+        hud.bottom = Math.max(0, host.bottom - f.top) + 14;
         // and the top row plus the foe's plate cover the top
         const tp = hostEl.current?.parentElement?.querySelector('.plate.top')?.getBoundingClientRect();
         if (tp && tp.height > 0) hud.top = Math.max(0, tp.bottom - host.top) + 6;
@@ -1035,7 +1035,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
     let sub = '';
     if (state.phase === 'roll') sub = t(state.turn === s ? 'plate.rolling' : p.rolls >= ROLLS_PER_ROUND ? 'plate.ready' : 'plate.waiting');
     if (state.phase === 'favor') sub = t(p.pickDone ? 'plate.picked' : 'plate.picking');
-    if (resolving) sub = t('plate.noRune');
+    if (resolving) sub = '';
     const pk = revealed ? p.pick : null;
     const h = hp(s);
     const mine = !local && s === bottom;
@@ -1377,7 +1377,16 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
             ▾
           </button>
           <h2>{local ? t('picker.titleNamed', { name: names[pickerSeat] }) : t('picker.title')}</h2>
-          <p className="muted">{tx('picker.projected', { n: <b>{projected}</b> })}</p>
+          <p className="muted picker-budget">
+            {tx('picker.projected', {
+              n: (
+                <b>
+                  {projected}
+                  <TokenGlyph />
+                </b>
+              ),
+            })}
+          </p>
           {showTally && <Tally state={state} seats={[other(pickerSeat), pickerSeat]} names={names} />}
           <div className="picker-cards">
             {pickerP.powers.map((id) => (
