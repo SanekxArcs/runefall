@@ -27,11 +27,10 @@ import { t, tx } from '../i18n/react';
 import { foeName, foeText, powerName, powerText } from '../i18n/game';
 import '../campaign.css';
 
-/** On phones the details sit under the long list: bring them into view after a pick. */
+/** After a pick, bring the opened foe (its row and card) into view. */
 const showDetail = () =>
   requestAnimationFrame(() => {
-    if (window.innerWidth > 720) return;
-    document.querySelector('.saga-detail')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    document.querySelector('.saga-step.on')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
 
 const strengthLabel = (x: number) =>
@@ -167,7 +166,7 @@ function FoeDetail({ foe, locked, wins, onFight }: { foe: Foe; locked: boolean; 
   );
 }
 
-export function Campaign({ onFight, onBack }: { onFight: (foe: Foe) => void; onBack: () => void }) {
+export function Campaign({ onFight }: { onFight: (foe: Foe) => void }) {
   const [progress] = useState<CampaignProgress>(loadProgress);
   const [today] = useState(() => dateKey());
   const [daily] = useState<DailyProgress>(() => loadDaily(today));
@@ -175,7 +174,6 @@ export function Campaign({ onFight, onBack }: { onFight: (foe: Foe) => void; onB
   const beaten = sagaBeaten(progress);
   const trial = currentTrial(progress);
   const open = trialsOpen(progress);
-  const selected = sel === 'trial' ? trial : SAGA[sel];
 
   return (
     <div className="screen saga">
@@ -196,96 +194,89 @@ export function Campaign({ onFight, onBack }: { onFight: (foe: Foe) => void; onB
           <i style={{ width: `${(beaten / SAGA.length) * 100}%` }} />
         </div>
       </div>
-      <div className="saga-cols">
-        <ol className="saga-path">
-          {SAGA.map((f, i) => {
-            const locked = i > progress.unlocked;
-            const won = (progress.wins[f.id] ?? 0) > 0;
-            const prize = rewardFor(f.id);
-            return (
-              <li key={f.id}>
-                <button
-                  className={`saga-step ${sel === i ? 'on' : ''} ${locked ? 'locked' : ''} ${won ? 'won' : ''}`}
-                  aria-current={sel === i}
-                  onClick={() => {
-                    sfx.select();
-                    setSel(i);
-                    showDetail();
-                  }}
-                >
-                  <span className="saga-num">{won ? 'ᛟ' : i + 1}</span>
-                  <span className="saga-who">
-                    <b>{locked ? '???' : foeName(f)}</b>
-                    <small>{foeText(f).title}</small>
-                    {prize && (
-                      <small className={`saga-prize ${won ? 'got' : ''}`}>
-                        {won ? t('over.reward', { name: prize.name }) : t('saga.prizeLocked')}
-                      </small>
-                    )}
-                  </span>
-                  {locked ? (
-                    <span className="saga-lock" role="img" aria-label={t('saga.lockAria')}>
-                      <LockIcon />
-                    </span>
-                  ) : (
-                    <RuneChips runes={f.runes} />
+      <ol className="saga-path">
+        {SAGA.map((f, i) => {
+          const locked = i > progress.unlocked;
+          const won = (progress.wins[f.id] ?? 0) > 0;
+          const prize = rewardFor(f.id);
+          return (
+            <li key={f.id}>
+              <button
+                className={`saga-step ${sel === i ? 'on' : ''} ${locked ? 'locked' : ''} ${won ? 'won' : ''}`}
+                aria-expanded={sel === i}
+                onClick={() => {
+                  if (sel === i) return;
+                  sfx.select();
+                  setSel(i);
+                  showDetail();
+                }}
+              >
+                <span className="saga-num">{won ? 'ᛟ' : i + 1}</span>
+                <span className="saga-who">
+                  <b>{locked ? '???' : foeName(f)}</b>
+                  <small>{foeText(f).title}</small>
+                  {prize && (
+                    <small className={`saga-prize ${won ? 'got' : ''}`}>
+                      {won ? t('over.reward', { name: prize.name }) : t('saga.prizeLocked')}
+                    </small>
                   )}
-                </button>
-              </li>
-            );
-          })}
-          <li>
-            <button
-              className={`saga-step trial ${sel === 'trial' ? 'on' : ''} ${open ? '' : 'locked'}`}
-              aria-current={sel === 'trial'}
-              onClick={() => {
-                sfx.select();
-                setSel('trial');
-                showDetail();
-              }}
-            >
-              <span className="saga-num">∞</span>
-              <span className="saga-who">
-                <b>{t('trials.title')}</b>
-                <small>
-                  {open
-                    ? t('trials.streak', { s: progress.streak, b: progress.bestStreak })
-                    : t('trials.after', {
-                        n: TRIALS_AFTER + 1,
-                        rec: progress.bestStreak ? t('trials.afterRec', { b: progress.bestStreak }) : '',
-                      })}
-                </small>
-              </span>
-              {open && <RuneChips runes={trial.runes} />}
-            </button>
-          </li>
-        </ol>
-        {sel === 'trial' && !open ? (
-          <section className="menu-card saga-detail">
-            <h3>{t('trials.title')}</h3>
-            <p className="saga-blurb">{t('trials.locked')}</p>
-          </section>
-        ) : (
-          <div className="saga-detail-wrap">
-            {sel === 'trial' && (
-              <div className="trial-card">
-                <span>{tx('trials.cardStreak', { n: <b>{progress.streak}</b> })}</span>
-                <span>{tx('trials.cardBest', { n: <b>{progress.bestStreak}</b> })}</span>
+                </span>
+                {locked ? (
+                  <span className="saga-lock" role="img" aria-label={t('saga.lockAria')}>
+                    <LockIcon />
+                  </span>
+                ) : (
+                  <RuneChips runes={f.runes} />
+                )}
+              </button>
+              {sel === i && (
+                <FoeDetail key={f.id} foe={f} locked={locked} wins={progress.wins[f.id] ?? 0} onFight={() => onFight(f)} />
+              )}
+            </li>
+          );
+        })}
+        <li>
+          <button
+            className={`saga-step trial ${sel === 'trial' ? 'on' : ''} ${open ? '' : 'locked'}`}
+            aria-expanded={sel === 'trial'}
+            onClick={() => {
+              if (sel === 'trial') return;
+              sfx.select();
+              setSel('trial');
+              showDetail();
+            }}
+          >
+            <span className="saga-num">∞</span>
+            <span className="saga-who">
+              <b>{t('trials.title')}</b>
+              <small>
+                {open
+                  ? t('trials.streak', { s: progress.streak, b: progress.bestStreak })
+                  : t('trials.after', {
+                      n: TRIALS_AFTER + 1,
+                      rec: progress.bestStreak ? t('trials.afterRec', { b: progress.bestStreak }) : '',
+                    })}
+              </small>
+            </span>
+            {open && <RuneChips runes={trial.runes} />}
+          </button>
+          {sel === 'trial' &&
+            (open ? (
+              <div className="saga-detail-wrap">
+                <div className="trial-card">
+                  <span>{tx('trials.cardStreak', { n: <b>{progress.streak}</b> })}</span>
+                  <span>{tx('trials.cardBest', { n: <b>{progress.bestStreak}</b> })}</span>
+                </div>
+                <FoeDetail key={trial.id} foe={trial} locked={false} wins={progress.wins[trial.id] ?? 0} onFight={() => onFight(trial)} />
               </div>
-            )}
-            <FoeDetail
-              key={selected.id}
-              foe={selected}
-              locked={sel !== 'trial' && sel > progress.unlocked}
-              wins={progress.wins[selected.id] ?? 0}
-              onFight={() => onFight(selected)}
-            />
-          </div>
-        )}
-      </div>
-      <button className="btn ghost" onClick={onBack}>
-        {t('common.back')}
-      </button>
+            ) : (
+              <section className="menu-card saga-detail">
+                <h3>{t('trials.title')}</h3>
+                <p className="saga-blurb">{t('trials.locked')}</p>
+              </section>
+            ))}
+        </li>
+      </ol>
     </div>
   );
 }

@@ -24,6 +24,7 @@ export function FoeIntro({
   /** What a win brings, already worded (e.g. "Reward: Frozen lake" or "Win: streak 3"). */
   reward?: string;
   onFight: () => void;
+  /** Gamepad B; on screen the top-left back button does it. */
   onBack: () => void;
 }) {
   const fight = useRef<HTMLButtonElement>(null);
@@ -75,9 +76,6 @@ export function FoeIntro({
             }}
           >
             {t('saga.fight')}
-          </button>
-          <button className="btn ghost" onClick={onBack}>
-            {t('common.back')}
           </button>
         </div>
       </section>

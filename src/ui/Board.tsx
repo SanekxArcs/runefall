@@ -365,6 +365,20 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
   const hostEl = useRef<HTMLDivElement>(null);
   const scene = useRef<Scene3D | null>(null);
 
+  // phones: the settings button sits under the opponent's plate, whose height changes (rune row,
+  // status line); publish it as --plate-top-h for the toolbar
+  useEffect(() => {
+    const el = hostEl.current?.closest('.board3d')?.querySelector<HTMLElement>('.plate.top');
+    const root = document.documentElement;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => root.style.setProperty('--plate-top-h', `${el.offsetHeight}px`));
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      root.style.removeProperty('--plate-top-h');
+    };
+  }, []);
+
   // ---------- Battle speed ----------
   // Against the computer everything speeds up; between two people only the animations, capped at 2x.
   const [battleSpeed, setBS] = useState(getBattleSpeed());

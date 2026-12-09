@@ -26,7 +26,7 @@ import { Icon } from './ui/icons';
 import { PadBar } from './ui/PadBar';
 import { QrCode, Scanner } from './ui/Qr';
 import { Settings } from './ui/Settings';
-import { getSound, isMuted, onSound, setMuted, sfx } from './ui/sound';
+import { sfx } from './ui/sound';
 import { recordForfeit, recordResignWin, watchGame } from './ui/achievements';
 import { ErrorBoundary } from './ui/ErrorBoundary';
 import { Modal } from './ui/Modal';
@@ -44,7 +44,55 @@ const Board = lazy(() => import('./ui/Board').then((m) => ({ default: m.Board })
 
 // 'saga' is the campaign screen, 'intro' a foe stepping up before a fight, 'campaign' a game
 // against a saga, trial or daily foe
-type Mode = 'menu' | 'local' | 'bot' | 'host' | 'guest' | 'saga' | 'intro' | 'campaign';
+// 'pick-*' are the setup steps of the main menu (bot strength, second player, online room)
+type Mode = 'menu' | 'pick-bot' | 'pick-local' | 'pick-net' | 'local' | 'bot' | 'host' | 'guest' | 'saga' | 'intro' | 'campaign';
+
+function BackArrow() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden>
+      <path d="M15 4.5 7.5 12l7.5 7.5" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+/** The player's name, top left of the main menu: tap to edit, saved for every mode. */
+function NameChip({ name, onChange }: { name: string; onChange: (v: string) => void }) {
+  const [edit, setEdit] = useState(false);
+  if (edit)
+    return (
+      <input
+        className="name-chip-input"
+        value={name}
+        maxLength={18}
+        autoFocus
+        aria-label={t('menu.yourName')}
+        onChange={(e) => onChange(e.target.value)}
+        onBlur={() => setEdit(false)}
+        onKeyDown={(e) => (e.key === 'Enter' || e.key === 'Escape') && setEdit(false)}
+      />
+    );
+  return (
+    <button className="name-chip" onClick={() => setEdit(true)} aria-label={t('menu.editName', { name: name || t('player.1') })}>
+      <span className="name-chip-rune" aria-hidden>
+        ᛟ
+      </span>
+      <span className="name-chip-text">{name || t('player.1')}</span>
+      <svg viewBox="0 0 24 24" aria-hidden className="name-chip-pen">
+        <path d="M4 20h4L19 9l-4-4L4 16z" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
+      </svg>
+    </button>
+  );
+}
+
+/** A big entry of the main menu: title and a short line on what it is. */
+function MenuEntry({ title, hint, main, onClick }: { title: string; hint: string; main?: boolean; onClick: () => void }) {
+  return (
+    <button className={`menu-entry ${main ? 'main' : ''}`} onClick={onClick}>
+      <b>{title}</b>
+      <small>{hint}</small>
+    </button>
+  );
+}
 
 /** Label, in-game name and hint of a bot level, in the current language. */
 const botInfo = (l: BotLevel) => ({
@@ -167,8 +215,6 @@ export default function App() {
   const [net, setNet] = useState('');
   const [error, setError] = useState('');
   const [rules, setRules] = useState(false);
-  const [muted, setMute] = useState(isMuted());
-  useEffect(() => onSound(() => setMute(isMuted())), []);
   const [settings, setSettings] = useState(false);
   const [scan, setScan] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -531,32 +577,43 @@ export default function App() {
   const [progress, setProgress] = useState(false);
   useEffect(() => watchGame(game, mode, seat, botLevel), [game, mode, seat, botLevel]);
 
+  /** Where the top-left back button leads; null in a game (leaving it goes through the settings). */
+  const back: (() => void) | null =
+    mode === 'pick-bot' || mode === 'pick-local' || mode === 'pick-net'
+      ? () => setMode('menu')
+      : mode === 'saga'
+        ? leave
+        : mode === 'intro'
+          ? backToSaga
+          : (mode === 'host' || mode === 'guest') && !game
+            ? () => {
+                leave();
+                setMode('pick-net');
+              }
+            : null;
+  usePadHandler(
+    (b) => {
+      // the foe intro handles B itself
+      // and an open dialog closes first
+      if (b !== 'b' || !back || mode === 'intro' || document.querySelector('.modal-card')) return false;
+      nav(back)();
+      return true;
+    },
+    [back, mode],
+  );
+
   const toolbar = (
     <div className="toolbar">
-      <button className="icon-btn" title={t('toolbar.rules')} aria-label={t('toolbar.rules')} onClick={() => setRules(true)}>
-        <Icon name="rules" />
-      </button>
-      <button className="icon-btn" title={t('toolbar.settings')} aria-label={t('toolbar.settings')} onClick={() => setSettings(true)}>
+      {back ? (
+        <button className="icon-btn back-btn" title={t('common.back')} aria-label={t('common.back')} onClick={nav(back)}>
+          <BackArrow />
+        </button>
+      ) : (
+        mode === 'menu' && <NameChip name={name1} onChange={setName1} />
+      )}
+      <button className="icon-btn set-btn" title={t('toolbar.settings')} aria-label={t('toolbar.settings')} onClick={() => setSettings(true)}>
         <Icon name="settings" />
       </button>
-      <button
-        className="icon-btn"
-        title={muted ? t('toolbar.soundOn') : t('toolbar.soundOff')}
-        aria-label={muted ? t('toolbar.soundOn') : t('toolbar.soundOff')}
-        onClick={() => {
-          const s = getSound();
-          // unmuting restores exactly what effects and music were set to before
-          if (muted) setMuted(false);
-          else if (s.sfx || s.music) setMuted(true);
-        }}
-      >
-        <Icon name={muted ? 'speakerOff' : 'speaker'} />
-      </button>
-      {mode !== 'menu' && (
-        <button className="icon-btn" title={t('common.toMenu')} aria-label={t('common.toMenu')} onClick={() => confirmLeave(leave)}>
-          <Icon name="exit" />
-        </button>
-      )}
     </div>
   );
   /** Runs `then` right away when leaving changes nothing (see leaveCost), otherwise after the player confirms. */
@@ -578,95 +635,93 @@ export default function App() {
           <h1>Runefall</h1>
           <div className="logo-sub">{t('menu.tagline')}</div>
         </div>
-        <div className="menu-cols">
-          <section className="menu-card">
-            <h3>{t('menu.saga.title')}</h3>
-            <p className="level-hint">{t('menu.saga.hint')}</p>
-            <button className="btn primary big" onClick={nav(() => setMode('saga'))}>
-              {t('menu.saga.open')}
-            </button>
-          </section>
-          <section className="menu-card">
-            <h3>{t('menu.bot.title')}</h3>
-            <label>
-              {t('menu.yourName')} <input value={name1} maxLength={18} onChange={(e) => setName1(e.target.value)} />
-            </label>
-            <div className="level-pick" role="radiogroup" aria-label={t('menu.difficulty')}>
-              {BOT_LEVELS.map((l) => (
-                <button
-                  key={l}
-                  role="radio"
-                  aria-checked={botLevel === l}
-                  className={`btn small ${botLevel === l ? 'on' : 'ghost'}`}
-                  onClick={() => {
-                    sfx.select();
-                    setBotLevel(l);
-                  }}
-                >
-                  {botInfo(l).label}
-                </button>
-              ))}
-            </div>
-            <p className="level-hint">{botInfo(botLevel).hint}</p>
-            <VariantPick value={variant} onPick={pickVariant} />
-            <button className="btn primary big" onClick={nav(startBot)}>
-              {t('menu.bot.play')}
-            </button>
-          </section>
-          <section className="menu-card">
-            <h3>{t('menu.local.title')}</h3>
-            <label>
-              {t('player.1')} <input value={name1} maxLength={18} onChange={(e) => setName1(e.target.value)} />
-            </label>
-            <label>
-              {t('player.2')} <input value={name2} maxLength={18} onChange={(e) => setName2(e.target.value)} />
-            </label>
-            <VariantPick value={variant} onPick={pickVariant} />
-            <button className="btn primary big" onClick={nav(startLocal)}>
-              {t('menu.local.play')}
-            </button>
-          </section>
-          <section className="menu-card">
-            <h3>{t('menu.net.title')}</h3>
-            <label>
-              {t('menu.yourName')} <input value={name1} maxLength={18} onChange={(e) => setName1(e.target.value)} />
-            </label>
-            <VariantPick value={variant} onPick={pickVariant} />
-            <button className="btn primary" onClick={nav(startHost)}>
-              {t('menu.net.host')}
-            </button>
-            <div className="or">{t('menu.or')}</div>
-            <div className="join-row">
-              <input
-                className="code-input"
-                placeholder={t('menu.codePlaceholder')}
-                value={joinCode}
-                inputMode="numeric"
-                autoComplete="off"
-                maxLength={8}
-                onChange={(e) => setJoinCode(normalizeCode(e.target.value).slice(0, CODE_LEN))}
-                onKeyDown={(e) => e.key === 'Enter' && startJoin()}
-              />
-              <button className="btn" onClick={nav(() => startJoin())} disabled={normalizeCode(joinCode).length < CODE_LEN}>
-                {t('menu.join')}
+        <nav className="menu-nav" aria-label={t('menu.navAria')}>
+          <MenuEntry main title={t('menu.saga.title')} hint={t('menu.saga.short')} onClick={nav(() => setMode('saga'))} />
+          <MenuEntry title={t('menu.bot.title')} hint={t('menu.bot.short')} onClick={nav(() => setMode('pick-bot'))} />
+          <MenuEntry title={t('menu.local.title')} hint={t('menu.local.short')} onClick={nav(() => setMode('pick-local'))} />
+          <MenuEntry title={t('menu.net.title')} hint={t('menu.net.short')} onClick={nav(() => setMode('pick-net'))} />
+          <InstallButton />
+        </nav>
+      </div>
+    );
+  } else if (mode === 'pick-bot') {
+    body = (
+      <div className="screen pick">
+        <h2 className="title-sm pick-head">{t('menu.bot.title')}</h2>
+        <section className="menu-card">
+          <div className="level-pick" role="radiogroup" aria-label={t('menu.difficulty')}>
+            {BOT_LEVELS.map((l) => (
+              <button
+                key={l}
+                role="radio"
+                aria-checked={botLevel === l}
+                className={`btn small ${botLevel === l ? 'on' : 'ghost'}`}
+                onClick={() => {
+                  sfx.select();
+                  setBotLevel(l);
+                }}
+              >
+                {botInfo(l).label}
               </button>
-            </div>
-            <button className="btn ghost scan-btn" onClick={() => setScan(true)}>
-              <Icon name="camera" className="btn-ico" /> {t('menu.scan')}
+            ))}
+          </div>
+          <p className="level-hint">{botInfo(botLevel).hint}</p>
+          <VariantPick value={variant} onPick={pickVariant} />
+          <button className="btn primary big" onClick={nav(startBot)}>
+            {t('menu.bot.play')}
+          </button>
+        </section>
+      </div>
+    );
+  } else if (mode === 'pick-local') {
+    body = (
+      <div className="screen pick">
+        <h2 className="title-sm pick-head">{t('menu.local.title')}</h2>
+        <section className="menu-card">
+          <p className="level-hint">{t('menu.local.you', { name: name1 || t('player.1') })}</p>
+          <label>
+            {t('menu.local.second')} <input value={name2} maxLength={18} onChange={(e) => setName2(e.target.value)} />
+          </label>
+          <VariantPick value={variant} onPick={pickVariant} />
+          <button className="btn primary big" onClick={nav(startLocal)}>
+            {t('menu.local.play')}
+          </button>
+        </section>
+      </div>
+    );
+  } else if (mode === 'pick-net') {
+    body = (
+      <div className="screen pick">
+        <h2 className="title-sm pick-head">{t('menu.net.title')}</h2>
+        <section className="menu-card">
+          <VariantPick value={variant} onPick={pickVariant} />
+          <button className="btn primary big" onClick={nav(startHost)}>
+            {t('menu.net.host')}
+          </button>
+          <div className="or">{t('menu.or')}</div>
+          <div className="join-row">
+            <input
+              className="code-input"
+              placeholder={t('menu.codePlaceholder')}
+              value={joinCode}
+              inputMode="numeric"
+              autoComplete="off"
+              maxLength={8}
+              onChange={(e) => setJoinCode(normalizeCode(e.target.value).slice(0, CODE_LEN))}
+              onKeyDown={(e) => e.key === 'Enter' && startJoin()}
+            />
+            <button className="btn" onClick={nav(() => startJoin())} disabled={normalizeCode(joinCode).length < CODE_LEN}>
+              {t('menu.join')}
             </button>
-          </section>
-        </div>
-        <button className="btn ghost" onClick={() => setRules(true)}>
-          <Icon name="rules" className="btn-ico" /> {t('menu.rules')}
-        </button>
-        <button className="btn ghost" onClick={() => setProgress(true)}>
-          {t('menu.progress')}
-        </button>
-        <InstallButton />
+          </div>
+          <button className="btn ghost scan-btn" onClick={() => setScan(true)}>
+            <Icon name="camera" className="btn-ico" /> {t('menu.scan')}
+          </button>
+        </section>
       </div>
     );
   } else if (mode === 'saga') {
-    body = <Campaign onFight={nav(showIntro)} onBack={nav(leave)} />;
+    body = <Campaign onFight={nav(showIntro)} />;
   } else if (mode === 'intro' && foe) {
     body = <FoeIntro key={foe.id} foe={foe} kicker={foeKicker(foe)} reward={foeRewardLine(foe)} onFight={nav(() => startFoe(foe))} onBack={nav(backToSaga)} />;
   } else if (!game) {
@@ -721,9 +776,6 @@ export default function App() {
           !error && <p className="waiting">{net || t('lobby.waitHost')}</p>
         )}
         {error && <p className="error">{error}</p>}
-        <button className="btn ghost" onClick={nav(leave)}>
-          {t('common.back')}
-        </button>
       </div>
     );
   } else if (game.phase === 'draft') {
@@ -875,8 +927,17 @@ export default function App() {
         {settings && (
           <Settings
             onClose={nav(() => setSettings(false))}
+            onRules={() => {
+              setSettings(false);
+              setRules(true);
+            }}
+            onProgress={() => {
+              setSettings(false);
+              setProgress(true);
+            }}
             onLeave={
-              mode === 'menu'
+              // outside a game the back button does this
+              !game
                 ? undefined
                 : () =>
                     confirmLeave(() => {

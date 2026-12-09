@@ -29,6 +29,7 @@ import { canVibrate, haptic } from './haptics';
 import { SpeechIcon } from './icons';
 import { getSound, onSound, setSound, sfx } from './sound';
 import { t } from '../i18n/react';
+import { InstallButton } from './Progress';
 
 /** A grid of looks of one kind: open ones pick on tap, locked ones show how to earn them. */
 function LookPicker({ kind, label, value, onPick }: { kind: CosmeticKind; label: string; value: string; onPick: (id: string) => void }) {
@@ -83,7 +84,17 @@ const openCount = (kind: CosmeticKind) => {
   return `${all.filter((c) => isUnlocked(c.id)).length}/${all.length}`;
 };
 
-export function Settings({ onClose, onLeave }: { onClose: () => void; onLeave?: () => void }) {
+export function Settings({
+  onClose,
+  onLeave,
+  onRules,
+  onProgress,
+}: {
+  onClose: () => void;
+  onLeave?: () => void;
+  onRules: () => void;
+  onProgress: () => void;
+}) {
   const [snd, setSnd] = useState(getSound());
   const [table, setT] = useState(getTable());
   useEffect(() => onSound(() => setSnd(getSound())), []);
@@ -107,6 +118,16 @@ export function Settings({ onClose, onLeave }: { onClose: () => void; onLeave?: 
         ×
       </button>
       <h2 id={titleId}>{t('set.title')}</h2>
+
+      <div className="set-links">
+        <button className="btn ghost" onClick={onRules}>
+          <Icon name="rules" className="btn-ico" /> {t('menu.rules')}
+        </button>
+        <button className="btn ghost" onClick={onProgress}>
+          {t('menu.progress')}
+        </button>
+        <InstallButton />
+      </div>
 
       <section>
         <h4>{t('set.sound')}</h4>

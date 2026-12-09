@@ -1,0 +1,257 @@
+/* ==========================================================================
+   Navigation: the fixed top bar (back or name on the left, settings on the right),
+   the main menu entries, the setup steps under them and the Saga list with the
+   open foe's card under its own row. Loaded last, so it wins over older rules.
+   ========================================================================== */
+
+/* ---------- top bar: stays put while the screen scrolls ---------- */
+.stage > .toolbar {
+  position: fixed;
+  top: calc(12px + env(safe-area-inset-top));
+  left: calc(12px + env(safe-area-inset-left));
+  right: calc(12px + env(safe-area-inset-right));
+  transform: none;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  /* the bar spans the width, but only its buttons take taps */
+  pointer-events: none;
+}
+.stage > .toolbar > * {
+  pointer-events: auto;
+}
+.toolbar .set-btn {
+  margin-left: auto;
+}
+.back-btn svg,
+.set-btn svg {
+  width: 22px;
+  height: 22px;
+}
+@media (max-width: 720px) {
+  .stage > .toolbar {
+    top: calc(6px + env(safe-area-inset-top));
+    left: calc(8px + env(safe-area-inset-left));
+    right: calc(8px + env(safe-area-inset-right));
+  }
+}
+
+/* the player's name on the main menu */
+.name-chip,
+.name-chip-input {
+  height: 44px;
+  max-width: min(60vw, 280px);
+  border-radius: 22px;
+  border: 2px solid #7a5a32;
+  background: #2a1a0ee6;
+  color: var(--parch);
+  font: inherit;
+  font-weight: 700;
+  font-size: 15px;
+}
+.name-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 14px 0 6px;
+  cursor: pointer;
+}
+.name-chip:hover {
+  border-color: var(--gold);
+}
+.name-chip-rune {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: linear-gradient(#d59633, #8a5314);
+  color: #1d1006;
+  font-size: 16px;
+}
+.name-chip-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.name-chip-pen {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--parch-dim);
+}
+.name-chip-input {
+  width: min(60vw, 240px);
+  min-height: 44px;
+  padding: 0 16px;
+  border-color: var(--gold);
+}
+
+/* ---------- main menu: one column of entries ---------- */
+.screen.menu {
+  flex-flow: column nowrap;
+}
+.menu-nav {
+  width: min(440px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 18px;
+}
+.menu-entry {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+  padding: 14px 18px;
+  border-radius: 10px;
+  border: 2px solid #6e4f2b;
+  background:
+    linear-gradient(#ffffff08, #00000020),
+    repeating-linear-gradient(92deg, #3a2413 0 6px, #42291a 6px 9px, #352011 9px 16px);
+  box-shadow: inset 0 0 0 4px #1a0f0766, 0 8px 22px #0009;
+  color: var(--parch);
+  font: inherit;
+  cursor: pointer;
+  transition: transform 0.12s, filter 0.12s, border-color 0.12s;
+}
+.menu-entry:hover {
+  filter: brightness(1.12);
+  border-color: #a07a44;
+  transform: translateY(-1px);
+}
+.menu-entry:active {
+  transform: translateY(1px);
+}
+.menu-entry b {
+  font-family: 'Cormorant SC', 'Cinzel', serif;
+  font-size: 25px;
+  line-height: 1.1;
+  color: var(--gold);
+}
+.menu-entry small {
+  font-size: 13px;
+  color: var(--parch-dim);
+}
+.menu-entry.main {
+  border-color: #f2c46b;
+  background: linear-gradient(#d59633, #8a5314);
+  box-shadow: inset 0 1px 0 #ffffff33, 0 4px 0 #120a04, 0 10px 24px #0009;
+}
+.menu-entry.main b {
+  color: #1d1006;
+  font-size: 28px;
+}
+.menu-entry.main small {
+  color: #2a1606;
+}
+.menu-nav > .btn {
+  align-self: center;
+}
+@media (max-width: 720px) {
+  .menu-nav {
+    margin-top: 10px;
+    gap: 10px;
+  }
+}
+
+/* ---------- setup steps (bot, same screen, online) ---------- */
+.screen.pick {
+  justify-content: flex-start;
+  padding-top: calc(72px + env(safe-area-inset-top));
+}
+.pick-head {
+  margin: 0;
+  font-size: 40px;
+  color: var(--gold);
+}
+.screen.pick > .menu-card {
+  width: min(440px, 100%);
+  gap: 12px;
+}
+@media (max-width: 720px) {
+  .screen.pick {
+    padding-top: calc(62px + env(safe-area-inset-top));
+  }
+  .pick-head {
+    font-size: 32px;
+  }
+}
+
+/* ---------- settings: rules, progress, install at the top ---------- */
+.set-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.set-links > .btn {
+  flex: 1 1 auto;
+}
+
+/* ---------- Saga: one list, the open foe's card right under its row ---------- */
+.screen.saga {
+  padding-top: calc(72px + env(safe-area-inset-top));
+}
+.saga-path {
+  flex: none;
+  width: min(560px, 100%);
+  gap: 8px;
+}
+.saga-path > li {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.saga-step {
+  /* keep the opened row clear of the fixed top bar */
+  scroll-margin-top: calc(64px + env(safe-area-inset-top));
+}
+.saga-path .saga-detail-wrap {
+  max-width: none;
+}
+.saga-path .menu-card.saga-detail {
+  width: 100%;
+  margin-bottom: 4px;
+}
+.screen.saga > .menu-card.daily-card,
+.screen.saga > .saga-progress {
+  width: min(560px, 100%);
+  max-width: none;
+}
+@media (max-width: 720px) {
+  .screen.saga {
+    padding-top: calc(60px + env(safe-area-inset-top));
+  }
+}
+
+/* ---------- in a game on phones: the foe's plate spans the width, settings under it ---------- */
+@media (max-width: 720px) {
+  .plate.top {
+    right: calc(8px + env(safe-area-inset-right));
+    max-width: none;
+  }
+  .stage:has(.board3d) > .toolbar {
+    top: calc(var(--plate-top-h, 64px) + 14px + env(safe-area-inset-top));
+    left: auto;
+  }
+}
+.saga-head {
+  font-size: 40px;
+}
+@media (max-width: 720px) {
+  .saga-head {
+    font-size: 32px;
+  }
+}
+@media (max-width: 720px) {
+  /* online reactions: under the settings button */
+  .emote-dock {
+    top: calc(var(--plate-top-h, 64px) + 66px + env(safe-area-inset-top));
+  }
+}

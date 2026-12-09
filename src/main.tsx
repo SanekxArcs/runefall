@@ -3,6 +3,7 @@ import App from './App';
 import { watchChunkErrors } from './reload';
 import './styles.css';
 import './hud.css';
+import './nav.css';
 
 watchChunkErrors();
 
