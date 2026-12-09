@@ -1,31 +1,91 @@
-import { useEffect, useId, useState } from 'react';
-import { Icon } from './icons';
+import { useEffect, useId, useMemo, useState } from 'react';
+import '../cosmetics.css';
+import { DICE_SKINS, DiceSkinId } from '../three/diceSkins';
+import { COSMETICS, Cosmetic, CosmeticKind, isUnlocked } from './cosmetics';
+import { Icon, LockIcon } from './icons';
 import { Modal } from './Modal';
-import { SPEEDS, TABLES, getBattleSpeed, getTable, onBattleSpeed, onTable, setBattleSpeed, setTable } from './prefs';
+import { SPEEDS, getBattleSpeed, getDice, getTable, onBattleSpeed, onDice, onTable, setBattleSpeed, setDice, setTable } from './prefs';
 import { getSound, onSound, setSound, sfx } from './sound';
+import { t, useLang } from '../i18n/react';
+
+/** A grid of looks of one kind: open ones pick on tap, locked ones show how to earn them. */
+function LookPicker({ kind, label, value, onPick }: { kind: CosmeticKind; label: string; value: string; onPick: (id: string) => void }) {
+  // unlocks only change between games, so reading them once per opening is enough
+  const items = useMemo(() => COSMETICS.filter((c) => c.kind === kind).map((c) => ({ c, open: isUnlocked(c.id) })), [kind]);
+  const [hint, setHint] = useState('');
+  const pick = (c: Cosmetic, open: boolean) => {
+    if (!open) {
+      setHint(`${c.name}: ${c.source}`);
+      return;
+    }
+    setHint('');
+    if (c.id === value) return;
+    sfx.select();
+    onPick(c.id);
+  };
+  return (
+    <>
+      <div className="tables looks" role="radiogroup" aria-label={label}>
+        {items.map(({ c, open }) => (
+          <button
+            key={c.id}
+            role="radio"
+            aria-checked={value === c.id}
+            aria-disabled={!open}
+            aria-label={open ? c.name : t('set.locked', { name: c.name, src: c.source })}
+            className={`table-pick look ${value === c.id ? 'on' : ''} ${open ? '' : 'locked'}`}
+            onClick={() => pick(c, open)}
+          >
+            {kind === 'dice' ? (
+              <i className="die-swatch" style={{ background: c.swatch, color: DICE_SKINS[c.id as DiceSkinId]?.ink }}>
+                {open && <Icon name="axe" />}
+              </i>
+            ) : (
+              <i style={{ background: c.swatch }} />
+            )}
+            {!open && <LockIcon className="look-lock" />}
+            <span className="look-name">{c.name}</span>
+            {!open && <span className="look-src">{c.source}</span>}
+          </button>
+        ))}
+      </div>
+      <p className="muted small look-hint" aria-live="polite">
+        {hint}
+      </p>
+    </>
+  );
+}
+
+const openCount = (kind: CosmeticKind) => {
+  const all = COSMETICS.filter((c) => c.kind === kind);
+  return `${all.filter((c) => isUnlocked(c.id)).length}/${all.length}`;
+};
 
 export function Settings({ onClose, onLeave }: { onClose: () => void; onLeave?: () => void }) {
   const [snd, setSnd] = useState(getSound());
   const [table, setT] = useState(getTable());
   useEffect(() => onSound(() => setSnd(getSound())), []);
   useEffect(() => onTable(setT), []);
+  const [dice, setD] = useState(getDice());
+  useEffect(() => onDice(setD), []);
+  const counts = useMemo(() => ({ table: openCount('table'), dice: openCount('dice') }), []);
   const [speed, setSpeed] = useState(getBattleSpeed());
   useEffect(() => onBattleSpeed(setSpeed), []);
   const titleId = useId();
 
   return (
     <Modal onClose={onClose} labelledBy={titleId} cardClassName="modal-card settings">
-      <button className="close" onClick={onClose} aria-label="Закрити">
+      <button className="close" onClick={onClose} aria-label={t('common.close')}>
         ×
       </button>
-      <h2 id={titleId}>Налаштування</h2>
+      <h2 id={titleId}>{t('set.title')}</h2>
 
       <section>
-        <h4>Звук</h4>
+        <h4>{t('set.sound')}</h4>
         <div className="set-row">
           <button className={`toggle ${snd.sfx ? 'on' : ''}`} onClick={() => setSound({ sfx: !snd.sfx })} aria-pressed={snd.sfx}>
             <Icon name={snd.sfx ? 'speaker' : 'speakerOff'} />
-            Ефекти
+            {t('set.sfx')}
           </button>
           <input
             type="range"
@@ -34,7 +94,7 @@ export function Settings({ onClose, onLeave }: { onClose: () => void; onLeave?: 
             step={0.05}
             value={snd.sfxVol}
             disabled={!snd.sfx}
-            aria-label="Гучність ефектів"
+            aria-label={t('set.sfxVol')}
             onChange={(e) => setSound({ sfxVol: Number(e.target.value) })}
             onPointerUp={() => sfx.select()}
           />
@@ -42,7 +102,7 @@ export function Settings({ onClose, onLeave }: { onClose: () => void; onLeave?: 
         <div className="set-row">
           <button className={`toggle ${snd.music ? 'on' : ''}`} onClick={() => setSound({ music: !snd.music })} aria-pressed={snd.music}>
             <Icon name="music" />
-            Музика і камін
+            {t('set.music')}
           </button>
           <input
             type="range"
@@ -51,35 +111,30 @@ export function Settings({ onClose, onLeave }: { onClose: () => void; onLeave?: 
             step={0.05}
             value={snd.musicVol}
             disabled={!snd.music}
-            aria-label="Гучність музики"
+            aria-label={t('set.musicVol')}
             onChange={(e) => setSound({ musicVol: Number(e.target.value) })}
           />
         </div>
       </section>
 
       <section>
-        <h4>Стіл</h4>
-        <div className="tables">
-          {TABLES.map((t) => (
-            <button
-              key={t.id}
-              className={`table-pick ${table === t.id ? 'on' : ''}`}
-              onClick={() => {
-                sfx.select();
-                setTable(t.id);
-              }}
-            >
-              <i style={{ background: t.swatch }} />
-              {t.name}
-            </button>
-          ))}
-        </div>
-        <p className="muted small">Стіл кожен обирає для себе: суперник бачить свій.</p>
+        <h4>
+          {t('set.table')} <span className="look-count">{counts.table}</span>
+        </h4>
+        <LookPicker kind="table" label={t('set.table')} value={table} onPick={(id) => setTable(id as typeof table)} />
       </section>
 
       <section>
-        <h4>Швидкість битви</h4>
-        <div className="speed-pick" role="radiogroup" aria-label="Швидкість битви">
+        <h4>
+          {t('set.dice')} <span className="look-count">{counts.dice}</span>
+        </h4>
+        <LookPicker kind="dice" label={t('set.dice')} value={dice} onPick={(id) => setDice(id as typeof dice)} />
+        <p className="muted small">{t('set.looksNote')}</p>
+      </section>
+
+      <section>
+        <h4>{t('set.speed')}</h4>
+        <div className="speed-pick" role="radiogroup" aria-label={t('set.speed')}>
           {SPEEDS.map((v) => (
             <button
               key={v}
@@ -95,17 +150,17 @@ export function Settings({ onClose, onLeave }: { onClose: () => void; onLeave?: 
             </button>
           ))}
         </div>
-        <p className="muted small">Проти компʼютера прискорюється все. Між двома гравцями: лише анімації, і не більше 2x.</p>
+        <p className="muted small">{t('set.speedNote')}</p>
       </section>
 
       <div className="settings-foot">
         {onLeave && (
           <button className="btn ghost dark" onClick={onLeave}>
-            <Icon name="exit" className="btn-ico" /> Вийти в меню
+            <Icon name="exit" className="btn-ico" /> {t('set.leave')}
           </button>
         )}
         <button className="btn primary" onClick={onClose}>
-          Готово
+          {t('common.done')}
         </button>
       </div>
     </Modal>

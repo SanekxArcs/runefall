@@ -1,19 +1,87 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { POWER_IDS, MAX_HP } from './data';
-import { SAGA, freshProgress, recordResult, sanitize, trialFoe, currentTrial, sagaDone } from './campaign';
+import { newGame } from './engine';
+import { foeText } from '../i18n/game';
+import {
+  DAILY_FIGHTS,
+  DAILY_KEY,
+  DAILY_STRENGTHS,
+  SAGA,
+  STORAGE_KEY,
+  TRIALS_AFTER,
+  currentDaily,
+  currentTrial,
+  dailyFoe,
+  dailyFoes,
+  dailyStreak,
+  dailyWins,
+  dateKey,
+  dateSeed,
+  foeGameOptions,
+  freshDaily,
+  freshProgress,
+  loadDaily,
+  loadProgress,
+  recordAndSave,
+  recordDaily,
+  recordForfeitFor,
+  recordOutcome,
+  recordResult,
+  resetCampaignProgress,
+  sagaBeaten,
+  sagaDone,
+  sanitize,
+  sanitizeDaily,
+  saveDaily,
+  saveProgress,
+  shiftDateKey,
+  trialFoe,
+  trialFoeHp,
+  trialStrength,
+  trialsOpen,
+} from './campaign';
+
+// node has no localStorage: a tiny in-memory one
+const mem = new Map<string, string>();
+Object.assign(globalThis, {
+  localStorage: {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => void mem.set(k, String(v)),
+    removeItem: (k: string) => void mem.delete(k),
+    clear: () => mem.clear(),
+  },
+});
+beforeEach(() => mem.clear());
 
 describe('campaign', () => {
-  it('saga foes are valid and get stronger', () => {
+  it('saga foes are valid, the player always starts at full health', () => {
     expect(SAGA.length).toBeGreaterThanOrEqual(12);
     expect(SAGA.length).toBeLessThanOrEqual(15);
     expect(new Set(SAGA.map((f) => f.id)).size).toBe(SAGA.length);
     SAGA.forEach((f, i) => {
+      expect(f.index).toBe(i);
       expect(new Set(f.runes).size).toBe(3);
       for (const r of f.runes) expect(POWER_IDS).toContain(r);
       expect(f.profile.draft).toEqual(f.runes);
-      for (const h of f.hp) expect(h >= 1 && h <= MAX_HP).toBe(true);
-      if (i) expect(f.strength).toBeGreaterThanOrEqual(SAGA[i - 1].strength);
+      expect(f.hp[0]).toBe(MAX_HP);
+      expect(f.hp[1] >= 1 && f.hp[1] <= MAX_HP).toBe(true);
+      if (i) expect(f.hp[1]).toBeGreaterThanOrEqual(SAGA[i - 1].hp[1] - 1);
     });
+    // the ladder starts soft and ends with the hardest minds
+    expect(SAGA[0].strength).toBe(0);
+    expect(SAGA[SAGA.length - 1].id).toBe('hrimgar');
+    expect(Math.max(...SAGA.map((f) => f.strength))).toBeLessThanOrEqual(2);
+  });
+
+  it('foe setup goes into the game options', () => {
+    const g = newGame(['Я', 'Ворог'], foeGameOptions(SAGA[0]));
+    expect(g.players.map((p) => p.hp)).toEqual(SAGA[0].hp);
+    const rich = Array.from({ length: 200 }, (_, i) => trialFoe(i + 1, 7)).find((f) => f.tokens);
+    expect(rich).toBeDefined();
+    const r = newGame(['Я', 'Ворог'], foeGameOptions(rich!));
+    expect(r.players.map((p) => p.tokens)).toEqual(rich!.tokens);
+    expect(r.players[0].tokens).toBe(0);
+    expect(foeText(rich!).note).toBeTruthy();
   });
 
   it('a win unlocks the next foe, a loss does not', () => {
@@ -62,11 +130,73 @@ describe('campaign', () => {
         expect(new Set(f.runes).size).toBe(3);
         for (const r of f.runes) expect(POWER_IDS).toContain(r);
         for (const h of f.hp) expect(h >= 1 && h <= MAX_HP).toBe(true);
-        names.add(`${f.name}|${f.runes.join()}`);
+        names.add(`${foeText(f).name}|${f.runes.join()}`);
       }
     }
     expect(names.size).toBeGreaterThan(150);
     expect(trialFoe(9, 10).strength).toBeGreaterThan(trialFoe(9, 0).strength);
+  });
+
+  it('trial scaling stays in range and the player is never handicapped', () => {
+    for (let s = 0; s <= 40; s++) {
+      expect(trialStrength(s)).toBeGreaterThanOrEqual(0.9);
+      expect(trialStrength(s)).toBeLessThanOrEqual(2);
+      expect(trialFoeHp(s)).toBeGreaterThanOrEqual(12);
+      expect(trialFoeHp(s)).toBeLessThanOrEqual(14);
+      expect(trialFoe(3, s).hp[0]).toBe(MAX_HP);
+    }
+    expect(trialStrength(100)).toBe(2);
+    // edges: ~1 in 4 foes brings a purse, the big one only from streak 6
+    const early = Array.from({ length: 400 }, (_, i) => trialFoe(i + 1, 0));
+    const withPurse = early.filter((f) => f.tokens).length;
+    expect(withPurse).toBeGreaterThan(50);
+    expect(withPurse).toBeLessThan(150);
+    expect(early.every((f) => !f.tokens || f.tokens[1] === 2)).toBe(true);
+    expect(Array.from({ length: 400 }, (_, i) => trialFoe(i + 1, 8)).some((f) => f.tokens?.[1] === 4)).toBe(true);
+    expect(new Set(early.map((f) => foeText(f).blurb)).size).toBeGreaterThanOrEqual(20);
+  });
+
+  it('trials open after the 6th saga foe', () => {
+    const p = freshProgress();
+    expect(trialsOpen(p)).toBe(false);
+    const five = SAGA.slice(0, TRIALS_AFTER).reduce((q, f) => recordResult(q, f, true), p);
+    expect(trialsOpen(five)).toBe(false);
+    expect(trialsOpen(recordResult(five, SAGA[TRIALS_AFTER], true))).toBe(true);
+    expect(sagaBeaten(five)).toBe(TRIALS_AFTER);
+  });
+
+  it('migrates saves made before the ladder was reordered', () => {
+    // an old save: unlocked pointed past foes that now sit elsewhere on the ladder
+    const ids = SAGA.map((f) => f.id);
+    const s = sanitize({ unlocked: 3, wins: { [ids[0]]: 1, [ids[1]]: 1, [ids[2]]: 1, [ids[8]]: 2 }, streak: 0, bestStreak: 0, trialSeed: 7 });
+    // a foe already beaten never locks again
+    expect(s.unlocked).toBe(9);
+    expect(sanitize({ unlocked: 2, wins: {} }).unlocked).toBe(2);
+    expect(sanitize({ unlocked: 0, wins: { [ids[SAGA.length - 1]]: 1 } }).unlocked).toBe(SAGA.length - 1);
+    expect(sanitize({ streak: 5, bestStreak: 2 }).bestStreak).toBe(5);
+  });
+
+  it('records with before/after, forfeits as a loss, and resets', () => {
+    let p = { ...freshProgress(), trialSeed: 42 };
+    p = recordResult(recordResult(p, currentTrial(p), true), currentTrial(recordResult(p, currentTrial(p), true)), true);
+    saveProgress(p);
+    expect(loadProgress().streak).toBe(2);
+    const won = recordOutcome(currentTrial(p), true);
+    expect(won.before.streak).toBe(2);
+    expect(won.after.streak).toBe(3);
+    expect(won.after.bestStreak).toBe(3);
+    const left = recordForfeitFor(currentTrial(won.after));
+    expect(left.before.streak).toBe(3);
+    expect(left.after.streak).toBe(0);
+    expect(left.after.bestStreak).toBe(3);
+    expect(loadProgress().streak).toBe(0);
+    // a saga forfeit changes nothing but is harmless
+    expect(recordForfeitFor(SAGA[0]).after.unlocked).toBe(0);
+    expect(recordAndSave(SAGA[0], true).unlocked).toBe(1);
+    expect(mem.has(STORAGE_KEY)).toBe(true);
+    resetCampaignProgress();
+    expect(mem.has(STORAGE_KEY)).toBe(false);
+    expect(loadProgress().unlocked).toBe(0);
   });
 
   it('sanitizes stored progress', () => {
@@ -77,5 +207,132 @@ describe('campaign', () => {
     expect(s.streak).toBe(0);
     expect(s.bestStreak).toBe(4);
     expect(s.trialSeed).toBeGreaterThan(0);
+  });
+
+  it('every foe has a battle line', () => {
+    for (const f of SAGA) expect(foeText(f).taunt.length).toBeGreaterThan(5);
+    expect(foeText(trialFoe(5, 2)).taunt).toBeTruthy();
+    expect(foeText(dailyFoe('2026-01-01', 0)).taunt).toBeTruthy();
+  });
+});
+
+describe('daily challenge', () => {
+  it('date keys are local YYYY-MM-DD and shift across months and years', () => {
+    expect(dateKey(new Date(2026, 0, 5, 23, 59))).toBe('2026-01-05');
+    expect(dateKey(new Date(2026, 11, 31, 0, 1))).toBe('2026-12-31');
+    expect(shiftDateKey('2026-03-01', -1)).toBe('2026-02-28');
+    expect(shiftDateKey('2024-03-01', -1)).toBe('2024-02-29');
+    expect(shiftDateKey('2026-12-31', 1)).toBe('2027-01-01');
+    expect(shiftDateKey('2027-01-01', -1)).toBe('2026-12-31');
+  });
+
+  it('the same date gives the same three foes everywhere, other dates differ', () => {
+    const key = '2026-12-09';
+    expect(dateSeed(key)).toBe(dateSeed(key));
+    expect(dateSeed(key)).toBeGreaterThan(0);
+    expect(dailyFoes(key)).toEqual(dailyFoes(key));
+    const foes = dailyFoes(key);
+    expect(foes).toHaveLength(DAILY_FIGHTS);
+    foes.forEach((f, i) => {
+      expect(f.kind).toBe('daily');
+      expect(f.day).toBe(key);
+      expect(f.index).toBe(i);
+      expect(f.strength).toBe(DAILY_STRENGTHS[i]);
+      expect(f.hp[0]).toBe(MAX_HP);
+      expect(f.tokens).toBeUndefined();
+      expect(new Set(f.runes).size).toBe(3);
+    });
+    expect(new Set(foes.map((f) => f.id)).size).toBe(3);
+    // a month of days: seeds and line-ups vary
+    const days = Array.from({ length: 30 }, (_, i) => shiftDateKey('2026-12-01', i));
+    expect(new Set(days.map(dateSeed)).size).toBe(30);
+    expect(new Set(days.map((d) => foeText(dailyFoe(d, 0)).name + dailyFoe(d, 0).runes.join())).size).toBeGreaterThan(20);
+  });
+
+  it('slots are fought once, in order, and only on their day', () => {
+    const day = '2026-12-09';
+    let p = freshDaily(day);
+    expect(currentDaily(p)?.id).toBe(dailyFoe(day, 0).id);
+    // out of order or another day: nothing changes
+    expect(recordDaily(p, dailyFoe(day, 1), true)).toBe(p);
+    expect(recordDaily(p, dailyFoe('2026-12-08', 0), true)).toBe(p);
+    expect(recordDaily(p, SAGA[0], true)).toBe(p);
+    p = recordDaily(p, dailyFoe(day, 0), false);
+    p = recordDaily(p, dailyFoe(day, 1), true);
+    // the same slot again does not count twice
+    expect(recordDaily(p, dailyFoe(day, 1), true)).toBe(p);
+    p = recordDaily(p, dailyFoe(day, 2), true);
+    expect(p.results).toEqual([false, true, true]);
+    expect(dailyWins(p)).toBe(2);
+    expect(currentDaily(p)).toBeNull();
+    // two wins on one day are one day of the streak
+    expect(p.streak).toBe(1);
+  });
+
+  it('the streak counts consecutive days with at least one win', () => {
+    const win = (q: ReturnType<typeof freshDaily>, day: string) => recordDaily(sanitizeDaily(q, day), dailyFoe(day, 0), true);
+    const lose = (q: ReturnType<typeof freshDaily>, day: string) =>
+      recordDaily(sanitizeDaily(q, day), dailyFoe(day, 0), false);
+    let p = freshDaily('2026-12-01');
+    p = win(p, '2026-12-01');
+    p = win(p, '2026-12-02');
+    p = win(p, '2026-12-03');
+    expect(p.streak).toBe(3);
+    expect(dailyStreak(p, '2026-12-03')).toBe(3);
+    // still alive the next day until it is played
+    expect(dailyStreak(p, '2026-12-04')).toBe(3);
+    // a day with only a loss does not extend it, a skipped day breaks it
+    p = lose(p, '2026-12-04');
+    expect(p.streak).toBe(3);
+    expect(dailyStreak(p, '2026-12-05')).toBe(0);
+    p = win(p, '2026-12-05');
+    expect(p.streak).toBe(1);
+    expect(p.bestStreak).toBe(3);
+    // across a month boundary
+    let q = win(freshDaily('2026-11-30'), '2026-11-30');
+    q = win(q, '2026-12-01');
+    expect(q.streak).toBe(2);
+  });
+
+  it('a new day starts with no fights but keeps the streak; bad data is cleaned', () => {
+    const p = { ...freshDaily('2026-12-08'), results: [true, false], streak: 4, bestStreak: 6, lastWin: '2026-12-08' };
+    const next = sanitizeDaily(JSON.parse(JSON.stringify(p)), '2026-12-09');
+    expect(next.date).toBe('2026-12-09');
+    expect(next.results).toEqual([]);
+    expect(next.streak).toBe(4);
+    expect(next.bestStreak).toBe(6);
+    expect(sanitizeDaily({ date: '2026-12-09', results: [1, true, 'x', true, true], streak: -2, lastWin: 'nope' }, '2026-12-09')).toEqual({
+      date: '2026-12-09',
+      results: [false, true, false],
+      streak: 0,
+      bestStreak: 0,
+      lastWin: '',
+    });
+    expect(sanitizeDaily(null, '2026-12-09')).toEqual(freshDaily('2026-12-09'));
+  });
+
+  it('records through recordOutcome, forfeits use up the slot, a fight across midnight counts', () => {
+    const day = '2026-12-09';
+    const won = recordOutcome(dailyFoe(day, 0), true, day);
+    expect(won.daily?.after.results).toEqual([true]);
+    // the saga and trials are untouched
+    expect(won.after).toEqual(won.before);
+    const left = recordForfeitFor(dailyFoe(day, 1), day);
+    expect(left.daily?.after.results).toEqual([true, false]);
+    expect(loadDaily(day).results).toEqual([true, false]);
+    expect(mem.has(DAILY_KEY)).toBe(true);
+    // the last fight started before midnight and ended after it: booked on its own day
+    const late = recordOutcome(dailyFoe(day, 2), true, shiftDateKey(day, 1));
+    expect(late.daily?.after.date).toBe(day);
+    expect(late.daily?.after.results).toEqual([true, false, true]);
+    // next day: fresh slots, streak alive
+    const tomorrow = loadDaily(shiftDateKey(day, 1));
+    expect(tomorrow.results).toEqual([]);
+    expect(dailyStreak(tomorrow, tomorrow.date)).toBe(1);
+    // once a newer day is on record, an old foe changes nothing
+    saveDaily(recordDaily(tomorrow, dailyFoe(tomorrow.date, 0), true));
+    const stale = recordOutcome(dailyFoe(day, 0), true, tomorrow.date);
+    expect(stale.daily?.after).toBe(stale.daily?.before);
+    expect(loadDaily(tomorrow.date).streak).toBe(2);
   });
 });

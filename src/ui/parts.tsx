@@ -1,5 +1,7 @@
 import { POWERS, PowerId, isPreCombat } from '../engine/data';
 import { TokenGlyph } from './icons';
+import { t } from '../i18n';
+import { powerLevel, powerName, powerText } from '../i18n/game';
 
 interface CardProps {
   id: PowerId;
@@ -24,6 +26,8 @@ interface CardProps {
  */
 export function FavorCard(p: CardProps) {
   const def = POWERS[p.id];
+  // tokens still missing for the cheapest level (picker only: `affordable` is the projected purse)
+  const short = p.affordable !== undefined ? Math.max(0, def.costs[0] - p.affordable) : 0;
   const body = (
     <>
       <div className="card-head">
@@ -33,23 +37,29 @@ export function FavorCard(p: CardProps) {
         <h4>
           {p.onClick ? (
             <button type="button" className="card-main" aria-pressed={!!p.selected}>
-              {def.name}
+              {powerName(p.id)}
             </button>
           ) : (
-            def.name
+            powerName(p.id)
           )}
         </h4>
+        {short > 0 && (
+          <span className="card-short">
+            {t('card.short', { n: short })}
+            <TokenGlyph />
+          </span>
+        )}
       </div>
-      <p className="card-text">{def.text}</p>
+      <p className="card-text">{powerText(p.id)}</p>
       <div className="card-prio">
-        <span>Пріоритет: {def.priority}</span>
-        <small>{isPreCombat(p.id) ? 'до бою' : 'після бою'}</small>
+        <span>{t('card.priority', { n: def.priority })}</span>
+        <small>{isPreCombat(p.id) ? t('card.pre') : t('card.post')}</small>
       </div>
     </>
   );
   return (
     <div
-      className={`card ${p.selected ? 'selected' : ''} ${p.onClick ? 'clickable' : ''} ${p.compact ? 'compact' : ''} ${p.dense ? 'dense' : ''} ${p.dim ? 'dim' : ''}`}
+      className={`card ${p.selected ? 'selected' : ''} ${p.onClick ? 'clickable' : ''} ${p.compact ? 'compact' : ''} ${p.dense ? 'dense' : ''} ${p.dim ? 'dim' : ''} ${short > 0 ? 'short' : ''}`}
       style={{ ['--hue' as string]: def.hue }}
       onClick={p.onClick}
     >
@@ -86,7 +96,7 @@ export function FavorCard(p: CardProps) {
                 {c}
                 <TokenGlyph />
               </span>
-              <span className="eff">{def.level(def.values[i])}</span>
+              <span className="eff">{powerLevel(p.id, def.values[i])}</span>
             </Tag>
           );
         })}

@@ -75,9 +75,14 @@ export type ResolveEvent = Snap &
         text: string;
         /** Dice banned on the opponent's side. */
         targets?: number[];
+        /** Thief: how many levels the opponent's rune will lose (0 = they called nothing). */
         amount?: number;
         sacrificed?: number;
         face?: FaceKind;
+        /** The level the player picked, when a thief lowered it (`level` is what actually fired). */
+        from?: number;
+        /** A thief cut the rune below level 1: it did not fire and cost nothing (`ok` is false). */
+        cancelled?: boolean;
       }
     | {
         t: 'clash';
@@ -147,12 +152,17 @@ const newPlayer = (name: string): PlayerState => ({
 export interface GameOptions {
   /** Starting health per seat (1..MAX_HP); healing still caps at MAX_HP. */
   hp?: [number, number];
+  /** Starting tokens per seat (0..20). */
+  tokens?: [number, number];
 }
 
 export function newGame(names: [string, string], opts: GameOptions = {}): GameState {
   const players: [PlayerState, PlayerState] = [newPlayer(names[0]), newPlayer(names[1])];
   opts.hp?.forEach((h, i) => {
-    if (Number.isInteger(h) && h >= 1 && h <= MAX_HP) players[i].hp = h;
+    if (i < 2 && Number.isInteger(h) && h >= 1 && h <= MAX_HP) players[i].hp = h;
+  });
+  opts.tokens?.forEach((t, i) => {
+    if (i < 2 && Number.isInteger(t) && t >= 0 && t <= 20) players[i].tokens = t;
   });
   return {
     opts,
@@ -496,43 +506,52 @@ export function resolveRound(s: GameState) {
         return (pa === 'thief' ? 0 : 1) - (pb === 'thief' ? 0 : 1);
       });
 
-  const pay = (p: Seat): { v: number; cost: number; pick: Pick } | null => {
+  /** Levels a thief takes off each seat's rune, applied when that rune is paid. */
+  const cuts: [number, number] = [0, 0];
+
+  const pay = (p: Seat): { v: number; cost: number; pick: Pick; from?: number } | null => {
     const pick = picks[p];
     if (!pick) return null;
     const def = POWERS[pick.power];
-    const cost = def.costs[pick.level];
-    if (s.players[p].tokens < cost) {
-      push({ t: 'power', p, power: pick.power, level: pick.level, ok: false, cost, text: `${def.name}: not enough tokens` });
+    // affordability is judged on the original pick, at the moment it is paid:
+    // a thief never turns a pick the player couldn't pay for into one they can
+    const full = def.costs[pick.level];
+    if (s.players[p].tokens < full) {
+      push({ t: 'power', p, power: pick.power, level: pick.level, ok: false, cost: full, text: `${pick.power}: not enough tokens` });
       return null;
     }
+    const level = pick.level - cuts[p];
+    if (level < 0) {
+      push({ t: 'power', p, power: pick.power, level: pick.level, ok: false, cost: 0, cancelled: true, text: `${pick.power}: cancelled by thief` });
+      return null;
+    }
+    const cost = def.costs[level];
     s.players[p].tokens -= cost;
     const o = other(p);
     if (mods[o].vengeance) {
       const h = heal(o, cost * mods[o].vengeance);
       if (h) push({ t: 'effect', p: o, power: 'vengeance', kind: 'heal', amount: h });
     }
-    return { v: def.values[pick.level], cost, pick };
+    const paid: Pick = { ...pick, level: level as Pick['level'] };
+    return { v: def.values[level], cost, pick: paid, ...(cuts[p] ? { from: pick.level } : {}) };
   };
 
   const applyPower = (p: Seat) => {
     const paid = pay(p);
     if (!paid) return;
-    const { v, cost, pick } = paid;
+    const { v, cost, pick, from } = paid;
     const o = other(p);
     const m = mods[p];
-    const base = { t: 'power' as const, p, power: pick.power, level: pick.level, ok: true, cost };
+    const base = { t: 'power' as const, p, power: pick.power, level: pick.level, ok: true, cost, ...(from !== undefined ? { from } : {}) };
     switch (pick.power) {
       case 'thief': {
-        const op = picks[o];
-        if (!op) {
+        // the cut lands when the opponent pays for their rune (now, or after combat)
+        if (!picks[o]) {
           push({ ...base, amount: 0, text: 'nothing to steal' });
           break;
         }
-        // thief never turns a pick the opponent couldn't pay for into one they can
-        const couldPay = s.players[o].tokens >= POWERS[op.power].costs[op.level];
-        const lvl = couldPay ? op.level - v : -1;
-        picks[o] = lvl < 0 ? null : { ...op, level: lvl as 0 | 1 | 2 };
-        push({ ...base, amount: lvl < 0 ? -1 : lvl + 1, text: lvl < 0 ? 'cancelled' : `level ${lvl + 1}` });
+        cuts[o] += v;
+        push({ ...base, amount: v, text: `cut ${v}` });
         break;
       }
       case 'vengeance':

@@ -31,3 +31,23 @@ export function TokenGlyph() {
     </svg>
   );
 }
+
+/** Padlock, filled with currentColor (closed Saga steps). */
+export function LockIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden className={className}>
+      <path d="M8 10V7.5a4 4 0 0 1 8 0V10" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
+      <rect x="4.5" y="10" width="15" height="11" rx="2.5" fill="currentColor" />
+      <path d="M12 13.6v3.6" stroke="#1a0f07" strokeWidth="2.2" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+/** Five-pointed star, filled with currentColor (achievement medal). */
+export function StarIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden className={className}>
+      <path d="M12 2.6l2.8 6.1 6.6.7-4.9 4.5 1.4 6.6L12 17.2l-5.9 3.3 1.4-6.6-4.9-4.5 6.6-.7z" fill="currentColor" />
+    </svg>
+  );
+}

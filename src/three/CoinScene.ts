@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { sfx } from '../ui/sound';
 import { getTable } from '../ui/prefs';
-import { coinEdgeTexture, coinFaceTextures, disposeTree, tableSurface } from './textures';
+import { applySurface, coinEdgeTexture, coinFaceTextures, disposeTree, tableSurface } from './textures';
 import { isSmallScreen } from './Scene3D';
 
 // The coin toss that decides who goes first: a silver penny flicked into the air,
@@ -52,11 +52,9 @@ export class CoinScene {
     this.scene.background = new THREE.Color('#0b0806');
     this.scene.fog = new THREE.Fog('#0b0806', 10, 22);
 
-    const surf = tableSurface(getTable());
-    const cloth = new THREE.Mesh(
-      new THREE.PlaneGeometry(30, 30),
-      new THREE.MeshStandardMaterial({ map: surf.map, bumpMap: surf.bump ?? null, bumpScale: surf.bumpScale ?? 1, roughness: surf.roughness, color: surf.color }),
-    );
+    const clothMat = new THREE.MeshStandardMaterial();
+    applySurface(clothMat, tableSurface(getTable()));
+    const cloth = new THREE.Mesh(new THREE.PlaneGeometry(30, 30), clothMat);
     cloth.rotation.x = -Math.PI / 2;
     cloth.receiveShadow = true;
     this.scene.add(cloth);

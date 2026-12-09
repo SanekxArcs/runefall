@@ -1,54 +1,63 @@
-import { useEffect, useId, useState } from 'react';
+import { onCosmeticUnlock } from './cosmetics';
+import { useEffect, useId, useRef, useState } from 'react';
+import { SAGA, resetCampaignProgress, sagaBeaten, sanitize } from '../engine/campaign';
 import { POWERS } from '../engine/data';
 import { ACHIEVEMENTS, AchievementDef, loadUnlocked, onUnlock } from './achievements';
+import { StarIcon } from './icons';
 import { Modal } from './Modal';
-import { GameRecord, Stats, favouriteRunes, loadStats, resetStats, totalGames, totalLosses, totalWins } from './stats';
+import { ImportError, ProgressPayload, QR_MAX, applyProgress, collectKeys, importLink, packProgress, unpackProgress } from './progressIO';
+import { QrCode } from './Qr';
+import { ShareSummaryButton } from './ShareCardButton';
+import { GameRecord, Stats, favouriteRunes, loadStats, parseStats, resetStats, totalGames, totalLosses, totalWins } from './stats';
 import '../progress.css';
+import { Key, dateLocale } from '../i18n';
+import { rich, t } from '../i18n/react';
+import { powerName } from '../i18n/game';
 
-const MODE_LABEL: Record<GameRecord['mode'], string> = {
-  hotseat: 'Удвох',
-  bot: 'Бот',
-  campaign: 'Сага',
-  online: 'Мережа',
+const MODE_LABEL: Record<GameRecord['mode'], Key> = {
+  hotseat: 'mode.hotseat',
+  bot: 'mode.bot',
+  campaign: 'mode.campaign',
+  online: 'mode.online',
 };
-const LEVEL_LABEL = { easy: 'легкий', normal: 'звичайний', hard: 'важкий' } as const;
-const RESULT_LABEL: Record<GameRecord['result'], string> = {
-  win: 'Перемога',
-  loss: 'Поразка',
-  draw: 'Нічия',
-  hotseat: 'Удвох',
+const LEVEL_LABEL = { easy: 'lvl.easy', normal: 'lvl.normal', hard: 'lvl.hard' } as const;
+const RESULT_LABEL: Record<GameRecord['result'], Key> = {
+  win: 'res.win',
+  loss: 'res.loss',
+  draw: 'res.draw',
+  hotseat: 'mode.hotseat',
 };
 
 const fmtDate = (iso: string) => {
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString('uk-UA', { day: 'numeric', month: 'short', year: 'numeric' });
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString(dateLocale(), { day: 'numeric', month: 'short', year: 'numeric' });
 };
 const fmtShort = (iso: string) => {
   const d = new Date(iso);
   return Number.isNaN(d.getTime())
     ? ''
-    : d.toLocaleString('uk-UA', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    : d.toLocaleString(dateLocale(), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 };
 
 function Summary({ s }: { s: Stats }) {
   const w = totalWins(s);
   const l = totalLosses(s);
   const tiles: [string, string | number][] = [
-    ['Перемоги', w],
-    ['Поразки', l],
-    ['Відсоток перемог', w + l ? `${Math.round((w / (w + l)) * 100)}%` : '–'],
-    ['Серія зараз', s.streak],
-    ['Найкраща серія', s.bestStreak],
-    ['Усього двобоїв', totalGames(s)],
-    ['Раундів зіграно', s.rounds],
-    ['Ігор удвох', s.hotseat.games],
+    [t('pg.wins'), w],
+    [t('pg.losses'), l],
+    [t('pg.winRate'), w + l ? `${Math.round((w / (w + l)) * 100)}%` : '–'],
+    [t('pg.streak'), s.streak],
+    [t('pg.best'), s.bestStreak],
+    [t('pg.total'), totalGames(s)],
+    [t('pg.rounds'), s.rounds],
+    [t('pg.hotseatGames'), s.hotseat.games],
   ];
   const rows: [string, { games: number; wins: number; losses: number }][] = [
-    ['Бот: легкий', s.bot.easy],
-    ['Бот: звичайний', s.bot.normal],
-    ['Бот: важкий', s.bot.hard],
-    ['Сага', s.campaign],
-    ['Мережа', s.online],
+    [t('pg.botLevel', { l: t('lvl.easy') }), s.bot.easy],
+    [t('pg.botLevel', { l: t('lvl.normal') }), s.bot.normal],
+    [t('pg.botLevel', { l: t('lvl.hard') }), s.bot.hard],
+    [t('mode.campaign'), s.campaign],
+    [t('mode.online'), s.online],
   ];
   const fav = favouriteRunes(s);
   return (
@@ -64,10 +73,10 @@ function Summary({ s }: { s: Stats }) {
       <table className="pg-table">
         <thead>
           <tr>
-            <th scope="col">Режим</th>
-            <th scope="col">Ігор</th>
-            <th scope="col">Перемог</th>
-            <th scope="col">Поразок</th>
+            <th scope="col">{t('pg.mode')}</th>
+            <th scope="col">{t('pg.games')}</th>
+            <th scope="col">{t('pg.wonCol')}</th>
+            <th scope="col">{t('pg.lostCol')}</th>
           </tr>
         </thead>
         <tbody>
@@ -81,7 +90,7 @@ function Summary({ s }: { s: Stats }) {
           ))}
         </tbody>
       </table>
-      <h3>Улюблені руни</h3>
+      <h3>{t('pg.favRunes')}</h3>
       {fav.length ? (
         <ul className="pg-runes">
           {fav.map((r) => (
@@ -90,33 +99,34 @@ function Summary({ s }: { s: Stats }) {
                 {POWERS[r.id]?.rune ?? '?'}
               </span>
               <span>
-                <b>{POWERS[r.id]?.name ?? r.id}</b>
-                <small>
-                  обрано {r.drafted} · закликано {r.cast}
-                </small>
+                <b>{POWERS[r.id] ? powerName(r.id) : r.id}</b>
+                <small>{t('pg.runeUse', { d: r.drafted, c: r.cast })}</small>
               </span>
             </li>
           ))}
         </ul>
       ) : (
-        <p className="muted">Ще жодної руни. Зіграй двобій!</p>
+        <p className="muted">{t('pg.noRunes')}</p>
       )}
-      <h3>Останні двобої</h3>
+      <h3>{t('pg.recent')}</h3>
       {s.recent.length ? (
         <ol className="pg-recent">
           {s.recent.map((g, i) => (
             <li key={i} className={`pg-${g.result}`}>
-              <span className="pg-res">{g.result === 'hotseat' ? (g.winner ? `Переміг ${g.winner}` : 'Удвох') : RESULT_LABEL[g.result]}</span>
+              <span className="pg-res">
+                {g.result === 'hotseat' ? (g.winner ? t('pg.wonBy', { name: g.winner }) : t('mode.hotseat')) : RESULT_LABEL[g.result] ? t(RESULT_LABEL[g.result]) : g.result}
+              </span>
               <span className="pg-meta">
-                {MODE_LABEL[g.mode] ?? g.mode}
-                {g.level ? ` (${LEVEL_LABEL[g.level]})` : ''} · проти {g.opponent} · {g.rounds} р. · {g.hp?.[0] ?? 0}:{g.hp?.[1] ?? 0}
+                {MODE_LABEL[g.mode] ? t(MODE_LABEL[g.mode]) : g.mode}
+                {g.level && LEVEL_LABEL[g.level] ? ` (${t(LEVEL_LABEL[g.level])})` : ''}
+                {t('pg.meta', { o: g.opponent, r: g.rounds, a: g.hp?.[0] ?? 0, b: g.hp?.[1] ?? 0 })}
               </span>
               <time dateTime={g.date}>{fmtShort(g.date)}</time>
             </li>
           ))}
         </ol>
       ) : (
-        <p className="muted">Тут зʼявляться твої останні 20 двобоїв.</p>
+        <p className="muted">{t('pg.noRecent')}</p>
       )}
     </>
   );
@@ -126,21 +136,25 @@ export function Progress({ onClose }: { onClose: () => void }) {
   const titleId = useId();
   const [stats, setStats] = useState(loadStats);
   const [unlocked, setUnlocked] = useState(loadUnlocked);
-  const [confirm, setConfirm] = useState(false);
+  const [confirm, setConfirm] = useState<'stats' | 'saga' | null>(null);
+  const [sagaReset, setSagaReset] = useState(false);
+  /** Bumped on a reset so the pre-drawn share card is drawn again. */
+  const [ver, setVer] = useState(0);
   useEffect(() => onUnlock(() => setUnlocked(loadUnlocked())), []);
   const got = ACHIEVEMENTS.filter((a) => unlocked[a.id]).length;
   return (
     <Modal onClose={onClose} labelledBy={titleId} cardClassName="modal-card progress">
-      <button className="close" onClick={onClose} aria-label="Закрити">
+      <button className="close" onClick={onClose} aria-label={t('common.close')}>
         ×
       </button>
-      <h2 id={titleId}>Досягнення і статистика</h2>
+      <h2 id={titleId}>{t('menu.progress')}</h2>
       <Summary s={stats} />
+      <div className="share-btns pg-share">
+        <ShareSummaryButton key={ver} />
+      </div>
       <h3>
-        Досягнення{' '}
-        <span className="pg-count">
-          {got} з {ACHIEVEMENTS.length}
-        </span>
+        {t('pg.ach')}{' '}
+        <span className="pg-count">{t('pg.count', { a: got, b: ACHIEVEMENTS.length })}</span>
       </h3>
       <ul className="pg-ach">
         {ACHIEVEMENTS.map((a) => {
@@ -153,46 +167,344 @@ export function Progress({ onClose }: { onClose: () => void }) {
               <span className="pg-ach-text">
                 <b>{a.name}</b>
                 <small>{a.text}</small>
-                {at ? <small className="pg-date">Здобуто {fmtDate(at)}</small> : <span className="sr-only">Ще не здобуто</span>}
+                {at ? <small className="pg-date">{t('pg.earned', { date: fmtDate(at) })}</small> : <span className="sr-only">{t('pg.notEarned')}</span>}
               </span>
             </li>
           );
         })}
       </ul>
+      <Transfer />
       <div className="pg-reset">
-        {confirm ? (
+        {confirm === 'stats' ? (
           <>
-            <p>Стерти всю статистику на цьому пристрої? Досягнення залишаться.</p>
+            <p>{t('pg.resetStatsQ')}</p>
             <div className="share-btns">
               <button
                 className="btn small primary"
                 onClick={() => {
                   resetStats();
                   setStats(loadStats());
-                  setConfirm(false);
+                  setConfirm(null);
+                  setVer((v) => v + 1);
                 }}
               >
-                Так, скинути
+                {t('pg.yesReset')}
               </button>
-              <button className="btn small ghost" autoFocus onClick={() => setConfirm(false)}>
-                Скасувати
+              <button className="btn small ghost" autoFocus onClick={() => setConfirm(null)}>
+                {t('common.cancel')}
+              </button>
+            </div>
+          </>
+        ) : confirm === 'saga' ? (
+          <>
+            <p>{t('pg.resetSagaQ')}</p>
+            <div className="share-btns">
+              <button
+                className="btn small primary"
+                onClick={() => {
+                  resetCampaignProgress();
+                  setConfirm(null);
+                  setSagaReset(true);
+                  setVer((v) => v + 1);
+                }}
+              >
+                {t('pg.yesResetSaga')}
+              </button>
+              <button className="btn small ghost" autoFocus onClick={() => setConfirm(null)}>
+                {t('common.cancel')}
               </button>
             </div>
           </>
         ) : (
-          <button className="btn small ghost" onClick={() => setConfirm(true)}>
-            Скинути статистику
-          </button>
+          <div className="share-btns">
+            <button className="btn small ghost" onClick={() => setConfirm('stats')}>
+              {t('pg.resetStats')}
+            </button>
+            <button className="btn small ghost" onClick={() => setConfirm('saga')}>
+              {t('pg.resetSaga')}
+            </button>
+          </div>
+        )}
+        {sagaReset && !confirm && (
+          <p className="pg-done" role="status">
+            {t('pg.sagaWasReset')}
+          </p>
         )}
       </div>
     </Modal>
   );
 }
 
+// ---------- moving progress between devices ----------
+
+/** A few headline numbers of an import, so the player sees what they are about to load. */
+function payloadSummary(p: ProgressPayload): string {
+  const parts: string[] = [];
+  const s = p.data['rf-stats'];
+  if (s) parts.push(t('io.sumWins', { n: totalWins(parseStats(s)) }));
+  try {
+    const c = p.data['rf-campaign'];
+    if (c) parts.push(t('io.sumSaga', { a: sagaBeaten(sanitize(JSON.parse(c))), b: SAGA.length }));
+  } catch {
+    /* unreadable campaign: it will be sanitized on load */
+  }
+  try {
+    const a = p.data['rf-achievements'];
+    if (a) parts.push(t('io.sumAch', { n: Object.keys(JSON.parse(a) as object).length }));
+  } catch {
+    /* ditto */
+  }
+  const d = new Date(p.at);
+  const when = Number.isNaN(d.getTime())
+    ? ''
+    : t('io.saved', { date: d.toLocaleDateString(dateLocale(), { day: 'numeric', month: 'short', year: 'numeric' }) });
+  return when + (parts.length ? parts.join(' · ') : t('io.settingsOnly'));
+}
+
+/** Writes the import and restarts the app without the ?import= in the address. */
+function applyAndReload(p: ProgressPayload): boolean {
+  if (!applyProgress(p)) return false;
+  location.replace(location.pathname);
+  return true;
+}
+
+/** "Replace your progress?" step shared by the Progress screen and the import link. */
+function ImportConfirm({ payload, onCancel }: { payload: ProgressPayload; onCancel: () => void }) {
+  const [failed, setFailed] = useState(false);
+  return (
+    <div className="pg-io-confirm" role="alert">
+      <p>{rich('io.replaceWarn')}</p>
+      <p className="muted">{payloadSummary(payload)}</p>
+      {failed && <p className="pg-io-error">{t('io.writeFail')}</p>}
+      <div className="share-btns">
+        <button className="btn small primary" onClick={() => setFailed(!applyAndReload(payload))}>
+          {t('io.yesReplace')}
+        </button>
+        <button className="btn small ghost" autoFocus onClick={onCancel}>
+          {t('common.cancel')}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+async function copyText(text: string, field: HTMLTextAreaElement | null): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    if (!field) return false;
+    field.focus();
+    field.select();
+    try {
+      return document.execCommand('copy');
+    } catch {
+      return false;
+    }
+  }
+}
+
+function Transfer() {
+  const [tab, setTab] = useState<'export' | 'import' | null>(null);
+  const [code, setCode] = useState('');
+  const [copied, setCopied] = useState('');
+  const [input, setInput] = useState('');
+  const [error, setError] = useState('');
+  const [payload, setPayload] = useState<ProgressPayload | null>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const inputId = useId();
+
+  const openExport = async () => {
+    setTab('export');
+    setCopied('');
+    setCode(await packProgress(collectKeys()));
+  };
+  const link = code ? importLink(code) : '';
+  const canShare = typeof navigator !== 'undefined' && !!navigator.share;
+
+  return (
+    <section className="pg-io" aria-labelledby={`${inputId}-h`}>
+      <h3 id={`${inputId}-h`}>{t('io.title')}</h3>
+      <p className="muted">{t('io.intro')}</p>
+      <div className="share-btns">
+        <button className={`btn small ${tab === 'export' ? 'primary' : ''}`} aria-pressed={tab === 'export'} onClick={() => void openExport()}>
+          {t('io.export')}
+        </button>
+        <button
+          className={`btn small ${tab === 'import' ? 'primary' : ''}`}
+          aria-pressed={tab === 'import'}
+          onClick={() => {
+            setTab('import');
+            setError('');
+            setPayload(null);
+          }}
+        >
+          {t('io.import')}
+        </button>
+      </div>
+
+      {tab === 'export' && (
+        <div className="pg-io-panel">
+          {!code ? (
+            <p className="muted">{t('io.packing')}</p>
+          ) : (
+            <>
+              <label className="pg-io-label" htmlFor={`${inputId}-out`}>
+                {t('io.yourCode', { n: code.length })}
+              </label>
+              <textarea id={`${inputId}-out`} ref={field} className="pg-io-code" readOnly value={code} rows={4} onFocus={(e) => e.currentTarget.select()} />
+              <div className="share-btns">
+                <button
+                  className="btn small"
+                  onClick={async () => setCopied((await copyText(code, field.current)) ? t('io.copiedCode') : t('io.copyManual'))}
+                >
+                  {t('io.copy')}
+                </button>
+                {canShare && (
+                  <button
+                    className="btn small"
+                    onClick={() => void navigator.share({ title: t('io.shareTitle'), text: t('io.shareText'), url: link }).catch(() => undefined)}
+                  >
+                    {t('io.sendLink')}
+                  </button>
+                )}
+              </div>
+              {copied && (
+                <p className="pg-done" role="status">
+                  {copied}
+                </p>
+              )}
+              {link.length <= QR_MAX ? (
+                <div className="pg-io-qr">
+                  <QrCode text={link} />
+                  <p className="muted">{t('io.qrHint')}</p>
+                </div>
+              ) : (
+                <p className="muted">{t('io.tooLongQr')}</p>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
+      {tab === 'import' && (
+        <div className="pg-io-panel">
+          {payload ? (
+            <ImportConfirm payload={payload} onCancel={() => setPayload(null)} />
+          ) : (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setError('');
+                try {
+                  setPayload(await unpackProgress(input));
+                } catch (err) {
+                  setError(err instanceof ImportError ? err.message : t('io.err.corrupt'));
+                }
+              }}
+            >
+              <label className="pg-io-label" htmlFor={`${inputId}-in`}>
+                {t('io.pasteLabel')}
+              </label>
+              <textarea
+                id={`${inputId}-in`}
+                className="pg-io-code"
+                rows={4}
+                value={input}
+                spellCheck={false}
+                autoCapitalize="off"
+                autoCorrect="off"
+                onChange={(e) => setInput(e.target.value)}
+                aria-invalid={!!error}
+                aria-describedby={error ? `${inputId}-err` : undefined}
+              />
+              {error && (
+                <p id={`${inputId}-err`} className="pg-io-error" role="alert">
+                  {error}
+                </p>
+              )}
+              <div className="share-btns">
+                <button className="btn small primary" type="submit" disabled={!input.trim()}>
+                  {t('io.doImport')}
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/**
+ * Handles a `?import=<code>` link on startup: asks before replacing the progress. Render it once
+ * anywhere in the app; it shows nothing unless the address has the parameter.
+ */
+export function ImportFromLink() {
+  const titleId = useId();
+  const [code] = useState(() => (typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('import')));
+  const [payload, setPayload] = useState<ProgressPayload | null>(null);
+  const [error, setError] = useState('');
+  const [open, setOpen] = useState(!!code);
+  useEffect(() => {
+    if (!code) return;
+    let alive = true;
+    unpackProgress(code).then(
+      (p) => alive && setPayload(p),
+      (e) => alive && setError(e instanceof ImportError ? e.message : t('io.err.corrupt')),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [code]);
+  if (!open) return null;
+  const close = () => {
+    // drop the parameter so a reload does not ask again (keep any other ones, e.g. ?join=)
+    const u = new URL(location.href);
+    u.searchParams.delete('import');
+    history.replaceState(history.state, '', u.pathname + u.search + u.hash);
+    setOpen(false);
+  };
+  return (
+    <Modal onClose={close} labelledBy={titleId} cardClassName="modal-card progress pg-io-modal">
+      <button className="close" onClick={close} aria-label={t('common.close')}>
+        ×
+      </button>
+      <h2 id={titleId}>{t('io.modalTitle')}</h2>
+      {payload ? (
+        <ImportConfirm payload={payload} onCancel={close} />
+      ) : error ? (
+        <>
+          <p className="pg-io-error" role="alert">
+            {t('io.linkFail', { err: error })}
+          </p>
+          <div className="share-btns">
+            <button className="btn small" autoFocus onClick={close}>
+              {t('common.close')}
+            </button>
+          </div>
+        </>
+      ) : (
+        <p className="muted">{t('io.reading')}</p>
+      )}
+    </Modal>
+  );
+}
+
 /** Small corner note for each newly unlocked achievement, one at a time. */
+type Toast = { id: string; label: string; name: string };
+
+/** Achievement and cosmetic unlock notices, one at a time. */
 export function AchievementToasts() {
-  const [queue, setQueue] = useState<AchievementDef[]>([]);
-  useEffect(() => onUnlock((a) => setQueue((q) => [...q, a])), []);
+  const [queue, setQueue] = useState<Toast[]>([]);
+  useEffect(() => onUnlock((a) => setQueue((q) => [...q, { id: `a-${a.id}`, label: t('toast.ach'), name: a.name }])), []);
+  useEffect(
+    () =>
+      onCosmeticUnlock((c) =>
+        setQueue((q) => [...q, { id: `c-${c.id}`, label: c.kind === 'table' ? t('toast.table') : t('toast.dice'), name: c.name }]),
+      ),
+    [],
+  );
   const cur = queue[0];
   useEffect(() => {
     if (!cur) return;
@@ -203,11 +515,11 @@ export function AchievementToasts() {
     <div className="ach-toast-wrap" aria-live="polite" role="status">
       {cur && (
         <div className="ach-toast" key={cur.id}>
-          <span className="pg-glyph" aria-hidden="true">
-            {cur.rune}
+          <span className="ach-medal" aria-hidden="true">
+            <StarIcon />
           </span>
           <span>
-            <small>Нове досягнення</small>
+            <small>{cur.label}</small>
             <b>{cur.name}</b>
           </span>
         </div>
@@ -237,7 +549,7 @@ if (typeof window !== 'undefined') {
   });
 }
 
-/** "Встановити" button, shown only while the browser offers to install the app. */
+/** "Install" button, shown only while the browser offers to install the app. */
 export function InstallButton() {
   const [can, setCan] = useState(!!deferred);
   useEffect(() => {
@@ -260,7 +572,7 @@ export function InstallButton() {
         void e.prompt().catch(() => undefined);
       }}
     >
-      Встановити
+      {t('install.button')}
     </button>
   );
 }

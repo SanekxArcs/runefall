@@ -1,42 +1,63 @@
+import type { DiceSkinId } from '../three/diceSkins';
 import type { TableKind } from '../three/textures';
+import { COSMETICS, STARTER_DICE, STARTER_TABLE, isUnlocked } from './cosmetics';
 
 // Per-device look settings. Each player picks their own: nothing here is synced online.
+// Tables and dice skins are cosmetics (see ./cosmetics): a saved choice that is locked (e.g. after
+// a progress reset) reads as the starter look, and locked looks cannot be chosen.
 
-export const TABLES: { id: TableKind; name: string; swatch: string }[] = [
-  { id: 'cloth', name: 'Сукно', swatch: 'linear-gradient(135deg,#6c7b72,#4b5a53)' },
-  { id: 'oak', name: 'Дубові дошки', swatch: 'repeating-linear-gradient(0deg,#5b3a22 0 14px,#4a2e1a 14px 16px)' },
-  { id: 'wool', name: 'Вовняний плед', swatch: 'linear-gradient(90deg,transparent 40%,#1c231b88 40% 60%,transparent 60%),linear-gradient(0deg,#7a231b 40%,#1c231b88 40% 60%,#7a231b 60%)' },
-  { id: 'leather', name: 'Шкіра', swatch: 'radial-gradient(circle at 30% 30%,#7a4a2a,#4a2a16)' },
-  { id: 'stone', name: 'Камінь', swatch: 'linear-gradient(135deg,#4d4a44,#2e2b27)' },
-];
+export const TABLES: { id: TableKind; name: string; swatch: string }[] = COSMETICS.filter((c) => c.kind === 'table').map((c) => ({
+  id: c.id as TableKind,
+  name: c.name,
+  swatch: c.swatch,
+}));
+export const DICE_LOOKS: { id: DiceSkinId; name: string; swatch: string }[] = COSMETICS.filter((c) => c.kind === 'dice').map((c) => ({
+  id: c.id as DiceSkinId,
+  name: c.name,
+  swatch: c.swatch,
+}));
 
-const KEY = 'runefall-table';
-let table: TableKind = (() => {
-  try {
-    const v = localStorage.getItem(KEY) as TableKind | null;
-    return v && TABLES.some((t) => t.id === v) ? v : 'cloth';
-  } catch {
-    return 'cloth';
-  }
-})();
-const listeners = new Set<(t: TableKind) => void>();
-
-export const getTable = () => table;
-export function setTable(t: TableKind) {
-  table = t;
-  try {
-    localStorage.setItem(KEY, t);
-  } catch {
-    /* ignore */
-  }
-  listeners.forEach((f) => f(t));
-}
-export function onTable(f: (t: TableKind) => void) {
-  listeners.add(f);
-  return () => {
-    listeners.delete(f);
+/** A remembered, listenable look preference that falls back to its starter while locked. */
+function lookPref<T extends string>(key: string, ids: readonly T[], starter: T) {
+  let saved: T = (() => {
+    try {
+      const v = localStorage.getItem(key) as T | null;
+      return v && ids.includes(v) ? v : starter;
+    } catch {
+      return starter;
+    }
+  })();
+  const listeners = new Set<(v: T) => void>();
+  const get = (): T => (isUnlocked(saved) ? saved : starter);
+  /** Ignores ids that are unknown or locked. */
+  const set = (v: T) => {
+    if (!ids.includes(v) || !isUnlocked(v)) return;
+    saved = v;
+    try {
+      localStorage.setItem(key, v);
+    } catch {
+      /* ignore */
+    }
+    listeners.forEach((f) => f(v));
   };
+  const on = (f: (v: T) => void) => {
+    listeners.add(f);
+    return () => {
+      listeners.delete(f);
+    };
+  };
+  return { get, set, on };
 }
+
+const tablePref = lookPref<TableKind>('runefall-table', TABLES.map((t) => t.id), STARTER_TABLE);
+export const getTable = tablePref.get;
+export const setTable = tablePref.set;
+export const onTable = tablePref.on;
+
+const dicePref = lookPref<DiceSkinId>('runefall-dice', DICE_LOOKS.map((d) => d.id), STARTER_DICE);
+export const getDice = dicePref.get;
+export const setDice = dicePref.set;
+export const onDice = dicePref.on;
 
 // ---------- battle speed ----------
 // 1x/2x/3x. Against the computer everything speeds up; between two people only the

@@ -2,6 +2,21 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 
+// Libraries that only online play needs (peer-to-peer link, MQTT relay, QR code for the room,
+// QR scanner). They get stable chunk names so the service worker can leave them out of the
+// offline precache: offline only hotseat and bot games work, and those never load them.
+const ONLINE_ONLY: Record<string, string[]> = {
+  'net-peer': ['peerjs', 'peerjs-js-binarypack', 'webrtc-adapter', 'sdp'],
+  'net-mqtt': ['mqtt'],
+  'qr-code': ['qrcode'],
+  'qr-scan': ['jsqr'],
+};
+// module ids use forward slashes on every OS
+const onlineChunk = (id: string) => {
+  const pkg = /node_modules\/((?:@[^/]+\/)?[^/]+)/.exec(id)?.[1];
+  return pkg ? Object.keys(ONLINE_ONLY).find((name) => ONLINE_ONLY[name].includes(pkg)) : undefined;
+};
+
 export default defineConfig({
   plugins: [
     react(),
@@ -29,9 +44,15 @@ export default defineConfig({
       workbox: {
         // app shell, code, styles, icons and the short sound effects: enough for hotseat and bot games offline
         globPatterns: ['**/*.{js,css,html,svg,png,webmanifest}', 'audio/sfx/*.mp3'],
-        // the MQTT relay is only for online play and is the largest library: fetch it when needed
-        globIgnores: ['**/mqtt*.js'],
+        // online-only libraries (see ONLINE_ONLY) are fetched from the network when needed:
+        // online play needs the network anyway, so precaching them only slows the first install
+        globIgnores: ['**/assets/net-*.js', '**/assets/qr-*.js'],
         navigateFallback: 'index.html',
+        // a missing code chunk must fail as a 404 (and trigger the reload in reload.ts), never get index.html
+        navigateFallbackDenylist: [/^\/assets\//],
+        // a new deploy takes over at once: no tab keeps running against an old precache
+        skipWaiting: true,
+        clientsClaim: true,
         cleanupOutdatedCaches: true,
         runtimeCaching: [
           {
@@ -69,5 +90,14 @@ export default defineConfig({
   server: { port: 5180 },
   // the main chunk is now ~260 kB; only the lazily loaded 3D chunk (three.js + cannon-es,
   // ~175 kB gzip) is over Vite's 500 kB default, and it cannot be split much further
-  build: { chunkSizeWarningLimit: 700 },
+  build: {
+    chunkSizeWarningLimit: 700,
+    rollupOptions: {
+      output: {
+        // the small CommonJS helper shared by peerjs and jsQR gets its own chunk, so the QR
+        // scanner does not pull in the peer-to-peer library just for it
+        manualChunks: (id) => (id.includes('commonjsHelpers') ? 'cjs-helpers' : onlineChunk(id)),
+      },
+    },
+  },
 });

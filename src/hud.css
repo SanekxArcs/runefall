@@ -7,8 +7,8 @@
 
 /* ---------- toolbar ---------- */
 .toolbar {
-  top: 12px;
-  right: 12px;
+  top: calc(12px + env(safe-area-inset-top));
+  right: calc(12px + env(safe-area-inset-right));
   transform: none;
   flex-direction: row;
 }
@@ -207,10 +207,14 @@ button.plate-sub.link {
 .dock {
   position: absolute;
   z-index: 6;
-  left: 78%;
-  top: 44%;
-  transform: translate(-50%, -50%);
-  width: min(360px, 34vw);
+  /* top right, under the toolbar: the camera leaves that corner free of tablets and gems
+     (your tablets sit low on the right, the opponent's gems end left of this column) */
+  right: calc(16px + env(safe-area-inset-right));
+  top: calc(72px + env(safe-area-inset-top));
+  transform: none;
+  width: min(330px, 24vw);
+  max-height: calc(100% - 90px);
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -313,7 +317,8 @@ kbd {
   background: #1a0f07;
   color: var(--parch);
 }
-@media (hover: none) {
+/* touch devices have no keyboard to hint at */
+@media (hover: none), (pointer: coarse) {
   .key-hint {
     display: none;
   }
@@ -460,24 +465,29 @@ body.pad-mode .card:focus-within {
 /* ---------- phones ---------- */
 @media (max-width: 720px) {
   .toolbar {
-    top: 8px;
-    right: 8px;
+    top: calc(6px + env(safe-area-inset-top));
+    right: calc(6px + env(safe-area-inset-right));
     gap: 6px;
   }
   .icon-btn {
-    width: 36px;
-    height: 36px;
+    width: 44px;
+    height: 44px;
   }
   .plate {
     width: auto;
-    max-width: calc(100vw - 190px);
+    /* the toolbar (up to four 44px buttons) shares the top row */
+    max-width: calc(100vw - 226px - env(safe-area-inset-left) - env(safe-area-inset-right));
     gap: 8px;
     padding: 6px 10px 6px 6px;
     border-radius: 12px;
   }
   .plate.top {
-    left: 8px;
-    top: 8px;
+    left: calc(8px + env(safe-area-inset-left));
+    top: calc(8px + env(safe-area-inset-top));
+  }
+  /* phones: no keyboard hints, the action panel stays short */
+  .key-hint {
+    display: none;
   }
   .plate-sigil {
     width: 32px;
@@ -505,8 +515,8 @@ body.pad-mode .card:focus-within {
   .hud-foot {
     position: absolute;
     z-index: 6;
-    left: 8px;
-    right: 8px;
+    left: calc(8px + env(safe-area-inset-left));
+    right: calc(8px + env(safe-area-inset-right));
     bottom: calc(8px + env(safe-area-inset-bottom));
     display: flex;
     flex-direction: column;
@@ -537,6 +547,9 @@ body.pad-mode .card:focus-within {
   .dock {
     position: relative;
     left: auto;
+    right: auto;
+    max-height: none;
+    overflow: visible;
     top: auto;
     transform: none;
     width: auto;
@@ -734,9 +747,11 @@ b.tk { color: #ffd060; white-space: nowrap; }
   background: #0006;
 }
 
-/* while the rune picker is open your plate would sit under it */
-.board3d.picker-open .hud-foot .plate {
-  display: none;
+/* phones: while the rune picker (bottom sheet) is open your plate would sit under it */
+@media (max-width: 720px) {
+  .board3d.picker-open .hud-foot .plate {
+    display: none;
+  }
 }
 
 /* screen-reader only live region */
@@ -769,5 +784,131 @@ b.tk { color: #ffd060; white-space: nowrap; }
   }
   .round-sum {
     font-size: 12.5px;
+  }
+}
+
+/* The toolbar scrolls away with the screen instead of floating over its content (the game
+   board is fixed, so in a game it stays put); screens keep room for it at the top. */
+.stage > .toolbar {
+  position: absolute;
+}
+@media (max-width: 720px) {
+  .screen,
+  .screen.draft {
+    padding-top: calc(58px + env(safe-area-inset-top));
+    padding-left: calc(14px + env(safe-area-inset-left));
+    padding-right: calc(14px + env(safe-area-inset-right));
+  }
+}
+
+/* phones: nothing under 12px */
+@media (max-width: 720px) {
+  .plate-sub,
+  .dock .hint,
+  .tally,
+  .round-sum {
+    font-size: 12px;
+  }
+  .plate-you {
+    font-size: 11px;
+    letter-spacing: 0.06em;
+    padding: 1px 5px;
+  }
+  .dock .phase-tag {
+    font-size: 12px;
+    letter-spacing: 0.08em;
+  }
+  .speed-chip {
+    font-size: 12px;
+  }
+  .rune-chip::after {
+    inset: -11px;
+  }
+}
+@media (max-width: 380px) {
+  .plate.top .pips {
+    display: none;
+  }
+}
+
+/* ---------- phones in landscape: short screen, compact HUD ---------- */
+@media (min-width: 721px) and (max-height: 500px) {
+  .icon-btn {
+    width: 44px;
+    height: 44px;
+  }
+  .toolbar {
+    top: calc(6px + env(safe-area-inset-top));
+    right: calc(8px + env(safe-area-inset-right));
+    gap: 6px;
+  }
+  .plate {
+    width: 196px;
+    gap: 8px;
+    padding: 6px 10px 6px 6px;
+    border-radius: 12px;
+  }
+  .plate.top {
+    left: calc(8px + env(safe-area-inset-left));
+    top: calc(8px + env(safe-area-inset-top));
+  }
+  .plate.bottom {
+    left: calc(8px + env(safe-area-inset-left));
+    bottom: calc(8px + env(safe-area-inset-bottom));
+  }
+  .plate-sigil {
+    width: 32px;
+    height: 32px;
+    font-size: 18px;
+  }
+  .plate-body {
+    gap: 3px;
+  }
+  .plate-name {
+    font-size: 13px;
+  }
+  .plate-stats {
+    font-size: 14px;
+    gap: 10px;
+  }
+  .plate-hp {
+    height: 4px;
+  }
+  .plate-sub {
+    font-size: 12px;
+  }
+  .rune-chip {
+    width: 22px;
+    height: 22px;
+    font-size: 13px;
+  }
+  .dock {
+    top: calc(58px + env(safe-area-inset-top));
+    right: calc(8px + env(safe-area-inset-right));
+    width: min(300px, 36vw);
+    max-height: calc(100% - 66px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    gap: 6px;
+    padding: 10px 12px 12px;
+  }
+  .dock-title {
+    font-size: 14.5px;
+  }
+  .dock .caption {
+    font-size: 14px;
+  }
+  .dock .btn.big {
+    font-size: 15px;
+    padding: 10px 14px;
+  }
+  .dock .phase-tag {
+    font-size: 12px;
+    letter-spacing: 0.08em;
+  }
+  .tally,
+  .round-sum {
+    font-size: 12px;
+  }
+  .key-hint {
+    display: none;
   }
 }

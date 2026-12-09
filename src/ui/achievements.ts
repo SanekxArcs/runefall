@@ -1,10 +1,11 @@
-import { SAGA } from '../engine/campaign';
 // Achievements: checked after every resolved round and at the end of every game.
 // `watchGame` is the single entry point from the app: it follows the game state, records the
 // finished game in the stats exactly once and announces newly unlocked achievements.
 import type { BotLevel } from '../engine/bot';
+import { STORAGE_KEY as CAMPAIGN_KEY, sagaBeaten, sagaDone, sanitize } from '../engine/campaign';
 import { MAX_HP, POWER_IDS, PowerId } from '../engine/data';
 import type { GameState, ResolveEvent, Seat } from '../engine/engine';
+import { Params, tKey } from '../i18n';
 import { FinishedGame, Stats, StatMode, recordGame, totalGames, totalWins } from './stats';
 
 /** What one resolved round meant for the local player. */
@@ -42,8 +43,9 @@ export interface Ctx {
 
 export interface AchievementDef {
   id: string;
-  name: string;
-  text: string;
+  /** Display name and task, in the current language (read from the i18n dictionaries). */
+  readonly name: string;
+  readonly text: string;
   /** Glyph shown on the card. */
   rune: string;
   round?: (r: RoundFacts) => boolean;
@@ -52,58 +54,62 @@ export interface AchievementDef {
 
 const win = (g: GameFacts) => g.result === 'win';
 
-/** True when the campaign entry says the whole saga is done (tolerates any shape, or none). */
-export function campaignDone(raw: unknown): boolean {
-  if (!raw || typeof raw !== 'object') return false;
-  const o = raw as Record<string, unknown>;
-  // the saga's own format: wins per foe id; done once the last foe has fallen
-  const last = SAGA[SAGA.length - 1]?.id;
-  const wins = o.wins as Record<string, unknown> | undefined;
-  if (last && wins && typeof wins === 'object' && typeof wins[last] === 'number' && (wins[last] as number) > 0) return true;
-  if (o.completed === true || o.done === true || o.finished === true || o.complete === true) return true;
-  const total = typeof o.total === 'number' ? o.total : null;
-  for (const k of ['cleared', 'beaten', 'won', 'wins', 'completed']) {
-    const v = o[k];
-    if (total && Array.isArray(v) && v.length >= total) return true;
-    if (total && typeof v === 'number' && v >= total) return true;
-  }
-  return false;
-}
+/** True when the saved campaign says the whole saga is done (tolerates any shape, or none). */
+export const campaignDone = (raw: unknown): boolean => sagaDone(sanitize(raw));
 
-export const ACHIEVEMENTS: AchievementDef[] = [
-  { id: 'first-win', rune: 'ᚠ', name: 'Перша кров', text: 'Виграй свій перший двобій', game: win },
-  { id: 'last-breath', rune: 'ᚺ', name: 'На останньому подиху', text: 'Перемога з 1 здоровʼя', game: (g) => win(g) && g.hp === 1 },
-  { id: 'flawless', rune: 'ᛟ', name: 'Без подряпини', text: `Перемога з повним здоровʼям (${MAX_HP})`, game: (g) => win(g) && g.hp >= MAX_HP },
-  { id: 'no-runes', rune: 'ᛁ', name: 'Голими руками', text: 'Перемога без жодної закликаної руни', game: (g) => win(g) && g.cast.length === 0 },
-  { id: 'swift', rune: 'ᛊ', name: 'Блискавична сага', text: 'Перемога за 4 раунди або швидше', game: (g) => win(g) && g.rounds <= 4 },
-  { id: 'phoenix', rune: 'ᚲ', name: 'Із попелу', text: 'Перемога після того, як мав 3 здоровʼя або менше', game: (g) => win(g) && g.minHp <= 3 },
-  { id: 'long-war', rune: 'ᛃ', name: 'Довга зима', text: 'Двобій, що тривав 10 раундів або більше', game: (g) => g.mode !== 'hotseat' && g.rounds >= 10 },
-  { id: 'greedy', rune: 'ᚦ', name: 'Загребущі руки', text: 'Вкради 5 або більше жетонів за один двобій', game: (g) => g.mode !== 'hotseat' && g.stolen >= 5 },
-  { id: 'heavy-blow', rune: 'ᛏ', name: 'Нищівний удар', text: 'Завдай 8 або більше шкоди за один раунд', round: (r) => r.dmg >= 8 },
-  { id: 'shield-wall', rune: 'ᛉ', name: 'Стіна щитів', text: 'Заблокуй 6 або більше ударів за один раунд', round: (r) => r.blocks >= 6 },
-  { id: 'full-power', rune: 'ᛞ', name: 'Повна сила', text: 'Заклич руну третього рівня', round: (r) => r.cast.some((c) => c.level >= 2) },
-  { id: 'hoard', rune: 'ᚷ', name: 'Скарбниця', text: 'Збери 12 або більше жетонів', round: (r) => r.tokensAfter >= 12 },
-  { id: 'lifeblood', rune: 'ᛒ', name: 'Живиця', text: 'Віднови 5 або більше здоровʼя за один раунд', round: (r) => r.healed >= 5 },
-  { id: 'beat-easy', rune: 'ᚢ', name: 'Юнгу провчено', text: 'Перемога над легким ботом', game: (g) => win(g) && g.mode === 'bot' && g.level === 'easy' },
-  { id: 'beat-normal', rune: 'ᚨ', name: 'Воїна здолано', text: 'Перемога над звичайним ботом', game: (g) => win(g) && g.mode === 'bot' && g.level === 'normal' },
-  { id: 'beat-hard', rune: 'ᛗ', name: 'Ярла повалено', text: 'Перемога над важким ботом', game: (g) => win(g) && g.mode === 'bot' && g.level === 'hard' },
-  { id: 'bot-streak', rune: 'ᛜ', name: 'Гроза машин', text: '5 перемог поспіль проти ботів', game: (_g, c) => c.stats.botStreak >= 5 },
-  { id: 'streak-10', rune: 'ᛋ', name: 'Непохитний', text: '10 перемог поспіль у будь-якому режимі, крім гри удвох', game: (_g, c) => c.stats.streak >= 10 },
-  { id: 'online-first', rune: 'ᚱ', name: 'Слава мандрує', text: 'Перша перемога в мережевій грі', game: (g) => win(g) && g.mode === 'online' },
-  { id: 'online-5', rune: 'ᛖ', name: 'Гість кожного дому', text: '5 перемог у мережевій грі', game: (_g, c) => c.stats.online.wins >= 5 },
-  { id: 'wins-10', rune: 'ᛇ', name: 'Загартований', text: '10 перемог загалом', game: (_g, c) => totalWins(c.stats) >= 10 },
-  { id: 'wins-50', rune: 'ᛝ', name: 'Легенда фіорду', text: '50 перемог загалом', game: (_g, c) => totalWins(c.stats) >= 50 },
-  { id: 'hotseat', rune: 'ᚹ', name: 'За одним столом', text: 'Зіграй двобій удвох на одному екрані', game: (g) => g.mode === 'hotseat' },
-  { id: 'regular', rune: 'ᛚ', name: 'Завсідник медової зали', text: 'Зіграй 25 двобоїв', game: (_g, c) => totalGames(c.stats) >= 25 },
-  { id: 'rune-variety', rune: 'ᚾ', name: 'Знавець рун', text: 'Перемагай, закликавши 6 різних рун', game: (_g, c) => c.stats.winRunes.length >= 6 },
+/** Saga foes beaten at least once, from the saved campaign (trials and rematches don't add). */
+const sagaFoesBeaten = (raw: unknown): number => sagaBeaten(sanitize(raw));
+
+type AchSpec = Omit<AchievementDef, 'name' | 'text'>;
+
+/** Numbers some achievement texts mention. */
+const TEXT_PARAMS: Record<string, Params> = { flawless: { n: MAX_HP }, 'all-runes': { n: POWER_IDS.length } };
+
+/** Adds live `name` and `text` getters, so a language switch shows up without rebuilding the list. */
+const withText = (a: AchSpec): AchievementDef =>
+  Object.defineProperties({ ...a }, {
+    name: { get: () => tKey(`ach.${a.id}.name`), enumerable: true },
+    text: { get: () => tKey(`ach.${a.id}.text`, TEXT_PARAMS[a.id]), enumerable: true },
+  }) as AchievementDef;
+
+// One glyph per achievement: the 24 runes of the Elder Futhark, then a few Younger and
+// Anglo-Saxon ones. Texts (in src/i18n) are imperatives ("Win…", "Call…").
+const SPECS: AchSpec[] = [
+  { id: 'first-win', rune: 'ᚠ', game: win },
+  { id: 'last-breath', rune: 'ᚺ', game: (g) => win(g) && g.hp === 1 },
+  { id: 'flawless', rune: 'ᛟ', game: (g) => win(g) && g.hp >= MAX_HP },
+  { id: 'no-runes', rune: 'ᛁ', game: (g) => win(g) && g.cast.length === 0 },
+  { id: 'swift', rune: 'ᛊ', game: (g) => win(g) && g.rounds <= 4 },
+  { id: 'phoenix', rune: 'ᚲ', game: (g) => win(g) && g.minHp <= 3 },
+  { id: 'long-war', rune: 'ᛃ', game: (g) => g.mode !== 'hotseat' && g.rounds >= 10 },
+  { id: 'greedy', rune: 'ᚦ', game: (g) => g.mode !== 'hotseat' && g.stolen >= 5 },
+  { id: 'heavy-blow', rune: 'ᛏ', round: (r) => r.dmg >= 8 },
+  { id: 'shield-wall', rune: 'ᛉ', round: (r) => r.blocks >= 6 },
+  { id: 'full-power', rune: 'ᛞ', round: (r) => r.cast.some((c) => c.level >= 2) },
+  { id: 'hoard', rune: 'ᚷ', round: (r) => r.tokensAfter >= 12 },
+  { id: 'lifeblood', rune: 'ᛒ', round: (r) => r.healed >= 5 },
+  { id: 'beat-easy', rune: 'ᚢ', game: (g) => win(g) && g.mode === 'bot' && g.level === 'easy' },
+  { id: 'beat-normal', rune: 'ᚨ', game: (g) => win(g) && g.mode === 'bot' && g.level === 'normal' },
+  { id: 'beat-hard', rune: 'ᛗ', game: (g) => win(g) && g.mode === 'bot' && g.level === 'hard' },
+  { id: 'bot-streak', rune: 'ᛜ', game: (_g, c) => c.stats.botStreak >= 5 },
+  { id: 'streak-10', rune: 'ᚬ', game: (_g, c) => c.stats.streak >= 10 },
+  { id: 'online-first', rune: 'ᚱ', game: (g) => win(g) && g.mode === 'online' },
+  { id: 'online-5', rune: 'ᛖ', game: (_g, c) => c.stats.online.wins >= 5 },
+  { id: 'wins-10', rune: 'ᛇ', game: (_g, c) => totalWins(c.stats) >= 10 },
+  { id: 'wins-50', rune: 'ᛥ', game: (_g, c) => totalWins(c.stats) >= 50 },
+  { id: 'hotseat', rune: 'ᚹ', game: (g) => g.mode === 'hotseat' },
+  { id: 'regular', rune: 'ᛚ', game: (_g, c) => totalGames(c.stats) >= 25 },
+  { id: 'rune-variety', rune: 'ᚾ', game: (_g, c) => c.stats.winRunes.length >= 6 },
   {
-    id: 'all-runes', rune: 'ᛈ', name: 'Рунічний мудрець', text: `Заклич кожну з ${POWER_IDS.length} рун хоча б раз`,
+    id: 'all-runes', rune: 'ᛈ',
     game: (_g, c) => POWER_IDS.every((id) => (c.stats.runes[id]?.cast ?? 0) > 0),
   },
-  { id: 'saga-first', rune: 'ᛃ', name: 'Початок саги', text: 'Перша перемога в Сазі', game: (g) => win(g) && g.mode === 'campaign' },
-  { id: 'saga-5', rune: 'ᛟ', name: 'Скальди співають', text: '5 перемог у Сазі', game: (_g, c) => c.stats.campaign.wins >= 5 },
-  { id: 'saga-done', rune: 'ᛞ', name: 'Кінець саги', text: 'Пройди Сагу до кінця', game: (g, c) => g.mode === 'campaign' && campaignDone(c.campaign) },
+  { id: 'saga-first', rune: 'ᛅ', game: (g, c) => g.mode === 'campaign' && sagaFoesBeaten(c.campaign) >= 1 },
+  { id: 'saga-5', rune: 'ᚸ', game: (g, c) => g.mode === 'campaign' && sagaFoesBeaten(c.campaign) >= 5 },
+  { id: 'saga-done', rune: 'ᛠ', game: (g, c) => g.mode === 'campaign' && campaignDone(c.campaign) },
 ];
+
+export const ACHIEVEMENTS: AchievementDef[] = SPECS.map(withText);
 
 // ---------- facts from game state ----------
 
@@ -170,7 +176,7 @@ function unlock(list: AchievementDef[]) {
 
 function readCampaign(): unknown {
   try {
-    const raw = localStorage.getItem('rf-campaign');
+    const raw = localStorage.getItem(CAMPAIGN_KEY);
     return raw ? (JSON.parse(raw) as unknown) : null;
   } catch {
     return null;
@@ -215,6 +221,29 @@ const statMode = (appMode: string): StatMode | null =>
           : null;
 
 /**
+ * The tracker for this game: the current one, or a fresh one when the game is new (another mode
+ * or seat, or a rematch back at the draft). Shared by watchGame and recordForfeit, so a game is
+ * recorded once whichever of them gets there first.
+ */
+function trackerFor(state: GameState, mode: StatMode, seat: Seat, level?: BotLevel): Tracker {
+  const isNew =
+    !tracker ||
+    tracker.mode !== mode ||
+    tracker.seat !== seat ||
+    (state.phase === 'draft' && state.round === 1 && (tracker.started || tracker.recorded));
+  if (isNew)
+    tracker = { mode, level: mode === 'bot' ? level : undefined, seat, started: false, drafted: [], rounds: new Set(), cast: [], stolen: 0, minHp: MAX_HP, recorded: false };
+  const t = tracker!;
+  if (!t.started && state.phase !== 'draft' && state.phase !== 'lobby') {
+    t.started = true;
+    // in hotseat both drafts are made on this device
+    const seats: Seat[] = mode === 'hotseat' ? [0, 1] : [seat];
+    t.drafted = seats.flatMap((s) => state.players[s].powers);
+  }
+  return t;
+}
+
+/**
  * Follow the app's game state. Call it whenever the state changes; repeated calls with the same
  * state are harmless. `appMode` is App's mode ('local' | 'bot' | 'campaign' | 'host' | 'guest').
  */
@@ -224,21 +253,8 @@ export function watchGame(state: GameState | null, appMode: string, seat: Seat, 
     tracker = null;
     return;
   }
-  const isNew =
-    !tracker ||
-    tracker.mode !== mode ||
-    tracker.seat !== seat ||
-    (state.phase === 'draft' && state.round === 1 && (tracker.started || tracker.recorded));
-  if (isNew)
-    tracker = { mode, level: mode === 'bot' ? level : undefined, seat, started: false, drafted: [], rounds: new Set(), cast: [], stolen: 0, minHp: MAX_HP, recorded: false };
-  const t = tracker!;
+  const t = trackerFor(state, mode, seat, level);
   if (state.phase === 'draft' || state.phase === 'lobby') return;
-  if (!t.started) {
-    t.started = true;
-    // in hotseat both drafts are made on this device
-    const seats: Seat[] = mode === 'hotseat' ? [0, 1] : [seat];
-    t.drafted = seats.flatMap((s) => state.players[s].powers);
-  }
   t.minHp = Math.min(t.minHp, state.players[seat].hp);
 
   if ((state.phase === 'resolve' || state.phase === 'over') && state.events.length && !t.rounds.has(state.round)) {
@@ -287,4 +303,38 @@ export function watchGame(state: GameState | null, appMode: string, seat: Seat, 
     };
     unlock(checkGame(facts, { stats, campaign: readCampaign() }, loadUnlocked()));
   }
+}
+
+/**
+ * The local player left a running game (bot, campaign or online): it goes into the stats as a
+ * loss, once per game (the same guard as watchGame, so a game that later reaches 'over', or a
+ * second call, is not counted again). Never unlocks achievements. Ignored for hotseat games and
+ * for games still in the draft (nothing has been played yet) or already over (already recorded).
+ * Returns true when a loss was recorded.
+ */
+export function recordForfeit(game: GameState | null, appMode: string, seat: Seat, botLevel?: string): boolean {
+  const mode = statMode(appMode);
+  if (!game || !mode || mode === 'hotseat') return false;
+  if (game.phase === 'lobby' || game.phase === 'draft' || game.phase === 'over') return false;
+  const level = botLevel === 'easy' || botLevel === 'normal' || botLevel === 'hard' ? botLevel : undefined;
+  const t = trackerFor(game, mode, seat, level);
+  if (t.recorded) return false;
+  t.recorded = true;
+  const o: Seat = seat === 0 ? 1 : 0;
+  recordGame({
+    record: {
+      date: new Date().toISOString(),
+      mode,
+      level: t.level,
+      opponent: game.players[o].name,
+      result: 'loss',
+      winner: game.players[o].name,
+      rounds: game.round,
+      hp: [Math.max(0, game.players[seat].hp), Math.max(0, game.players[o].hp)],
+      forfeit: true,
+    },
+    drafted: t.drafted,
+    cast: t.cast,
+  });
+  return true;
 }

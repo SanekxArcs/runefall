@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { POWER_IDS } from '../engine/data';
+import { POWERS, POWER_IDS } from '../engine/data';
+import { SAGA, TRIALS_AFTER } from '../engine/campaign';
 import { GameState, ResolveEvent, newGame } from '../engine/engine';
 import {
   ACHIEVEMENTS,
@@ -11,6 +12,7 @@ import {
   checkRound,
   loadUnlocked,
   onUnlock,
+  recordForfeit,
   roundFacts,
   watchGame,
 } from './achievements';
@@ -39,6 +41,14 @@ const game = (g: Partial<GameFacts>): GameFacts => ({ mode: 'bot', level: 'norma
 const ctx = (s = emptyStats()) => ({ stats: s, campaign: null });
 
 describe('achievement list', () => {
+  it('every achievement has its own glyph', () => {
+    expect(new Set(ACHIEVEMENTS.map((a) => a.rune)).size).toBe(ACHIEVEMENTS.length);
+    for (const a of ACHIEVEMENTS) expect([...a.rune].length).toBe(1);
+  });
+  it('every rune power has its own glyph', () => {
+    const glyphs = POWER_IDS.map((id) => POWERS[id].rune);
+    expect(new Set(glyphs).size).toBe(glyphs.length);
+  });
   it('has 20-30 unique entries with Ukrainian names and a checker', () => {
     expect(ACHIEVEMENTS.length).toBeGreaterThanOrEqual(20);
     expect(ACHIEVEMENTS.length).toBeLessThanOrEqual(30);
@@ -103,8 +113,21 @@ describe('game checks', () => {
   });
   it('online and campaign milestones', () => {
     expect(ids(checkGame(game({ mode: 'online', level: undefined }), ctx(), {}))).toContain('online-first');
-    const c = ids(checkGame(game({ mode: 'campaign', level: undefined }), { stats: emptyStats(), campaign: { completed: true } }, {}));
-    expect(c).toEqual(expect.arrayContaining(['saga-first', 'saga-done']));
+    const camp = (wins: Record<string, number>) =>
+      ids(checkGame(game({ mode: 'campaign', level: undefined }), { stats: emptyStats(), campaign: { wins } }, {}));
+    expect(camp({})).not.toContain('saga-first');
+    // trial wins are not saga foes
+    expect(camp({ 'trial-1-0': 3 })).not.toContain('saga-first');
+    expect(camp({ [SAGA[0].id]: 1 })).toContain('saga-first');
+    // beating the same foe five times is not five foes
+    expect(camp({ [SAGA[0].id]: 5 })).not.toContain('saga-5');
+    const five = Object.fromEntries(SAGA.slice(0, 5).map((f) => [f.id, 1]));
+    expect(camp(five)).toContain('saga-5');
+    expect(camp(five)).not.toContain('saga-done');
+    expect(camp({ [SAGA[SAGA.length - 1].id]: 1 })).toEqual(expect.arrayContaining(['saga-first', 'saga-done']));
+    // outside the campaign nothing saga-related unlocks
+    const bot = ids(checkGame(game({}), { stats: emptyStats(), campaign: { wins: five } }, {}));
+    expect(bot.some((x) => x.startsWith('saga'))).toBe(false);
   });
   it('totals and streaks come from the stats', () => {
     const s = emptyStats();
@@ -119,9 +142,9 @@ describe('game checks', () => {
   it('campaignDone tolerates any shape', () => {
     expect(campaignDone(null)).toBe(false);
     expect(campaignDone('x')).toBe(false);
-    expect(campaignDone({ cleared: [1, 2], total: 3 })).toBe(false);
-    expect(campaignDone({ cleared: [1, 2, 3], total: 3 })).toBe(true);
-    expect(campaignDone({ done: true })).toBe(true);
+    expect(campaignDone({ wins: 'x' })).toBe(false);
+    expect(campaignDone({ wins: { [SAGA[TRIALS_AFTER].id]: 1 } })).toBe(false);
+    expect(campaignDone({ wins: { [SAGA[SAGA.length - 1].id]: 1 } })).toBe(true);
   });
 });
 
@@ -146,6 +169,22 @@ describe('stats', () => {
   it('survives broken storage', () => {
     expect(parseStats('{oops')).toEqual(emptyStats());
     expect(parseStats('{"bot":{"easy":{"wins":"x"}}}').bot.easy.wins).toBe(0);
+  });
+  it('keeps only well-formed recent games', () => {
+    const good = { date: '2026-01-02T03:04:05Z', mode: 'bot', level: 'hard', opponent: 'Ярл', result: 'loss', rounds: 7, hp: [0, 4], forfeit: true };
+    const raw = JSON.stringify({
+      recent: [good, null, 5, 'x', { ...good, mode: 'chess' }, { ...good, result: 'maybe' }, { ...good, date: 'never' }, { ...good, hp: 'x', level: 'god', rounds: -2 }],
+      winRunes: ['thunder', 'thunder', 'nope', 3],
+      runes: { thunder: { drafted: 2, cast: 1 }, __proto__x: { cast: 9 } },
+    });
+    const s = parseStats(raw);
+    expect(s.recent.length).toBe(2);
+    expect(s.recent[0]).toEqual(good);
+    expect(s.recent[1].hp).toEqual([0, 0]);
+    expect(s.recent[1].level).toBeUndefined();
+    expect(s.recent[1].rounds).toBe(0);
+    expect(s.winRunes).toEqual(['thunder']);
+    expect(Object.keys(s.runes)).toEqual(['thunder']);
   });
 });
 
@@ -189,6 +228,47 @@ describe('watchGame', () => {
     expect(loadStats().bot.easy).toEqual({ games: 2, wins: 1, losses: 1 });
     expect(loadStats().streak).toBe(0);
     off();
+  });
+  const running = () => {
+    let s = newGame(['Я', 'Бот']);
+    s.players[0].powers = ['thunder', 'apple', 'trick'];
+    s = { ...structuredClone(s), phase: 'roll', round: 3 };
+    return s;
+  };
+  it('a forfeit counts as one loss, never twice, and unlocks nothing', () => {
+    const seen: string[] = [];
+    const off = onUnlock((a) => seen.push(a.id));
+    const s = running();
+    watchGame(s, 'bot', 0, 'hard');
+    expect(recordForfeit(s, 'bot', 0, 'hard')).toBe(true);
+    expect(recordForfeit(s, 'bot', 0, 'hard')).toBe(false);
+    // the same game reaching its end afterwards is not counted again
+    watchGame({ ...s, phase: 'over', winner: 1 }, 'bot', 0, 'hard');
+    const st = loadStats();
+    expect(st.bot.hard).toEqual({ games: 1, wins: 0, losses: 1 });
+    expect(st.recent[0].forfeit).toBe(true);
+    expect(st.recent[0].result).toBe('loss');
+    expect(seen).toEqual([]);
+    expect(loadUnlocked()).toEqual({});
+    off();
+  });
+  it('a forfeit works without a watched game, and is ignored when nothing is at stake', () => {
+    expect(recordForfeit(running(), 'campaign', 0)).toBe(true);
+    expect(loadStats().campaign.losses).toBe(1);
+    watchGame(null, 'menu', 0);
+    expect(recordForfeit(null, 'bot', 0)).toBe(false);
+    expect(recordForfeit(running(), 'local', 0)).toBe(false);
+    expect(recordForfeit(newGame(['a', 'b']), 'bot', 0)).toBe(false); // still drafting
+    expect(recordForfeit({ ...running(), phase: 'over', winner: 0 }, 'host', 0)).toBe(false);
+    expect(recordForfeit(running(), 'guest', 1)).toBe(true);
+    expect(loadStats().online.losses).toBe(1);
+  });
+  it('a finished game cannot be forfeited afterwards', () => {
+    const s = running();
+    watchGame(s, 'bot', 0, 'easy');
+    watchGame({ ...s, phase: 'over', winner: 0 }, 'bot', 0, 'easy');
+    expect(recordForfeit({ ...s, phase: 'resolve' }, 'bot', 0, 'easy')).toBe(false);
+    expect(loadStats().bot.easy).toEqual({ games: 1, wins: 1, losses: 0 });
   });
   it('ignores the menu and works without storage', () => {
     watchGame(newGame(['a', 'b']), 'menu', 0);

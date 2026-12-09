@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { FaceKind } from '../engine/data';
 import { ICON } from '../ui/gameIcons';
+import { DICE_SKINS, DiceSkin, DiceSkinId } from './diceSkins';
 
 // All textures are painted on canvases at runtime: no image assets to ship.
 
@@ -34,44 +35,220 @@ const tex = (c: HTMLCanvasElement) => {
   return t;
 };
 
-const faceCache = new Map<string, THREE.Texture>();
-/** Bone die face with an engraved glyph; gilded faces get a gold border. */
-export function dieFaceTexture(kind: FaceKind, gold: boolean) {
-  const key = `${kind}${gold}`;
-  const hit = faceCache.get(key);
-  if (hit) return hit;
-  const S = 256;
-  const [c, x] = canvas(S);
+// ---------- dice skins ----------
+
+export { DICE_SKINS } from './diceSkins';
+export type { DiceSkin, DiceSkinId } from './diceSkins';
+
+function dieSurface(x: CanvasRenderingContext2D, S: number, s: DiceSkin) {
   const g = x.createRadialGradient(S * 0.35, S * 0.3, 10, S / 2, S / 2, S * 0.75);
-  g.addColorStop(0, '#f6ecd4');
-  g.addColorStop(0.6, '#e2d0a8');
-  g.addColorStop(1, '#bfa77a');
+  g.addColorStop(0, s.base[0]);
+  g.addColorStop(0.6, s.base[1]);
+  g.addColorStop(1, s.base[2]);
   x.fillStyle = g;
   x.fillRect(0, 0, S, S);
-  noise(x, S, S, 0.08, 5000, 2);
-  // bone pores
-  for (let i = 0; i < 90; i++) {
-    x.fillStyle = `rgba(110,80,40,${0.08 + Math.random() * 0.1})`;
-    x.beginPath();
-    x.arc(Math.random() * S, Math.random() * S, 1 + Math.random() * 1.6, 0, Math.PI * 2);
-    x.fill();
+  const R = Math.random;
+  switch (s.pattern) {
+    case 'pores': {
+      noise(x, S, S, 0.08, 5000, 2);
+      const dark = s.ink.startsWith('#f');
+      for (let i = 0; i < 90; i++) {
+        x.fillStyle = dark ? `rgba(30,5,2,${0.12 + R() * 0.12})` : `rgba(110,80,40,${0.08 + R() * 0.1})`;
+        x.beginPath();
+        x.arc(R() * S, R() * S, 1 + R() * 1.6, 0, Math.PI * 2);
+        x.fill();
+      }
+      break;
+    }
+    case 'ivory': {
+      // dentine: soft parallel striations with a slight wave, and a couple of hairline cracks
+      for (let i = 0; i < 40; i++) {
+        const y0 = R() * S;
+        x.strokeStyle = R() < 0.5 ? `rgba(160,130,80,${0.05 + R() * 0.07})` : `rgba(255,255,255,${0.08 + R() * 0.1})`;
+        x.lineWidth = 1 + R() * 3;
+        x.beginPath();
+        for (let xx = 0; xx <= S; xx += 16) {
+          const yy = y0 + Math.sin(xx / 40 + y0) * 4;
+          if (xx === 0) x.moveTo(xx, yy);
+          else x.lineTo(xx, yy);
+        }
+        x.stroke();
+      }
+      for (let i = 0; i < 3; i++) {
+        let px = R() * S;
+        let py = R() * S;
+        x.strokeStyle = 'rgba(90,65,30,.25)';
+        x.lineWidth = 1;
+        x.beginPath();
+        x.moveTo(px, py);
+        for (let k = 0; k < 6; k++) x.lineTo((px += (R() - 0.5) * 30), (py += 6 + R() * 10));
+        x.stroke();
+      }
+      noise(x, S, S, 0.05, 3000, 2);
+      break;
+    }
+    case 'brushed': {
+      for (let i = 0; i < 700; i++) {
+        const yy = R() * S;
+        const xx = R() * S;
+        x.strokeStyle = R() < 0.5 ? `rgba(255,255,255,${R() * 0.12})` : `rgba(0,0,0,${R() * 0.14})`;
+        x.lineWidth = 1;
+        x.beginPath();
+        x.moveTo(xx, yy);
+        x.lineTo(xx + 30 + R() * 120, yy);
+        x.stroke();
+      }
+      // a few pits
+      for (let i = 0; i < 40; i++) {
+        x.fillStyle = `rgba(20,16,12,${0.1 + R() * 0.15})`;
+        x.beginPath();
+        x.arc(R() * S, R() * S, 0.8 + R() * 1.4, 0, Math.PI * 2);
+        x.fill();
+      }
+      break;
+    }
+    case 'amber': {
+      // clouded resin: brighter pools and tiny trapped bubbles
+      for (let i = 0; i < 8; i++) {
+        const cx = R() * S;
+        const cy = R() * S;
+        const r = 20 + R() * 60;
+        const gg = x.createRadialGradient(cx, cy, 0, cx, cy, r);
+        gg.addColorStop(0, R() < 0.6 ? 'rgba(255,230,140,.35)' : 'rgba(120,50,0,.3)');
+        gg.addColorStop(1, 'rgba(0,0,0,0)');
+        x.fillStyle = gg;
+        x.fillRect(cx - r, cy - r, r * 2, r * 2);
+      }
+      for (let i = 0; i < 30; i++) {
+        const cx = R() * S;
+        const cy = R() * S;
+        const r = 1 + R() * 3;
+        x.strokeStyle = 'rgba(255,245,210,.5)';
+        x.lineWidth = 1;
+        x.beginPath();
+        x.arc(cx, cy, r, 0, Math.PI * 2);
+        x.stroke();
+      }
+      break;
+    }
+    case 'glass': {
+      // volcanic glass: a diagonal sheen and faint shell-like ripples
+      const sh = x.createLinearGradient(0, 0, S, S);
+      sh.addColorStop(0.25, 'rgba(255,255,255,0)');
+      sh.addColorStop(0.4, 'rgba(200,190,230,.12)');
+      sh.addColorStop(0.55, 'rgba(255,255,255,0)');
+      x.fillStyle = sh;
+      x.fillRect(0, 0, S, S);
+      for (let i = 0; i < 5; i++) {
+        const cx = R() * S;
+        const cy = R() * S;
+        for (let r = 10; r < 70; r += 9) {
+          x.strokeStyle = `rgba(160,150,190,${0.06 - r * 0.0006})`;
+          x.lineWidth = 1.5;
+          x.beginPath();
+          x.arc(cx, cy, r, R() * 3, R() * 3 + 2);
+          x.stroke();
+        }
+      }
+      break;
+    }
+    case 'crackle': {
+      // ice: rime in the corners and white cracks
+      for (const [cx, cy] of [
+        [0, 0],
+        [S, 0],
+        [0, S],
+        [S, S],
+      ]) {
+        const gg = x.createRadialGradient(cx, cy, 0, cx, cy, S * 0.45);
+        gg.addColorStop(0, 'rgba(255,255,255,.55)');
+        gg.addColorStop(1, 'rgba(255,255,255,0)');
+        x.fillStyle = gg;
+        x.fillRect(0, 0, S, S);
+      }
+      for (let i = 0; i < 9; i++) {
+        let px = R() * S;
+        let py = R() * S;
+        let a = R() * Math.PI * 2;
+        x.strokeStyle = `rgba(255,255,255,${0.35 + R() * 0.3})`;
+        x.lineWidth = 0.8 + R();
+        x.beginPath();
+        x.moveTo(px, py);
+        for (let k = 0; k < 6; k++) {
+          a += (R() - 0.5) * 1.2;
+          x.lineTo((px += Math.cos(a) * 18), (py += Math.sin(a) * 18));
+        }
+        x.stroke();
+      }
+      noise(x, S, S, 0.05, 2000, 2);
+      break;
+    }
+    case 'nacre': {
+      // mother-of-pearl: soft pink, green and blue sheen
+      const tints = ['rgba(255,180,210,.22)', 'rgba(170,240,210,.2)', 'rgba(170,200,255,.24)'];
+      for (let i = 0; i < 12; i++) {
+        const cx = R() * S;
+        const cy = R() * S;
+        const r = 30 + R() * 80;
+        const gg = x.createRadialGradient(cx, cy, 0, cx, cy, r);
+        gg.addColorStop(0, tints[i % 3]);
+        gg.addColorStop(1, 'rgba(255,255,255,0)');
+        x.fillStyle = gg;
+        x.fillRect(cx - r, cy - r, r * 2, r * 2);
+      }
+      for (let i = 0; i < 18; i++) {
+        x.strokeStyle = 'rgba(255,255,255,.18)';
+        x.lineWidth = 2;
+        x.beginPath();
+        x.arc(S / 2, S * 1.4, S * 0.6 + i * 14, Math.PI * 1.2, Math.PI * 1.8);
+        x.stroke();
+      }
+      break;
+    }
+    case 'hammered': {
+      for (let i = 0; i < 160; i++) {
+        const cx = R() * S;
+        const cy = R() * S;
+        const r = 5 + R() * 9;
+        const gg = x.createRadialGradient(cx - r * 0.3, cy - r * 0.3, 0, cx, cy, r);
+        gg.addColorStop(0, 'rgba(255,250,220,.22)');
+        gg.addColorStop(0.7, 'rgba(120,80,10,.08)');
+        gg.addColorStop(1, 'rgba(0,0,0,0)');
+        x.fillStyle = gg;
+        x.fillRect(cx - r, cy - r, r * 2, r * 2);
+      }
+      break;
+    }
   }
+}
+
+const faceCache = new Map<string, THREE.Texture>();
+/** Die face with an engraved glyph in the given skin; gilded faces get a contrasting border. */
+export function dieFaceTexture(kind: FaceKind, gold: boolean, skinId: DiceSkinId = 'bone') {
+  const key = `${skinId}:${kind}${gold}`;
+  const hit = faceCache.get(key);
+  if (hit) return hit;
+  const skin = DICE_SKINS[skinId] ?? DICE_SKINS.bone;
+  const S = 256;
+  const [c, x] = canvas(S);
+  dieSurface(x, S, skin);
   if (gold) {
     const b = 20;
     const gg = x.createLinearGradient(0, 0, S, S);
-    gg.addColorStop(0, '#fff0a8');
-    gg.addColorStop(0.35, '#d9a032');
-    gg.addColorStop(0.7, '#f4cf63');
-    gg.addColorStop(1, '#8a5d12');
+    gg.addColorStop(0, skin.gild[0]);
+    gg.addColorStop(0.35, skin.gild[1]);
+    gg.addColorStop(0.7, skin.gild[2]);
+    gg.addColorStop(1, skin.gild[3]);
     x.strokeStyle = gg;
     x.lineWidth = b;
     x.strokeRect(b / 2 + 4, b / 2 + 4, S - b - 8, S - b - 8);
-    x.strokeStyle = '#5a3a08';
+    x.strokeStyle = skin.gildLine;
     x.lineWidth = 2;
     x.strokeRect(b + 6, b + 6, S - 2 * b - 12, S - 2 * b - 12);
     x.strokeRect(5, 5, S - 10, S - 10);
     // brick-like notches on the border, as on gilded tokens
-    x.fillStyle = '#7a520e88';
+    x.globalAlpha = 0.55;
+    x.fillStyle = skin.gildLine;
     for (let k = 0; k < 12; k++) {
       const p = 14 + k * ((S - 28) / 12);
       x.fillRect(p, 8, 2, b - 2);
@@ -79,8 +256,9 @@ export function dieFaceTexture(kind: FaceKind, gold: boolean) {
       x.fillRect(8, p, b - 2, 2);
       x.fillRect(S - b - 6, p, b - 2, 2);
     }
+    x.globalAlpha = 1;
   }
-  // engraved glyph: dark ink with a light lower edge
+  // engraved glyph: ink with an offset edge (light lip for engraved, dark shadow for inlaid)
   x.save();
   const k = (S * 0.74) / 512;
   x.translate(S * 0.13, S * 0.13);
@@ -88,10 +266,10 @@ export function dieFaceTexture(kind: FaceKind, gold: boolean) {
   const p = new Path2D(GLYPH[kind]);
   x.save();
   x.translate(4, 6);
-  x.fillStyle = 'rgba(255,250,235,.6)';
+  x.fillStyle = skin.inkEdge;
   x.fill(p);
   x.restore();
-  x.fillStyle = '#2b1a0c';
+  x.fillStyle = skin.ink;
   x.fill(p);
   x.restore();
   const t = tex(c);
@@ -621,7 +799,7 @@ export function coinEdgeTexture() {
 
 // ---------- table surfaces ----------
 
-export type TableKind = 'cloth' | 'oak' | 'wool' | 'leather' | 'stone';
+export type TableKind = 'cloth' | 'oak' | 'wool' | 'leather' | 'stone' | 'fur' | 'ice' | 'ember';
 
 export interface Surface {
   map: THREE.Texture;
@@ -631,6 +809,9 @@ export interface Surface {
   color: string;
   /** How many times the texture repeats across the 40x40 table. */
   repeat: number;
+  /** Self-lit parts (glowing runes), drawn white-tinted through this map. */
+  emissive?: THREE.Texture;
+  emissiveIntensity?: number;
 }
 
 /** Draws with wrap-around so the tile joins seamlessly. */
@@ -882,6 +1063,226 @@ function stoneSurface(): Surface {
   return { map: tiled(c), bump: tiledData(bc), bumpScale: 3, roughness: 0.88, color: '#ffffff', repeat: 4 };
 }
 
+/** Bear fur: dense short strands that flow in soft swirls, darker at the roots. */
+function furSurface(): Surface {
+  const S = 512;
+  const [c, x] = canvas(S);
+  const [bc, b] = canvas(S);
+  x.fillStyle = '#3a2416';
+  x.fillRect(0, 0, S, S);
+  b.fillStyle = '#555';
+  b.fillRect(0, 0, S, S);
+  // large soft patches of lighter and darker fur
+  for (let i = 0; i < 24; i++) {
+    const r = 40 + Math.random() * 110;
+    const cx = Math.random() * S;
+    const cy = Math.random() * S;
+    const light = Math.random() < 0.5;
+    wrapped(S, cx, cy, r, (ox, oy) => {
+      const g = x.createRadialGradient(cx + ox, cy + oy, 0, cx + ox, cy + oy, r);
+      g.addColorStop(0, light ? 'rgba(140,95,55,.25)' : 'rgba(15,8,3,.3)');
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      x.fillStyle = g;
+      x.fillRect(cx + ox - r, cy + oy - r, r * 2, r * 2);
+    });
+  }
+  // strands: the direction follows a smooth periodic field so the tile joins
+  const dir = (px: number, py: number) =>
+    Math.PI * 0.5 + Math.sin((px / S) * Math.PI * 4) * 0.9 + Math.cos((py / S) * Math.PI * 2) * 0.7;
+  for (let i = 0; i < 18000; i++) {
+    const px = Math.random() * S;
+    const py = Math.random() * S;
+    const a = dir(px, py) + (Math.random() - 0.5) * 0.5;
+    const len = 6 + Math.random() * 10;
+    const tip = Math.random();
+    const col = tip < 0.55 ? `rgba(20,10,4,${0.25 + Math.random() * 0.3})` : tip < 0.9 ? `rgba(120,80,45,${0.2 + Math.random() * 0.3})` : `rgba(200,160,110,${0.2 + Math.random() * 0.25})`;
+    const ex = Math.cos(a) * len;
+    const ey = Math.sin(a) * len;
+    wrapped(S, px, py, len, (ox, oy) => {
+      x.strokeStyle = col;
+      x.lineWidth = 1 + Math.random() * 0.6;
+      x.beginPath();
+      x.moveTo(px + ox, py + oy);
+      x.lineTo(px + ox + ex, py + oy + ey);
+      x.stroke();
+      b.strokeStyle = tip < 0.55 ? 'rgba(30,30,30,.35)' : 'rgba(220,220,220,.35)';
+      b.lineWidth = 1.2;
+      b.beginPath();
+      b.moveTo(px + ox, py + oy);
+      b.lineTo(px + ox + ex, py + oy + ey);
+      b.stroke();
+    });
+  }
+  return { map: tiled(c), bump: tiledData(bc), bumpScale: 2.2, roughness: 1, color: '#ffffff', repeat: 6 };
+}
+
+/** Frozen lake ice: deep blue with white crack webs, trapped bubbles and rime. */
+function iceSurface(): Surface {
+  const S = 1024;
+  const [c, x] = canvas(S);
+  const [bc, b] = canvas(S);
+  x.fillStyle = '#28465a';
+  x.fillRect(0, 0, S, S);
+  b.fillStyle = '#9a9a9a';
+  b.fillRect(0, 0, S, S);
+  // depth: darker and lighter clouds under the surface
+  for (let i = 0; i < 50; i++) {
+    const r = 60 + Math.random() * 180;
+    const cx = Math.random() * S;
+    const cy = Math.random() * S;
+    const tone = Math.random() < 0.5 ? 'rgba(170,215,235,.12)' : 'rgba(8,22,34,.18)';
+    wrapped(S, cx, cy, r, (ox, oy) => {
+      const g = x.createRadialGradient(cx + ox, cy + oy, 0, cx + ox, cy + oy, r);
+      g.addColorStop(0, tone);
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      x.fillStyle = g;
+      x.fillRect(cx + ox - r, cy + oy - r, r * 2, r * 2);
+    });
+  }
+  // crack webs: long white lines with short branches
+  const crack = (px: number, py: number, a: number, n: number, w: number) => {
+    for (let k = 0; k < n; k++) {
+      a += (Math.random() - 0.5) * 0.7;
+      const nx = px + Math.cos(a) * 22;
+      const ny = py + Math.sin(a) * 22;
+      wrapped(S, px, py, 30, (ox, oy) => {
+        x.strokeStyle = `rgba(225,245,255,${0.35 + Math.random() * 0.3})`;
+        x.lineWidth = w;
+        x.beginPath();
+        x.moveTo(px + ox, py + oy);
+        x.lineTo(nx + ox, ny + oy);
+        x.stroke();
+        b.strokeStyle = '#333';
+        b.lineWidth = w + 1;
+        b.beginPath();
+        b.moveTo(px + ox, py + oy);
+        b.lineTo(nx + ox, ny + oy);
+        b.stroke();
+      });
+      if (w > 1 && Math.random() < 0.18) crack(nx, ny, a + (Math.random() < 0.5 ? 1 : -1) * (0.6 + Math.random()), 3 + Math.floor(Math.random() * 6), w * 0.6);
+      px = nx;
+      py = ny;
+    }
+  };
+  for (let i = 0; i < 9; i++) crack(Math.random() * S, Math.random() * S, Math.random() * Math.PI * 2, 14 + Math.floor(Math.random() * 16), 2.2);
+  // trapped bubbles
+  for (let i = 0; i < 260; i++) {
+    const px = Math.random() * S;
+    const py = Math.random() * S;
+    const r = 1.5 + Math.random() * 4;
+    x.fillStyle = 'rgba(235,250,255,.25)';
+    x.beginPath();
+    x.arc(px, py, r, 0, Math.PI * 2);
+    x.fill();
+    x.fillStyle = 'rgba(255,255,255,.6)';
+    x.fillRect(px - r * 0.4, py - r * 0.4, 1.5, 1.5);
+  }
+  noise(x, S, S, 0.05, 20000, 2);
+  noise(b, S, S, 0.12, 20000, 2);
+  return { map: tiled(c), bump: tiledData(bc), bumpScale: 1, roughness: 0.28, color: '#ffffff', repeat: 4 };
+}
+
+/** Rune staves as strokes in a 0..1 box (no font needed). */
+const RUNE_STROKES: [number, number, number, number][][] = [
+  // fehu
+  [[0.3, 0, 0.3, 1], [0.3, 0.15, 0.75, 0], [0.3, 0.4, 0.75, 0.25]],
+  // uruz
+  [[0.25, 0, 0.25, 1], [0.25, 0, 0.75, 0.3], [0.75, 0.3, 0.75, 1]],
+  // thurisaz
+  [[0.3, 0, 0.3, 1], [0.3, 0.3, 0.7, 0.5], [0.7, 0.5, 0.3, 0.7]],
+  // ansuz
+  [[0.3, 0, 0.3, 1], [0.3, 0, 0.7, 0.25], [0.3, 0.3, 0.7, 0.55]],
+  // kenaz
+  [[0.7, 0, 0.3, 0.5], [0.3, 0.5, 0.7, 1]],
+  // tiwaz
+  [[0.5, 0, 0.5, 1], [0.5, 0, 0.2, 0.3], [0.5, 0, 0.8, 0.3]],
+  // algiz
+  [[0.5, 0, 0.5, 1], [0.5, 0.45, 0.2, 0.1], [0.5, 0.45, 0.8, 0.1]],
+  // othala
+  [[0.5, 0, 0.8, 0.3], [0.8, 0.3, 0.5, 0.6], [0.5, 0.6, 0.2, 0.3], [0.2, 0.3, 0.5, 0], [0.5, 0.6, 0.15, 1], [0.5, 0.6, 0.85, 1]],
+];
+
+/** Charred planks with runes burnt in and still glowing like embers. */
+function emberSurface(): Surface {
+  const S = 1024;
+  const [c, x] = canvas(S);
+  const [bc, b] = canvas(S);
+  const [ec, e] = canvas(S);
+  e.fillStyle = '#000';
+  e.fillRect(0, 0, S, S);
+  b.fillStyle = '#888';
+  b.fillRect(0, 0, S, S);
+  const planks = 5;
+  const ph = S / planks;
+  for (let p = 0; p < planks; p++) {
+    const y0 = p * ph;
+    x.fillStyle = `hsl(${18 + Math.random() * 8},${22 + Math.random() * 10}%,${9 + Math.random() * 5}%)`;
+    x.fillRect(0, y0, S, ph);
+    // charred grain and alligator cracks
+    for (let i = 0; i < 50; i++) {
+      const yy = y0 + Math.random() * ph;
+      const f = (Math.PI * 2 * (1 + Math.floor(Math.random() * 3))) / S;
+      const ph0 = Math.random() * Math.PI * 2;
+      x.strokeStyle = Math.random() < 0.7 ? `rgba(0,0,0,${0.2 + Math.random() * 0.3})` : `rgba(120,70,40,${0.08 + Math.random() * 0.1})`;
+      x.lineWidth = 1 + Math.random() * 2;
+      x.beginPath();
+      for (let xx = 0; xx <= S; xx += 16) {
+        const yv = Math.min(y0 + ph - 2, Math.max(y0 + 2, yy + Math.sin(xx * f + ph0) * 3));
+        if (xx === 0) x.moveTo(xx, yv);
+        else x.lineTo(xx, yv);
+      }
+      x.stroke();
+    }
+    for (let i = 0; i < 40; i++) {
+      const cx = Math.random() * S;
+      const cy = y0 + 6 + Math.random() * (ph - 12);
+      const w = 10 + Math.random() * 30;
+      x.fillStyle = 'rgba(0,0,0,.45)';
+      x.fillRect(cx, cy, w, 1.5);
+      // a few cracks still smoulder
+      if (Math.random() < 0.25) {
+        e.fillStyle = `rgba(255,${90 + Math.random() * 60},20,${0.3 + Math.random() * 0.3})`;
+        e.fillRect(cx, cy, w, 1.5);
+      }
+    }
+    x.fillStyle = 'rgba(0,0,0,.85)';
+    x.fillRect(0, y0, S, 3);
+    b.fillStyle = '#222';
+    b.fillRect(0, y0, S, 4);
+    // burnt-in runes along the plank, glowing from inside
+    const n = 3;
+    for (let k = 0; k < n; k++) {
+      const strokes = RUNE_STROKES[Math.floor(Math.random() * RUNE_STROKES.length)];
+      const h = ph * 0.55;
+      const w = h * 0.7;
+      const rx = (k + 0.2 + Math.random() * 0.6) * (S / n) - w / 2;
+      const ry = y0 + (ph - h) / 2;
+      const draw = (ctx: CanvasRenderingContext2D, lw: number, style: string) => {
+        ctx.strokeStyle = style;
+        ctx.lineWidth = lw;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        for (const [ax, ay, bx, by] of strokes) {
+          ctx.moveTo(rx + ax * w, ry + ay * h);
+          ctx.lineTo(rx + bx * w, ry + by * h);
+        }
+        ctx.stroke();
+      };
+      draw(x, 14, 'rgba(0,0,0,.7)');
+      draw(x, 7, '#c8501a');
+      draw(x, 3, '#ffd27a');
+      draw(b, 12, '#222');
+      draw(e, 16, 'rgba(255,90,20,.35)');
+      draw(e, 7, 'rgba(255,140,40,.9)');
+      draw(e, 3, '#ffe0a0');
+    }
+  }
+  noise(x, S, S, 0.06, 20000, 2);
+  noise(b, S, S, 0.2, 30000, 2);
+  const emissive = tiled(ec);
+  return { map: tiled(c), bump: tiledData(bc), bumpScale: 2, roughness: 0.85, color: '#ffffff', repeat: 3, emissive, emissiveIntensity: 1.3 };
+}
+
 const surfaces = new Map<TableKind, Surface>();
 export function tableSurface(kind: TableKind): Surface {
   let s = surfaces.get(kind);
@@ -895,10 +1296,30 @@ export function tableSurface(kind: TableKind): Surface {
             ? leatherSurface()
             : kind === 'stone'
               ? stoneSurface()
-              : { map: clothTexture(), roughness: 0.95, color: '#b9bba8', repeat: 8 };
+              : kind === 'fur'
+                ? furSurface()
+                : kind === 'ice'
+                  ? iceSurface()
+                  : kind === 'ember'
+                    ? emberSurface()
+                    : { map: clothTexture(), roughness: 0.95, color: '#b9bba8', repeat: 8 };
     s.map.repeat.set(s.repeat, s.repeat);
     s.bump?.repeat.set(s.repeat, s.repeat);
+    s.emissive?.repeat.set(s.repeat, s.repeat);
     surfaces.set(kind, s);
   }
   return s;
+}
+
+/** Applies a table surface to a standard material (main scene and coin toss). */
+export function applySurface(m: THREE.MeshStandardMaterial, s: Surface) {
+  m.map = s.map;
+  m.bumpMap = s.bump ?? null;
+  m.bumpScale = s.bumpScale ?? 1;
+  m.roughness = s.roughness;
+  m.color.set(s.color);
+  m.emissiveMap = s.emissive ?? null;
+  m.emissive.set(s.emissive ? '#ffffff' : '#000000');
+  m.emissiveIntensity = s.emissiveIntensity ?? 1;
+  m.needsUpdate = true;
 }

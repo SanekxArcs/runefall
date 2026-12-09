@@ -5,7 +5,9 @@ import { usePadHandler, usePadHints } from './gamepad';
 import { FaceGlyph, TokenGlyph } from './icons';
 import { Modal } from './Modal';
 import { FavorCard } from './parts';
+import { ShareResultButton } from './ShareCardButton';
 import { sfx } from './sound';
+import { rich, t, tx } from '../i18n/react';
 
 export function Draft({
   state,
@@ -28,9 +30,9 @@ export function Draft({
     seat === null
       ? []
       : [
-          [['up', 'down', 'left', 'right'], 'Руна'],
-          ['a', 'Взяти / прибрати'],
-          ['y', 'Підтвердити вибір'],
+          [['up', 'down', 'left', 'right'], t('draft.padRune')],
+          ['a', t('draft.padToggle')],
+          ['y', t('draft.padConfirm')],
         ],
   );
   usePadHandler((b) => {
@@ -41,8 +43,8 @@ export function Draft({
   if (seat === null) {
     return (
       <div className="screen draft">
-        <h1 className="title-sm">Вибір рун</h1>
-        <p className="waiting">Суперник обирає свої руни…</p>
+        <h1 className="title-sm">{t('draft.title')}</h1>
+        <p className="waiting">{t('draft.waiting')}</p>
       </div>
     );
   }
@@ -52,10 +54,10 @@ export function Draft({
   };
   return (
     <div className="screen draft">
-      <h1 className="title-sm">{local ? `${state.players[seat].name}, ` : ''}обери {POWERS_PER_PLAYER} руни</h1>
-      <p className="muted">
-        Руни ти береш на всю гру. Щораунду можна закликати одну з них, якщо вистачить жетонів.
-      </p>
+      <h1 className="title-sm">
+        {local ? t('draft.pickNamed', { name: state.players[seat].name, n: POWERS_PER_PLAYER }) : t('draft.pick', { n: POWERS_PER_PLAYER })}
+      </h1>
+      <p className="muted">{t('draft.text')}</p>
       <div className={`draft-grid ${chosen.length >= POWERS_PER_PLAYER ? 'full' : ''}`}>
         {POWER_IDS.map((id) => {
           const n = chosen.indexOf(id);
@@ -84,7 +86,7 @@ export function Draft({
             onDone(seat, chosen);
           }}
         >
-          Взяти руни
+          {t('draft.take')}
         </button>
       </div>
     </div>
@@ -125,13 +127,13 @@ export function Coin({ state, onDone }: { state: GameState; onDone?: () => void 
       <div className="scene-host" ref={host} />
       <div className="coin-legend">
         <span>
-          <b>Голова</b> · {state.players[0].name}
+          <b>{t('coin.heads')}</b> · {state.players[0].name}
         </span>
         <span>
-          <b>Хрест</b> · {state.players[1].name}
+          <b>{t('coin.tails')}</b> · {state.players[1].name}
         </span>
       </div>
-      <h2 className={`coin-result ${landed ? 'show' : ''}`}>{state.players[r].name} кидає першим</h2>
+      <h2 className={`coin-result ${landed ? 'show' : ''}`}>{t('coin.first', { name: state.players[r].name })}</h2>
     </div>
   );
 }
@@ -141,44 +143,67 @@ export function GameOver({
   bottom,
   local,
   onRematch,
+  rematchLabel = t('over.rematch'),
+  rematchMain = false,
   onMenu,
   onSaga,
+  sagaLabel = t('over.onSaga'),
   note,
+  shareNote,
 }: {
   state: GameState;
   bottom: Seat;
   local: boolean;
   onRematch: () => void;
+  /** Label of the rematch button (campaign trials use it for the next foe or a new run). */
+  rematchLabel?: string;
+  /** Show the rematch button as the main action, ahead of the Saga one. */
+  rematchMain?: boolean;
   onMenu: () => void;
   /** Campaign games: back to the Saga screen. */
   onSaga?: () => void;
+  sagaLabel?: string;
   /** An extra line under the score (e.g. a campaign reward). */
   note?: string;
+  /** Extra line on the share card (Saga foe, trial streak); defaults to `note`. */
+  shareNote?: string;
 }) {
   const w = state.winner;
   const title =
-    w === 'draw' ? 'Нічия' : local ? `${state.players[w as Seat].name} перемагає!` : w === bottom ? 'Перемога!' : 'Поразка';
+    w === 'draw'
+      ? t('over.draw')
+      : local
+        ? t('over.wins', { name: state.players[w as Seat].name })
+        : w === bottom
+          ? t('over.win')
+          : t('over.loss');
+  const sagaMain = !!onSaga && !rematchMain;
+  const rematch = (
+    <button className={`btn ${sagaMain ? '' : 'primary big'}`} onClick={onRematch}>
+      {rematchLabel}
+    </button>
+  );
   return (
     <div className="screen over">
       <div className="over-card">
         <div className="over-rune">{w === 'draw' ? 'ᛞ' : 'ᛏ'}</div>
         <h1 className="title-sm">{title}</h1>
         <p className="muted">
-          {state.players[0].name}: {state.players[0].hp} ♥ · {state.players[1].name}: {state.players[1].hp} ♥ · раундів: {state.round}
+          {t('over.score', { n1: state.players[0].name, h1: state.players[0].hp, n2: state.players[1].name, h2: state.players[1].hp, r: state.round })}
         </p>
         {note && <p className="over-note">{note}</p>}
         <div className="row">
+          {!sagaMain && rematch}
           {onSaga && (
-            <button className="btn primary big" onClick={onSaga}>
-              Далі в Сагу
+            <button className={`btn ${sagaMain ? 'primary big' : ''}`} onClick={onSaga}>
+              {sagaLabel}
             </button>
           )}
-          <button className={`btn ${onSaga ? '' : 'primary big'}`} onClick={onRematch}>
-            Реванш
-          </button>
+          {sagaMain && rematch}
           <button className="btn ghost" onClick={onMenu}>
-            У меню
+            {t('common.toMenu')}
           </button>
+          <ShareResultButton state={state} bottom={bottom} local={local} note={shareNote ?? note} />
         </div>
       </div>
     </div>
@@ -189,71 +214,54 @@ export function Rules({ onClose }: { onClose: () => void }) {
   const titleId = useId();
   return (
     <Modal onClose={onClose} labelledBy={titleId} cardClassName="modal-card rules">
-      <button className="close" onClick={onClose} aria-label="Закрити">
+      <button className="close" onClick={onClose} aria-label={t('common.close')}>
         ×
       </button>
-      <h2 id={titleId}>Як грати</h2>
-      <p>
-        Двоє воїнів, у кожного <b>15 каменів здоров'я</b> і 6 кістяних кубиків. Хто першим втратить усі камені, програв.
-      </p>
-      <h3>Грані кубиків</h3>
+      <h2 id={titleId}>{t('rules.title')}</h2>
+      <p>{rich('rules.intro')}</p>
+      <h3>{t('rules.faces')}</h3>
       <ul className="faces">
         {(['axe', 'arrow', 'helm', 'shield', 'hand'] as const).map((k) => (
           <li key={k}>
             <span className="mini-face">
               <FaceGlyph kind={k} />
             </span>
-            {
-              {
-                axe: 'Сокира: удар зблизька. Кожен шолом суперника блокує одну.',
-                arrow: 'Стріла: удар здалеку. Кожен щит суперника блокує одну.',
-                helm: 'Шолом: блокує одну сокиру.',
-                shield: 'Щит: блокує одну стрілу.',
-                hand: 'Рука: краде 1 жетон у суперника.',
-              }[k]
-            }
+            {t(`rules.face.${k}`)}
           </li>
         ))}
         <li>
           <span className="mini-face gold">
             <TokenGlyph />
           </span>
-          Грань у золотій рамці дає +1 жетон рун на самому початку битви. Навіть якщо кубик заблокував Підступ, жетон
-          він усе одно дає.
+          {t('rules.gold')}
         </li>
       </ul>
-      <h3>Раунд</h3>
+      <h3>{t('rules.round')}</h3>
       <ol>
-        <li>
-          <b>Кидки.</b> Гравці кидають по черзі, у кожного до 3 кидків. Після кидка вибираєш кубики, які залишаєш. Решту
-          перекидаєш у наступний хід. Після третього кидка залишається все.
-        </li>
-        <li>
-          <b>Руни.</b> Кожен таємно обирає одну зі своїх трьох рун і її рівень (1-3) або пропускає. Ціна і пріоритет написані на картці.
-        </li>
-        <li>
-          <b>Битва.</b> Золоті грані дають жетони. Далі руни з пріоритетом 1-5 (менший спрацьовує раніше), потім сокири проти
-          шоломів і стріли проти щитів, потім руки крадуть жетони, і насамкінець руни з пріоритетом 6-7. Якщо на руну бракує
-          жетонів, вона не спрацьовує і нічого не коштує.
-        </li>
-        <li>
-          <b>Хто впав, той програв.</b> Битва йде по черзі: золото → руни 1-5 → сокири (спершу той, хто кидав першим,
-          потім другий) → стріли (так само) → руки → руни 6-7. Хто першим втратив останній камінь, програє одразу, і
-          битва на цьому зупиняється. Тож хто перший доб'є, той і переміг, навіть якщо суперник міг би добити у
-          відповідь.
-        </li>
-        <li>Наступний раунд першим кидає інший гравець.</li>
-        <li>
-          <b>Довгий бій.</b> З 10-го раунду кожна атака сокирами і стрілами отримує +1 удар, навіть якщо такої грані немає. З
-          15-го раунду +2, з 20-го +3 і так далі.
-        </li>
+        {(['rules.r1', 'rules.r2', 'rules.r3', 'rules.r4', 'rules.r5', 'rules.r6'] as const).map((k) => (
+          <li key={k}>{rich(k)}</li>
+        ))}
       </ol>
-      <p className="muted">Порада: жетони накопичуються між раундами. Іноді краще пропустити руну і вдарити потужніше потім.</p>
-      <h3>Подяки</h3>
+      <p className="muted">{t('rules.tip')}</p>
+      <h3>{t('rules.thanks')}</h3>
       <p className="muted small credits">
-        Іконки: <a href="https://game-icons.net" target="_blank" rel="noreferrer">game-icons.net</a> (Lorc, Delapouite), CC BY 3.0.
-        Звуки: <a href="https://kenney.nl" target="_blank" rel="noreferrer">Kenney</a>, CC0. Музика: RandomMind («Kings Feast»), Eldritch Grim
-        («Viking Tales»), камін: PagDev, усе з <a href="https://opengameart.org" target="_blank" rel="noreferrer">OpenGameArt</a>, CC0.
+        {tx('rules.credits', {
+          gi: (
+            <a href="https://game-icons.net" target="_blank" rel="noreferrer">
+              game-icons.net
+            </a>
+          ),
+          kenney: (
+            <a href="https://kenney.nl" target="_blank" rel="noreferrer">
+              Kenney
+            </a>
+          ),
+          oga: (
+            <a href="https://opengameart.org" target="_blank" rel="noreferrer">
+              OpenGameArt
+            </a>
+          ),
+        })}
       </p>
     </Modal>
   );

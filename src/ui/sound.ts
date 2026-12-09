@@ -41,16 +41,53 @@ export interface SoundSettings {
   musicVol: number;
 }
 const KEY = 'runefall-sound';
-const DEFAULTS: SoundSettings = { sfx: true, music: true, sfxVol: 0.8, musicVol: 0.45 };
+/** Bumped when stored settings need a migration (2: music default 0.45 -> 0.6). */
+const SETTINGS_VERSION = 2;
+const OLD_MUSIC_DEFAULT = 0.45;
+const DEFAULTS: SoundSettings = { sfx: true, music: true, sfxVol: 0.8, musicVol: 0.6 };
+
+const isVol = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1;
+/** Keeps only well-formed values (finite volumes in 0..1, real booleans); anything else falls back. */
+function sanitize(raw: unknown, fallback: SoundSettings): SoundSettings {
+  const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  return {
+    sfx: typeof o.sfx === 'boolean' ? o.sfx : fallback.sfx,
+    music: typeof o.music === 'boolean' ? o.music : fallback.music,
+    sfxVol: isVol(o.sfxVol) ? o.sfxVol : fallback.sfxVol,
+    musicVol: isVol(o.musicVol) ? o.musicVol : fallback.musicVol,
+  };
+}
+
+function saveSettings() {
+  try {
+    localStorage.setItem(KEY, JSON.stringify({ ...settings, v: SETTINGS_VERSION }));
+  } catch {
+    /* ignore */
+  }
+}
 
 function loadSettings(): SoundSettings {
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) return { ...DEFAULTS, ...JSON.parse(raw) };
+    if (raw) {
+      const parsed: unknown = JSON.parse(raw);
+      const s = sanitize(parsed, DEFAULTS);
+      const v = parsed && typeof parsed === 'object' ? (parsed as { v?: unknown }).v : undefined;
+      if (v !== SETTINGS_VERSION) {
+        // one-time migration: the old music default sounded too quiet next to the effects
+        if (s.musicVol === OLD_MUSIC_DEFAULT) s.musicVol = DEFAULTS.musicVol;
+        try {
+          localStorage.setItem(KEY, JSON.stringify({ ...s, v: SETTINGS_VERSION }));
+        } catch {
+          /* ignore */
+        }
+      }
+      return s;
+    }
     // older versions only stored a mute flag
     if (localStorage.getItem('runefall-muted') === '1') return { ...DEFAULTS, sfx: false, music: false };
   } catch {
-    /* storage blocked */
+    /* storage blocked or bad JSON */
   }
   return { ...DEFAULTS };
 }
@@ -64,7 +101,10 @@ type Premute = { sfx: boolean; music: boolean };
 function loadPremute(): Premute | null {
   try {
     const raw = localStorage.getItem(PREMUTE_KEY);
-    return raw ? (JSON.parse(raw) as Premute) : null;
+    const p: unknown = raw ? JSON.parse(raw) : null;
+    if (!p || typeof p !== 'object') return null;
+    const { sfx: a, music: b } = p as Record<string, unknown>;
+    return typeof a === 'boolean' && typeof b === 'boolean' ? { sfx: a, music: b } : null;
   } catch {
     return null;
   }
@@ -87,15 +127,15 @@ export function setSound(patch: Partial<SoundSettings>) {
   writeSound(patch);
 }
 function writeSound(patch: Partial<SoundSettings>) {
-  settings = { ...settings, ...patch };
-  try {
-    localStorage.setItem(KEY, JSON.stringify(settings));
-  } catch {
-    /* ignore */
-  }
+  settings = sanitize({ ...settings, ...patch }, settings);
+  saveSettings();
   applyGains();
-  if (settings.music) startMusic();
-  else stopMusic();
+  if (settings.music) {
+    // the music tracks are only fetched once music is wanted (this runs from the settings click)
+    if (unlocked) primeDeck();
+    startMusic();
+  } else stopMusic();
+  if (settings.sfx) prefetchAll();
   listeners.forEach((f) => f());
 }
 export function onSound(f: () => void) {
@@ -131,16 +171,19 @@ function ac() {
     ctx = new AudioContext();
     sfxBus = ctx.createGain();
     musicBus = ctx.createGain();
-    // a gentle limiter on the master so stacked hits and music don't clip
-    const master = ctx.createDynamicsCompressor();
-    master.threshold.value = -10;
-    master.knee.value = 6;
-    master.ratio.value = 12;
-    master.attack.value = 0.003;
-    master.release.value = 0.25;
-    sfxBus.connect(master);
-    musicBus.connect(master);
-    master.connect(ctx.destination);
+    // A gentle limiter on the effects only, so stacked hits don't clip. Music bypasses it:
+    // sharing one compressor made the music pump under every hit. The compressor's automatic
+    // makeup gain is small at these settings (~+2.7 dB vs ~+5.5 dB before); together with the
+    // higher music default the overall loudness stays about where it was.
+    const limiter = ctx.createDynamicsCompressor();
+    limiter.threshold.value = -6;
+    limiter.knee.value = 4;
+    limiter.ratio.value = 4;
+    limiter.attack.value = 0.002;
+    limiter.release.value = 0.15;
+    sfxBus.connect(limiter);
+    limiter.connect(ctx.destination);
+    musicBus.connect(ctx.destination);
     applyGains();
   }
   resume();
@@ -164,18 +207,36 @@ function applyGains() {
 
 const buffers = new Map<string, AudioBuffer>();
 const loading = new Map<string, Promise<void>>();
+// raw files fetched ahead of the first gesture (fetching needs no gesture, decoding needs the context)
+const raw = new Map<string, Promise<ArrayBuffer | null>>();
+function fetchRaw(name: string) {
+  let p = raw.get(name);
+  if (!p) {
+    p = fetch(`${BASE}sfx/${name}.mp3`)
+      .then((r) => (r.ok ? r.arrayBuffer() : null))
+      .catch(() => null);
+    raw.set(name, p);
+  }
+  return p;
+}
 function load(name: string) {
   if (buffers.has(name) || loading.has(name)) return loading.get(name);
-  const p = fetch(`${BASE}sfx/${name}.mp3`)
-    .then((r) => r.arrayBuffer())
-    .then((a) => ac().decodeAudioData(a))
-    .then((b) => void buffers.set(name, b))
+  const p = fetchRaw(name)
+    .then((a) => (a ? ac().decodeAudioData(a) : null))
+    .then((b) => void (b && buffers.set(name, b)))
     .catch(() => undefined);
   loading.set(name, p);
   return p;
 }
 function preloadAll() {
   for (const names of Object.values(FILES)) names.forEach(load);
+}
+let prefetched = false;
+/** Downloads the effect files in the background so the very first tap already has its sound. */
+function prefetchAll() {
+  if (prefetched || typeof fetch === 'undefined') return;
+  prefetched = true;
+  for (const names of Object.values(FILES)) names.forEach(fetchRaw);
 }
 
 // Browsers only allow sound after a user gesture: unlock, preload and start music on the first one.
@@ -186,27 +247,116 @@ function unlock() {
     return;
   }
   unlocked = true;
-  // iOS: play through the silent switch like a game, not like a ringtone
+  // iOS: 'ambient' mixes with whatever the player is already listening to (their own music,
+  // a podcast) instead of stopping it; note it also follows the silent switch.
   try {
     const nav = navigator as Navigator & { audioSession?: { type: string } };
-    if ('audioSession' in navigator && nav.audioSession) nav.audioSession.type = 'playback';
+    if ('audioSession' in navigator && nav.audioSession) nav.audioSession.type = 'ambient';
   } catch {
     /* not supported */
   }
   ac();
   preloadAll();
-  primeDeck();
-  if (settings.music) startMusic();
+  if (settings.music) {
+    primeDeck();
+    startMusic();
+  }
 }
 if (typeof window !== 'undefined') {
-  for (const ev of ['pointerdown', 'keydown', 'touchend'] as const) window.addEventListener(ev, unlock, { once: false, passive: true });
+  // capture phase on window runs before any element's own handler (the 3D canvas plays a sound
+  // on pointerdown), so the very first gesture already has a running context
+  for (const ev of ['pointerdown', 'keydown', 'touchend'] as const) window.addEventListener(ev, unlock, { capture: true, passive: true });
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) pauseMusic();
-    else {
+    if (document.hidden) {
+      pauseMusic();
+      cancelSfx(true);
+    } else {
       resume();
       if (settings.music && unlocked) startMusic();
     }
   });
+  if (settings.sfx) {
+    const idle = (window as Window & { requestIdleCallback?: (f: () => void) => number }).requestIdleCallback;
+    if (idle) idle(prefetchAll);
+    else setTimeout(prefetchAll, 1500);
+  }
+}
+
+// ---------- voices ----------
+
+/** A sound that was started (or scheduled), so it can be counted and cut short. */
+interface Voice {
+  start: number;
+  end: number;
+  cut: (at: number) => void;
+}
+let voices: Voice[] = [];
+/** Hard cap on simultaneous voices (counting each synth partial); phones choke on more. */
+const MAX_VOICES = 16;
+/** >0 while effects are being skipped: nothing may make a sound. */
+let hush = 0;
+/** Bumped whenever pending sounds are cancelled, so late-loading ones don't sneak in afterwards. */
+let epoch = 0;
+
+/**
+ * Whether a new sound may start now. Drops it while the tab is hidden, while effects are being
+ * skipped, when too many voices already play, and when the context isn't running outside a
+ * user gesture (a suspended context would queue them all and play them in one burst later).
+ */
+function canPlay(n = 1) {
+  if (!settings.sfx || !unlocked || hush > 0) return false;
+  if (typeof document !== 'undefined' && document.hidden) return false;
+  const c = ac();
+  if (c.state !== 'running') {
+    const ua = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation;
+    // inside a gesture resume() is already on its way: let this one through
+    if (!ua || !ua.isActive) return false;
+  }
+  const now = c.currentTime;
+  voices = voices.filter((v) => v.end > now);
+  return voices.length + n <= MAX_VOICES;
+}
+function addVoice(start: number, end: number, gain: GainNode, nodes: AudioScheduledSourceNode[]) {
+  voices.push({
+    start,
+    end,
+    cut: (at) => {
+      gain.gain.cancelScheduledValues(at);
+      gain.gain.setTargetAtTime(0, at, 0.015);
+      for (const n of nodes)
+        try {
+          n.stop(at + 0.1);
+        } catch {
+          /* already stopped */
+        }
+    },
+  });
+}
+
+/**
+ * Cuts every effect sound that is pending or still ringing (quick fade). Sounds started in this
+ * very moment (e.g. the click of the skip button itself) are kept unless `all` is set.
+ */
+export function cancelSfx(all = false) {
+  epoch++;
+  if (!ctx) return;
+  const now = ctx.currentTime;
+  voices = voices.filter((v) => {
+    if (v.end <= now) return false;
+    if (!all && Math.abs(v.start - now) < 0.03) return true;
+    v.cut(now);
+    return false;
+  });
+}
+
+/** Runs `fn` with all effect sounds suppressed (used while skipping animations to their end). */
+export function withoutSfx<T>(fn: () => T): T {
+  hush++;
+  try {
+    return fn();
+  } finally {
+    hush--;
+  }
 }
 
 interface PlayOpts {
@@ -221,7 +371,7 @@ const VOICE_WINDOW = 0.06;
 const VOICE_LEVELS = [1, 0.75, 0.55]; // a 4th voice inside the window is dropped
 
 function play(group: Group, o: PlayOpts = {}) {
-  if (!settings.sfx || !unlocked) return;
+  if (!canPlay()) return;
   const names = FILES[group];
   // never the same variant twice in a row
   let i = Math.floor(Math.random() * names.length);
@@ -231,10 +381,11 @@ function play(group: Group, o: PlayOpts = {}) {
   if (buf) return start(group, buf, o);
   // not decoded yet (usually the very first sound): play it if it arrives almost at once
   const asked = performance.now();
+  const ep = epoch;
   void load(names[i])?.then(() => {
     const late = (performance.now() - asked) / 1000;
     const b = buffers.get(names[i]);
-    if (b && late <= 0.15 && settings.sfx) start(group, b, { ...o, delay: Math.max(0, (o.delay ?? 0) - late) });
+    if (b && late <= 0.15 && ep === epoch && canPlay()) start(group, b, { ...o, delay: Math.max(0, (o.delay ?? 0) - late) });
   });
 }
 
@@ -251,15 +402,17 @@ function start(group: Group, buf: AudioBuffer, o: PlayOpts) {
   const spread = single ? 0.26 : 0.12;
   const src = c.createBufferSource();
   src.buffer = buf;
-  src.playbackRate.value = (o.rate ?? 1) * (1 - spread / 2 + Math.random() * spread);
+  const rate = (o.rate ?? 1) * (1 - spread / 2 + Math.random() * spread);
+  src.playbackRate.value = rate;
   const g = c.createGain();
   g.gain.value = (o.vol ?? 1) * VOICE_LEVELS[near] * (single ? 0.85 + Math.random() * 0.15 : 1);
   src.connect(g).connect(sfxBus);
   src.start(at);
+  addVoice(at, at + buf.duration / rate, g, [src]);
 }
 
 function tone(freq: number, dur: number, type: OscillatorType, gain: number, delay = 0, slide = 0) {
-  if (!settings.sfx || !unlocked) return;
+  if (!canPlay()) return;
   const c = ac();
   const o = c.createOscillator();
   o.type = type;
@@ -273,11 +426,12 @@ function tone(freq: number, dur: number, type: OscillatorType, gain: number, del
   o.connect(g).connect(sfxBus);
   o.start(t);
   o.stop(t + dur + 0.05);
+  addVoice(t, t + dur + 0.05, g, [o]);
 }
 
 /** A war horn: two detuned saws through a soft low-pass, with a slow swell and a little vibrato. */
 function horn(base: number, dur: number, delay = 0, level = 0.11) {
-  if (!settings.sfx || !unlocked) return;
+  if (!canPlay(3)) return;
   const c = ac();
   const t = c.currentTime + delay;
   const lp = c.createBiquadFilter();
@@ -296,6 +450,7 @@ function horn(base: number, dur: number, delay = 0, level = 0.11) {
   const vibAmt = c.createGain();
   vibAmt.gain.value = 1.5;
   vib.connect(vibAmt);
+  const oscs: OscillatorNode[] = [vib];
   for (const [mul, det] of [
     [1, -6],
     [1, 7],
@@ -312,10 +467,13 @@ function horn(base: number, dur: number, delay = 0, level = 0.11) {
     o.connect(og).connect(lp);
     o.start(t);
     o.stop(t + dur + 0.1);
+    oscs.push(o);
   }
   vib.start(t);
   vib.stop(t + dur + 0.1);
   lp.connect(g).connect(sfxBus);
+  // three saws count as three voices
+  for (let k = 0; k < 3; k++) addVoice(t, t + dur + 0.1, g, k ? [] : oscs);
 }
 
 /** A soft rising shimmer for runes. */
@@ -408,8 +566,9 @@ export const sfx = {
   },
   /** Soft, quiet chime when it becomes this player's turn. */
   turn() {
-    tone(880, 0.35, 'sine', 0.025);
-    tone(1318.5, 0.5, 'sine', 0.02, 0.08);
+    // quiet, but still audible through a phone speaker
+    tone(880, 0.35, 'sine', 0.05);
+    tone(1318.5, 0.5, 'sine', 0.04, 0.08);
   },
   /** Online: the opponent joined (or came back). */
   join() {
@@ -470,7 +629,11 @@ function ensureDeck() {
  * iOS only lets a media element start playing from a user gesture. The next track is started
  * later from 'timeupdate', so both deck elements get a muted play/pause during the unlock gesture.
  */
+let deckPrimed = false;
 function primeDeck() {
+  // no track is downloaded until music is actually on
+  if (deckPrimed || !settings.music) return;
+  deckPrimed = true;
   ensureDeck();
   deck.forEach((a, k) => {
     if (!a.src) a.src = `${BASE}music/${TRACKS[(trackIdx + 1 + k) % TRACKS.length]}.mp3`;

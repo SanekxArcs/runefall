@@ -2,6 +2,7 @@ import type { MqttClient } from 'mqtt';
 import type Peer from 'peerjs';
 import type { DataConnection } from 'peerjs';
 import type { Action, GameState } from '../engine/engine';
+import { t } from '../i18n';
 
 // Online play tries peer-to-peer first (WebRTC): the PeerJS public broker only introduces
 // the two browsers and game traffic goes directly between them. When the two networks
@@ -62,6 +63,9 @@ interface Relay {
   close(): void;
 }
 
+/** How many recent message ids each relay remembers to drop duplicates. */
+const SEEN_MAX = 256;
+
 /** Checks the shape of a message from the other side before anything trusts it. */
 export function isNetMsg(x: unknown): x is NetMsg {
   if (!x || typeof x !== 'object') return false;
@@ -90,20 +94,31 @@ export function isNetMsg(x: unknown): x is NetMsg {
  * meet on a common one. Until the other side has spoken, messages go out on every broker;
  * after that only on the broker it last spoke from. `main` is false for a message that came
  * over some other broker (e.g. a stale goodbye after a broker hiccup).
+ * Every packet carries an id: a message sent over several brokers is delivered only once.
+ * `onDead` is called when the MQTT library itself can't be loaded (e.g. offline).
  */
-function relay(code: string, inbox: 'host' | 'guest', onMsg: (m: NetMsg, from: string, main: boolean) => void): Relay {
+function relay(
+  code: string,
+  inbox: 'host' | 'guest',
+  onMsg: (m: NetMsg, from: string, main: boolean) => void,
+  onDead?: () => void,
+): Relay {
   const me = newId();
   const outbox = inbox === 'host' ? 'guest' : 'host';
   const all: MqttClient[] = [];
   const ready = new Set<MqttClient>();
   let preferred: MqttClient | null = null;
   let closed = false;
-  const queue: NetMsg[] = [];
-  const pack = (m: NetMsg) => JSON.stringify({ from: me, m });
-  const publish = (c: MqttClient, m: NetMsg) => c.publish(topic(code, outbox), pack(m), { qos: 1 });
+  // packed (already serialised) messages waiting for the first broker
+  const queue: string[] = [];
+  // ids of recently seen packets, oldest first (a small LRU)
+  const seen = new Set<string>();
+  const pack = (m: NetMsg) => JSON.stringify({ from: me, id: newId(), m });
+  const publish = (c: MqttClient, p: string) => c.publish(topic(code, outbox), p, { qos: 1 });
   const targets = () => (preferred && ready.has(preferred) ? [preferred] : [...ready]);
   // the MQTT library is only downloaded when the relay is actually needed
   const lib = import('mqtt').then((x) => x.default);
+  lib.catch(() => !closed && onDead?.());
   const connect = async (i: number) => {
     if (closed) return;
     const url = BROKERS[i % BROKERS.length];
@@ -128,13 +143,21 @@ function relay(code: string, inbox: 'host' | 'guest', onMsg: (m: NetMsg, from: s
     c.on('close', () => ready.delete(c));
     c.on('message', (_t, buf) => {
       if (closed) return;
-      let from: unknown, m: unknown;
+      let from: unknown, id: unknown, m: unknown;
       try {
-        ({ from, m } = JSON.parse(buf.toString()) as { from: unknown; m: unknown });
+        ({ from, id, m } = JSON.parse(buf.toString()) as { from: unknown; id: unknown; m: unknown });
       } catch {
         return; // not ours
       }
       if (typeof from !== 'string' || from === me || !isNetMsg(m)) return;
+      // the same packet over a second broker (or a QoS 1 redelivery): drop it. Goodbyes are
+      // exempt: a broker re-sends the same last-will packet after each of its own blinks.
+      if (typeof id === 'string' && m.k !== 'bye') {
+        const key = `${from}:${id}`;
+        if (seen.has(key)) return;
+        seen.add(key);
+        if (seen.size > SEEN_MAX) seen.delete(seen.values().next().value as string);
+      }
       const main = !preferred || preferred === c;
       if (m.k !== 'bye') preferred = c;
       onMsg(m, from, main);
@@ -142,17 +165,19 @@ function relay(code: string, inbox: 'host' | 'guest', onMsg: (m: NetMsg, from: s
     // an unreachable broker keeps retrying quietly in the background (reconnectPeriod)
     c.on('error', () => undefined);
   };
-  BROKERS.forEach((_, i) => void connect(i));
+  BROKERS.forEach((_, i) => void connect(i).catch(() => undefined));
   return {
     send(m) {
       if (closed) return;
+      const p = pack(m);
       const t = targets();
-      if (t.length) t.forEach((c) => publish(c, m));
-      else queue.push(m);
+      if (t.length) t.forEach((c) => publish(c, p));
+      else queue.push(p);
     },
     close() {
       if (closed) return;
-      targets().forEach((c) => publish(c, { k: 'bye' }));
+      const p = pack({ k: 'bye' });
+      targets().forEach((c) => publish(c, p));
       closed = true;
       const cs = [...all];
       setTimeout(() => cs.forEach((c) => c.end(true)), 300);
@@ -169,7 +194,7 @@ const loadPeer = () => {
   peerLib.catch(() => (peerLib = null));
   return peerLib;
 };
-const NO_LIB = 'Не вдалося завантажити модуль мережевої гри. Перевір інтернет і спробуй ще раз.';
+const noLib = () => t('net.noLib');
 
 export interface Link {
   send(m: NetMsg): void;
@@ -187,7 +212,7 @@ export interface HostHandlers {
 export function host(h: HostHandlers, wantedCode?: string): Link {
   let code = wantedCode ?? makeCode();
   let Ctor: PeerCtor;
-  let peer: Peer;
+  let peer: Peer | undefined;
   let closed = false;
   let conn: DataConnection | null = null;
   // which transport the current guest uses
@@ -202,8 +227,17 @@ export function host(h: HostHandlers, wantedCode?: string): Link {
     if (rel && relCode === code) return;
     rel?.close();
     relCode = code;
-    rel = relay(code, 'host', onRelay);
+    rel = relay(code, 'host', onRelay, () => h.onError(noLib()));
   };
+  /** Shows the code and listens on the relay. Also used when PeerJS can't reach its broker. */
+  const openRoom = () => {
+    if (closed) return;
+    clearTimeout(peerTimer);
+    listenRelay();
+    h.onOpen(code);
+  };
+  // the PeerJS broker normally answers in a second or two; if it doesn't, a relay guest can still join
+  const peerTimer = setTimeout(() => !peer?.open && openRoom(), 8000);
   let lastGuest: { id: string; name: string } | null = null;
   const onRelay = (m: NetMsg, from: string, main: boolean) => {
     if (closed) return;
@@ -232,12 +266,14 @@ export function host(h: HostHandlers, wantedCode?: string): Link {
     } else h.onMsg(m);
   };
 
-  const wire = () => {
-    peer.on('open', () => {
-      listenRelay();
-      h.onOpen(code);
+  // `p` is the peer these handlers belong to: events from a replaced peer are ignored
+  const wire = (p: Peer) => {
+    p.on('open', () => {
+      if (p !== peer) return;
+      openRoom();
     });
-    peer.on('connection', (c) => {
+    p.on('connection', (c) => {
+      if (p !== peer) return;
       if (conn && conn.open) {
         c.on('open', () => c.close());
         return;
@@ -258,19 +294,23 @@ export function host(h: HostHandlers, wantedCode?: string): Link {
         }
       });
     });
-    peer.on('error', (e) => {
-      if (e.type === 'unavailable-id' && !wantedCode) {
+    p.on('error', (e) => {
+      if (p !== peer || closed) return;
+      if (e.type === 'unavailable-id') {
+        if (wantedCode) return h.onError(describe(e.type, e.message));
         // someone already uses this code: quietly pick another one
-        peer.destroy();
+        p.destroy();
         code = makeCode();
         peer = new Ctor(PREFIX + code, PEER_OPTS);
-        wire();
-      } else if (e.type === 'peer-unavailable' || e.type === 'network' || e.type === 'disconnected') {
-        // broker hiccups: the room still works over the relay
-      } else h.onError(describe(e.type, e.message));
+        wire(peer);
+      } else if (e.type !== 'peer-unavailable') {
+        // broker or WebRTC trouble (network, server/socket errors, no WebRTC): the room still
+        // works over the relay, so open it there instead of failing
+        openRoom();
+      }
     });
-    peer.on('disconnected', () => {
-      if (!peer.destroyed && !closed) peer.reconnect();
+    p.on('disconnected', () => {
+      if (p === peer && !p.destroyed && !closed) p.reconnect();
     });
   };
   loadPeer().then(
@@ -278,9 +318,10 @@ export function host(h: HostHandlers, wantedCode?: string): Link {
       if (closed) return;
       Ctor = P;
       peer = new Ctor(PREFIX + code, PEER_OPTS);
-      wire();
+      wire(peer);
     },
-    () => !closed && h.onError(NO_LIB),
+    // no PeerJS (e.g. the chunk failed to download): the relay alone may still work
+    () => openRoom(),
   );
   return {
     send(m) {
@@ -289,6 +330,7 @@ export function host(h: HostHandlers, wantedCode?: string): Link {
     },
     close() {
       closed = true;
+      clearTimeout(peerTimer);
       rel?.close();
       peer?.destroy();
     },
@@ -298,16 +340,16 @@ export function host(h: HostHandlers, wantedCode?: string): Link {
 function describe(type: string, message: string) {
   switch (type) {
     case 'peer-unavailable':
-      return 'Кімнати з таким кодом немає. Перевір код і чи господар ще чекає на екрані з кодом.';
+      return t('net.noRoom');
     case 'network':
     case 'server-error':
     case 'socket-error':
     case 'socket-closed':
-      return 'Немає звʼязку з сервером знайомств. Перевір інтернет і спробуй ще раз.';
+      return t('net.noServer');
     case 'browser-incompatible':
-      return 'Цей браузер не підтримує гру по мережі. Спробуй Chrome, Edge, Firefox або Safari.';
+      return t('net.noWebrtc');
     case 'webrtc':
-      return 'Не вдалося зʼєднати браузери напряму. Спробуйте обоє одну Wi-Fi мережу.';
+      return t('net.noDirect');
     default:
       return message;
   }
@@ -329,6 +371,9 @@ export function join(code: string, name: string, h: GuestHandlers): Link {
   let rel: Relay | null = null;
   let done = false;
   let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
+  // relay handshake: hello repeats until the host answers, then gives up after a while
+  let hello: ReturnType<typeof setInterval> | undefined;
+  let noAnswer: ReturnType<typeof setTimeout> | undefined;
 
   // Direct link failed or is too slow: go through the relay instead.
   const useRelay = () => {
@@ -341,13 +386,13 @@ export function join(code: string, name: string, h: GuestHandlers): Link {
       /* ignore */
     }
     peer?.destroy();
-    h.onStatus?.('Напряму не вийшло, підключаюсь через сервер…');
+    h.onStatus?.(t('net.viaServer'));
     let opened = false;
     // the host may not be listening yet: say hello again until it answers
-    const hello = setInterval(() => !opened && !done && rel?.send({ k: 'hello', name }), 2500);
-    const noAnswer = setTimeout(() => {
+    hello = setInterval(() => !opened && !done && rel?.send({ k: 'hello', name }), 2500);
+    noAnswer = setTimeout(() => {
       clearInterval(hello);
-      if (!opened && !done) h.onError('Господар не відповідає. Перевір, що він ще на екрані з кодом, і спробуй ще раз.');
+      if (!opened && !done) h.onError(t('net.hostSilent'));
     }, 20000);
     rel = relay(code, 'guest', (m, _from, main) => {
       if (done) return;
@@ -359,13 +404,19 @@ export function join(code: string, name: string, h: GuestHandlers): Link {
         h.onOpen();
       }
       h.onMsg(m);
+    }, () => {
+      if (done) return;
+      done = true;
+      clearInterval(hello);
+      clearTimeout(noAnswer);
+      h.onError(noLib());
     });
     rel.send({ k: 'hello', name });
   };
 
   const wire = (peer: Peer) => {
     peer.on('open', () => {
-      h.onStatus?.('Шукаю кімнату…');
+      h.onStatus?.(t('net.searching'));
       conn = peer.connect(PREFIX + code, { reliable: true });
       conn.on('open', () => {
         if (via) return;
@@ -383,7 +434,7 @@ export function join(code: string, name: string, h: GuestHandlers): Link {
       conn.on('error', () => useRelay());
       const pc = (conn as unknown as { peerConnection?: RTCPeerConnection }).peerConnection;
       pc?.addEventListener('iceconnectionstatechange', () => {
-        if (pc.iceConnectionState === 'checking' && !via) h.onStatus?.('Кімнату знайдено, зʼєдную браузери…');
+        if (pc.iceConnectionState === 'checking' && !via) h.onStatus?.(t('net.found'));
         if (pc.iceConnectionState === 'failed') useRelay();
       });
       // a direct link normally opens in a second or two
@@ -419,6 +470,8 @@ export function join(code: string, name: string, h: GuestHandlers): Link {
     close() {
       done = true;
       clearTimeout(fallbackTimer);
+      clearInterval(hello);
+      clearTimeout(noAnswer);
       rel?.close();
       peer?.destroy();
     },

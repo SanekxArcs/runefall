@@ -2,7 +2,7 @@ import { ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { FaceKind, MAX_HP, POWERS, PowerId, ROLLS_PER_ROUND } from '../engine/data';
 import { BotProfile, botKeep, botPick } from '../engine/bot';
 import { Action, Die, GameState, Pick, ResolveEvent, Seat, face, other } from '../engine/engine';
-import { Focus, Insets, Mark, Scene3D, SyncInfo } from '../three/Scene3D';
+import { Focus, Insets, Mark, Scene3D, SyncInfo, sceneLandMs } from '../three/Scene3D';
 import { simulateRoll } from '../three/physics';
 import { Hint, PadBtn, usePad, usePadHandler, usePadHints } from './gamepad';
 import { FaceGlyph, Icon, TokenGlyph } from './icons';
@@ -10,6 +10,9 @@ import { Modal, isModalOpen } from './Modal';
 import { FavorCard } from './parts';
 import { getBattleSpeed, nextSpeed, onBattleSpeed, setBattleSpeed } from './prefs';
 import { duckMusic, sfx } from './sound';
+import { fmtDec, tn } from '../i18n';
+import { t, tx } from '../i18n/react';
+import { faceName, powerName } from '../i18n/game';
 
 interface Props {
   state: GameState;
@@ -27,6 +30,9 @@ const STAGGER = 280;
 const EXTRA_STAGGER = 110;
 /** When the event's numbers should land on the board, and when the next event starts (at 1x). */
 function timing(e: ResolveEvent): { land: number; total: number } {
+  // numbers land together with the scene's projectile when it has one
+  const scene = sceneLandMs(e);
+  if (scene !== null && e.t !== 'gold') return { land: scene, total: scene + 650 };
   switch (e.t) {
     case 'gold':
       return { land: 750, total: 1200 };
@@ -65,28 +71,24 @@ function toBeats(events: ResolveEvent[]): Beat[] {
   });
   return out;
 }
+/** However fast the battle plays, each caption stays up at least this long (ms). */
+const MIN_BEAT = 650;
 function beatTiming(b: Beat, speed: number) {
   const ts = b.events.map(timing);
-  return { land: Math.max(...ts.map((t) => t.land)) / speed, total: Math.max(...ts.map((t) => t.total)) / speed };
+  const land = Math.max(...ts.map((t) => t.land)) / speed;
+  return { land, total: Math.max(MIN_BEAT, land + 150, Math.max(...ts.map((t) => t.total)) / speed) };
 }
 
-const plural = (n: number, one: string, few: string, many: string) => {
-  const m10 = n % 10;
-  const m100 = n % 100;
-  if (m10 === 1 && m100 !== 11) return one;
-  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few;
-  return many;
-};
 const KINDS: FaceKind[] = ['axe', 'arrow', 'helm', 'shield', 'hand'];
 
 // small inline glyphs for captions and the tally
 const Fi = ({ k }: { k: FaceKind }) => (
-  <span className={`ci face-${k}`}>
+  <span className={`ci face-${k}`} role="img" aria-label={faceName(k)}>
     <FaceGlyph kind={k} />
   </span>
 );
 const Ti = () => (
-  <span className="ci tok">
+  <span className="ci tok" role="img" aria-label={t('face.token')}>
     <TokenGlyph />
   </span>
 );
@@ -100,14 +102,20 @@ const Tk = ({ n }: { n: number }) => (
 
 /**
  * Battle caption. Names always come first in the nominative (Ukrainian declension of
- * arbitrary player names is not possible), the rest is icons and arrows.
+ * arbitrary player names is not possible), the rest is icons and arrows. The words come from
+ * the i18n dictionaries; icons are passed in as placeholders.
  */
 function caption(beat: Beat, names: [string, string], prev: { hp: [number, number] }): ReactNode {
   const e = beat.events[beat.events.length - 1];
   const n = names[e.p];
   const o = names[other(e.p)];
   const fallen = ([0, 1] as Seat[]).filter((s) => prev.hp[s] > 0 && e.hp[s] <= 0);
-  const fall = fallen.length ? <span className="fall"> · {fallen.map((s) => names[s]).join(' і ')} падає!</span> : null;
+  const fall = fallen.length ? (
+    <span className="fall">
+      {' · '}
+      {t(fallen.length > 1 ? 'cap.fallBoth' : 'cap.falls', { names: fallen.map((s) => names[s]).join(t('cap.and')) })}
+    </span>
+  ) : null;
   const head = (name: string, title?: string) => (
     <>
       <span className="who">{name}</span>
@@ -120,7 +128,7 @@ function caption(beat: Beat, names: [string, string], prev: { hp: [number, numbe
     case 'gold':
       body = (
         <>
-          <span className="rn">Золоті грані</span>
+          <span className="rn">{t('cap.gold')}</span>
           {': '}
           {beat.events.map((g, i) => (
             <span key={i}>
@@ -135,12 +143,12 @@ function caption(beat: Beat, names: [string, string], prev: { hp: [number, numbe
       body = e.amount ? (
         <>
           {head(n)}
-          <Fi k="hand" /> краде <Tk n={e.amount} /> → {o} <Tk n={-e.amount} />
+          {tx('cap.steals', { hand: <Fi k="hand" />, gain: <Tk n={e.amount} />, o, loss: <Tk n={-e.amount} /> })}
         </>
       ) : (
         <>
           {head(n)}
-          <Fi k="hand" /> красти нічого, у суперника порожньо
+          {tx('cap.nothingToSteal', { hand: <Fi k="hand" /> })}
         </>
       );
       break;
@@ -149,31 +157,30 @@ function caption(beat: Beat, names: [string, string], prev: { hp: [number, numbe
       body = (
         <>
           {head(n)}
-          <Fi k={e.kind === 'melee' ? 'axe' : 'arrow'} /> {e.kind === 'melee' ? 'сокири' : 'стріли'} {hits}
+          {tx(e.kind === 'melee' ? 'cap.axes' : 'cap.arrows', { icon: <Fi k={e.kind === 'melee' ? 'axe' : 'arrow'} />, n: hits })}
           {e.blocked > 0 && (
             <>
               {' → '}
-              <Fi k={e.kind === 'melee' ? 'helm' : 'shield'} /> {e.blocked} заблоковано
+              {tx('cap.blocked', { icon: <Fi k={e.kind === 'melee' ? 'helm' : 'shield'} />, n: e.blocked })}
             </>
           )}
-          {e.pierced > 0 && <> · {e.pierced} крізь щити</>}
+          {e.pierced > 0 && t('cap.pierced', { n: e.pierced })}
           {' → '}
           {e.dmg ? (
             <>
               {o} <Hp n={-e.dmg} />
             </>
           ) : (
-            'без шкоди'
+            t('cap.noDamage')
           )}
         </>
       );
       break;
     }
     case 'effect': {
-      const def = POWERS[e.power];
       body = (
         <>
-          {head(n, def.name)}
+          {head(n, powerName(e.power))}
           {e.kind === 'heal' ? <Hp n={e.amount} /> : <Tk n={e.amount} />}
         </>
       );
@@ -181,11 +188,17 @@ function caption(beat: Beat, names: [string, string], prev: { hp: [number, numbe
     }
     case 'power': {
       const def = POWERS[e.power];
-      const h = head(n, def.name);
+      const h = head(n, powerName(e.power));
       if (!e.ok) {
-        body = (
+        body = e.cancelled ? (
           <>
-            {h}не спрацювала, треба {e.cost}
+            {h}
+            {t('cap.cancelled')}
+          </>
+        ) : (
+          <>
+            {h}
+            {t('cap.failed', { n: e.cost })}
             <Ti />
           </>
         );
@@ -195,13 +208,9 @@ function caption(beat: Beat, names: [string, string], prev: { hp: [number, numbe
       const a = e.amount ?? 0;
       const x = e.sacrificed ?? 0;
       const lines: Record<PowerId, ReactNode> = {
-        thief: a < 0 ? 'руну суперника скасовано!' : a === 0 ? 'суперник без руни, красти нічого' : <>руна суперника → рівень {a}</>,
-        vengeance: <>кожен жетон, витрачений суперником, лікує {v} ♥</>,
-        trick: (
-          <>
-            {o}: {a} {plural(a, 'кубик', 'кубики', 'кубиків')} заблоковано
-          </>
-        ),
+        thief: a <= 0 ? t('cap.thiefNone') : tn('cap.thief', a),
+        vengeance: t('cap.vengeance', { v }),
+        trick: tn('cap.trick', a, { o }),
         doom: (
           <>
             {o} <Tk n={-a} />
@@ -218,13 +227,8 @@ function caption(beat: Beat, names: [string, string], prev: { hp: [number, numbe
           </>
         ),
         skald: <Tk n={a} />,
-        watch: <>кожен блок лікує {v} ♥</>,
-        wisdom: (
-          <>
-            кожна рана дасть +{v}
-            <Ti />
-          </>
-        ),
+        watch: t('cap.watch', { v }),
+        wisdom: tx('cap.wisdom', { v, tok: <Ti /> }),
         might: (
           <>
             {o} −{v} <Fi k="helm" />
@@ -232,29 +236,13 @@ function caption(beat: Beat, names: [string, string], prev: { hp: [number, numbe
         ),
         fury: (
           <>
-            <Fi k="axe" /> ×{String(v).replace('.', ',')}
+            <Fi k="axe" /> ×{fmtDec(v)}
           </>
         ),
-        grip: (
-          <>
-            удари <Fi k="axe" /> лікують
-          </>
-        ),
-        hunt: (
-          <>
-            кожна <Fi k="arrow" /> ×{v + 1}
-          </>
-        ),
-        unbroken: (
-          <>
-            кожен <Fi k="helm" /> і <Fi k="shield" /> блокує {v + 1}
-          </>
-        ),
-        aim: (
-          <>
-            {v} <Fi k="arrow" /> летять крізь щити
-          </>
-        ),
+        grip: tx('cap.grip', { axe: <Fi k="axe" /> }),
+        hunt: tx('cap.hunt', { arrow: <Fi k="arrow" />, n: v + 1 }),
+        unbroken: tx('cap.unbroken', { helm: <Fi k="helm" />, shield: <Fi k="shield" />, n: v + 1 }),
+        aim: tx('cap.aim', { n: v, arrow: <Fi k="arrow" /> }),
         thunder: (
           <>
             → {o} <Hp n={-a} />
@@ -302,7 +290,7 @@ function Tally({ state, seats, names }: { state: GameState; seats: Seat[]; names
   const counts = [0, 1].map((s) => countFaces(state.players[s].dice)) as [ReturnType<typeof countFaces>, ReturnType<typeof countFaces>];
   if (!state.players.some((p) => p.dice.some((d) => d.face >= 0))) return null;
   return (
-    <div className="tally" aria-label="Кубики і прогноз битви">
+    <div className="tally" aria-label={t('tally.aria')}>
       {seats.map((s) => {
         const c = counts[s];
         const oc = counts[other(s)];
@@ -313,12 +301,12 @@ function Tally({ state, seats, names }: { state: GameState; seats: Seat[]; names
             <div className="tally-row">
               <span className="who">{names[s]}</span>
               {KINDS.map((k) => (
-                <span key={k} className={`tc ${c[k] ? '' : 'zero'}`} title={k}>
+                <span key={k} className={`tc ${c[k] ? '' : 'zero'}`} title={faceName(k)}>
                   <Fi k={k} />
                   {c[k]}
                 </span>
               ))}
-              <span className={`tc ${c.gold ? '' : 'zero'}`} title="золоті грані">
+              <span className={`tc ${c.gold ? '' : 'zero'}`} title={t('tally.gold')}>
                 <Ti />
                 {c.gold}
               </span>
@@ -326,12 +314,12 @@ function Tally({ state, seats, names }: { state: GameState; seats: Seat[]; names
             <div className="forecast">
               <span>
                 <Fi k="axe" />
-                {c.axe} проти <Fi k="helm" />
+                {c.axe} {t('common.vs')} <Fi k="helm" />
                 {oc.helm} → <b className={melee ? 'neg' : ''}>{melee ? `−${melee}` : 0} ♥</b>
               </span>
               <span>
                 <Fi k="arrow" />
-                {c.arrow} проти <Fi k="shield" />
+                {c.arrow} {t('common.vs')} <Fi k="shield" />
                 {oc.shield} → <b className={ranged ? 'neg' : ''}>{ranged ? `−${ranged}` : 0} ♥</b>
               </span>
               {(c.gold > 0 || c.hand > 0) && (
@@ -341,7 +329,7 @@ function Tally({ state, seats, names }: { state: GameState; seats: Seat[]; names
                   {c.hand > 0 && (
                     <>
                       <Fi k="hand" />
-                      краде до {c.hand}
+                      {t('tally.steals', { n: c.hand })}
                     </>
                   )}
                 </span>
@@ -390,17 +378,12 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
   }, [resolving, state.round]);
 
   useEffect(() => {
-    duckMusic(resolving);
-    return () => duckMusic(false);
-  }, [resolving]);
-
-  useEffect(() => {
     const step = stepState;
     if (!resolving || step === Infinity) return;
     if (step >= beats.length) return;
     if (step < 0) {
-      const t = setTimeout(() => setStep(0), 2200 / speed);
-      return () => clearTimeout(t);
+      const timer = setTimeout(() => setStep(0), 2200 / speed);
+      return () => clearTimeout(timer);
     }
     const b = beats[step];
     const tm = beatTiming(b, speed);
@@ -415,9 +398,9 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
           return c;
         }),
       );
-    const t = setTimeout(() => setStep((x) => x + 1), tm.total);
+    const timer = setTimeout(() => setStep((x) => x + 1), tm.total);
     return () => {
-      clearTimeout(t);
+      clearTimeout(timer);
       clearTimeout(l);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -431,6 +414,28 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
   const curBeat = playing && step >= 0 ? beats[step] : null;
   const curEvents = curBeat?.events ?? [];
   const lastOf = (b: Beat | undefined) => (b ? state.events[b.last] : null);
+
+  // music steps back while the battle plays, and comes back on the results screen
+  useEffect(() => {
+    duckMusic(playing);
+  }, [playing]);
+  useEffect(() => () => duckMusic(false), []);
+
+  /** Jump to the end of the battle: no more beats, and the scene drops its pending effects. */
+  const skipBattle = () => {
+    scene.current?.flushEffects();
+    setStep(beats.length);
+  };
+  // a hidden tab cannot watch the battle: skip it so the timers do not pile up in the background
+  const skipRef = useRef(skipBattle);
+  skipRef.current = playing ? skipBattle : () => {};
+  useEffect(() => {
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') skipRef.current();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, []);
 
   const prevSnap = playing && step >= 0 ? (step > 0 ? lastOf(beats[step - 1]) : state.before) : null;
   const shown = useMemo(() => {
@@ -492,14 +497,15 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
     let text = '';
     if (state.phase === 'roll') {
       const fresh = state.players.every((p) => p.rolls === 0) && !state.players[state.turn].hasRolled;
-      text = fresh ? `Раунд ${state.round} · ${state.players[state.turn].name}` : `Хід: ${state.players[state.turn].name}`;
+      const name = state.players[state.turn].name;
+      text = fresh ? t('banner.roundStart', { r: state.round, name }) : t('banner.turn', { name });
       if (human !== null && state.turn === human) sfx.turn();
-    } else if (state.phase === 'favor') text = 'Час рун';
-    else if (state.phase === 'resolve') text = 'Битва!';
+    } else if (state.phase === 'favor') text = t('banner.runes');
+    else if (state.phase === 'resolve') text = t('banner.battle');
     else return;
     setBanner({ key: `${state.phase}-${state.round}-${state.turn}-${Date.now()}`, text });
-    const t = setTimeout(() => setBanner(null), 1700);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => setBanner(null), 1700);
+    return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.phase, state.round, state.turn]);
 
@@ -533,19 +539,32 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
   // dice are tumbling: hold off interaction until they settle
   const [rollBusy, setRollBusy] = useState(false);
   const seenAnim = useRef(state.rollAnim?.id ?? null);
+  /** The throw being replayed: its length at 1x, how much of it has played, since when and how fast. */
+  const rollClock = useRef<{ dur: number; done: number; at: number; speed: number } | null>(null);
+  const rollId = state.rollAnim?.id;
+  // keyed on the id only: the same state delivered again (online echo) must not end the roll early
   useEffect(() => {
     const a = state.rollAnim;
     if (!a || a.id === seenAnim.current) return;
     seenAnim.current = a.id;
+    rollClock.current = { dur: (a.frames.length / a.fps) * 1000 + 450, done: 0, at: performance.now(), speed };
     setRollBusy(true);
-    // the scene replays the throw `speed` times faster
-    const t = setTimeout(() => setRollBusy(false), ((a.frames.length / a.fps) * 1000 + 450) / speed);
-    return () => {
-      clearTimeout(t);
-      setRollBusy(false);
-    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state.rollAnim]);
+  }, [rollId]);
+  // the scene replays the throw `speed` times faster; a speed change mid-roll rescales what is left
+  useEffect(() => {
+    const c = rollClock.current;
+    if (!rollBusy || !c) return;
+    const now = performance.now();
+    c.done += (now - c.at) * c.speed;
+    c.at = now;
+    c.speed = speed;
+    const timer = setTimeout(() => {
+      rollClock.current = null;
+      setRollBusy(false);
+    }, Math.max(0, (c.dur - c.done) / speed));
+    return () => clearTimeout(timer);
+  }, [rollBusy, speed, rollId]);
 
   const doRoll = () => {
     if (rollBusy) return;
@@ -830,7 +849,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
     }
     if (resolving) {
       if (b === 'a') {
-        if (playing) setStep(beats.length);
+        if (playing) skipBattle();
         else if (local || !state.players[bottom].continueReady) doContinue();
       } else if (b === 'x') cycleSpeed();
       return true;
@@ -850,30 +869,30 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
   };
 
   let hints: Hint[] = [];
-  if (viewCard) hints = [['b', 'Закрити картку']];
+  if (viewCard) hints = [['b', t('hint.closeCard')]];
   else if (state.phase === 'roll' && myTurn && !rollBusy) {
-    if (!turnP.hasRolled) hints = [['a', 'Кинути кістки']];
-    else if (lastRoll) hints = [['a', 'Готово']];
+    if (!turnP.hasRolled) hints = [['a', t('hint.roll')]];
+    else if (lastRoll) hints = [['a', t('common.done')]];
     else
       hints = [
-        [['left', 'right'], 'Кубик'],
-        ['a', turnP.dice[cur ?? -1]?.selected ? 'Повернути в миску' : 'Залишити кубик'],
-        ['y', turnP.dice.some((d) => !d.kept && d.selected) ? 'Залишити й перекинути' : 'Перекинути все'],
+        [['left', 'right'], t('hint.die')],
+        ['a', turnP.dice[cur ?? -1]?.selected ? t('hint.return') : t('hint.keep')],
+        ['y', turnP.dice.some((d) => !d.kept && d.selected) ? t('hint.keepReroll') : t('hint.rerollAll')],
       ];
   } else if (state.phase === 'favor' && pickerSeat !== null) {
     hints = pickerOpen
       ? [
-          [['left', 'right'], 'Руна'],
-          [['up', 'down'], 'Рівень'],
-          ['a', 'Закликати'],
-          ['x', 'Без руни'],
-          ['b', 'Сховати'],
+          [['left', 'right'], t('draft.padRune')],
+          [['up', 'down'], t('hint.level')],
+          ['a', t('hint.cast')],
+          ['x', t('hint.noRune')],
+          ['b', t('hint.hide')],
         ]
-      : [['a', 'Обрати руну']];
+      : [['a', t('hint.pickRune')]];
   } else if (resolving)
     hints = [
-      ['a', playing ? 'Пропустити' : state.winner === null ? 'Наступний раунд' : 'Далі'],
-      ['x', `Швидкість ${speed}x`],
+      ['a', playing ? t('hint.skip') : state.winner === null ? t('hint.nextRound') : t('hint.next')],
+      ['x', t('hint.speed', { s: speed })],
     ];
   usePadHints(hints);
 
@@ -882,9 +901,9 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
     const p = state.players[s];
     const active = (state.phase === 'roll' && state.turn === s) || (state.phase === 'favor' && !p.pickDone);
     let sub = '';
-    if (state.phase === 'roll') sub = state.turn === s ? 'кидає кістки' : p.rolls >= ROLLS_PER_ROUND ? 'готово' : 'чекає';
-    if (state.phase === 'favor') sub = p.pickDone ? 'руну обрано' : 'обирає руну…';
-    if (resolving) sub = 'без руни';
+    if (state.phase === 'roll') sub = t(state.turn === s ? 'plate.rolling' : p.rolls >= ROLLS_PER_ROUND ? 'plate.ready' : 'plate.waiting');
+    if (state.phase === 'favor') sub = t(p.pickDone ? 'plate.picked' : 'plate.picking');
+    if (resolving) sub = t('plate.noRune');
     const pk = revealed ? p.pick : null;
     const h = hp(s);
     const mine = !local && s === bottom;
@@ -897,27 +916,27 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
         <div className="plate-body">
           <div className="plate-name">
             <span className="plate-title">{p.name}</span>
-            {mine && <span className="plate-you">ти</span>}
+            {mine && <span className="plate-you">{t('plate.you')}</span>}
             {state.first === s && (
-              <span className="first-mark" title="Ходить першим цього раунду">
+              <span className="first-mark" title={t('plate.first')}>
                 ᛟ
               </span>
             )}
           </div>
-          <div className="plate-hp" title={`Здоровʼя: ${h} з ${MAX_HP}`}>
+          <div className="plate-hp" title={t('plate.hpTitle', { h, max: MAX_HP })}>
             <i style={{ width: `${(Math.max(0, h) / MAX_HP) * 100}%` }} />
           </div>
           <div className="plate-stats">
-            <span className="st hp" title="Здоровʼя">
+            <span className="st hp" title={t('plate.hp')}>
               <i className="gem-ico" />
               {h}
             </span>
-            <span className="st tk" title="Жетони">
+            <span className="st tk" title={t('plate.tokens')}>
               <TokenGlyph />
               {tokens(s)}
             </span>
             {state.phase === 'roll' && (
-              <span className="pips" title={`Кидки: ${p.rolls} з ${ROLLS_PER_ROUND}`}>
+              <span className="pips" title={t('plate.rolls', { n: p.rolls, max: ROLLS_PER_ROUND })}>
                 {Array.from({ length: ROLLS_PER_ROUND }, (_, k) => (
                   <i key={k} className={k < p.rolls ? 'used' : ''} />
                 ))}
@@ -926,20 +945,20 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
           </div>
           {pk ? (
             <button className="plate-sub link" onClick={() => setViewCard({ seat: s, id: pk.power })}>
-              {POWERS[pk.power].rune} {POWERS[pk.power].name} · рівень {pk.level + 1}
+              {t('plate.pick', { rune: POWERS[pk.power].rune, name: powerName(pk.power), lvl: pk.level + 1 })}
             </button>
           ) : (
             // always present, so the plate keeps its height between phases
             <div className="plate-sub">{sub || ' '}</div>
           )}
           {p.powers.length > 0 && (
-            <div className="plate-runes" aria-label={s === bottom && !local ? 'Твої руни' : `Руни: ${p.name}`}>
+            <div className="plate-runes" aria-label={s === bottom && !local ? t('plate.yourRunes') : t('plate.runesOf', { name: p.name })}>
               {p.powers.map((id) => (
                 <button
                   key={id}
                   className={`rune-chip ${revealed && p.pick?.power === id ? 'on' : ''}`}
-                  title={POWERS[id].name}
-                  aria-label={POWERS[id].name}
+                  title={powerName(id)}
+                  aria-label={powerName(id)}
                   style={{ ['--hue' as string]: POWERS[id].hue }}
                   onClick={() => {
                     sfx.page();
@@ -970,16 +989,14 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
     const parts = [view, top].map((s) => {
       const dh = state.players[s].hp - b.hp[s];
       const dt = state.players[s].tokens - b.tokens[s];
-      const who = human === s ? 'Ти' : names[s];
+      const who = human === s ? t('sum.you') : names[s];
       return (
         <span key={s} className="sum-side">
-          <span className="who">{who}</span> {dh ? <Hp n={dh} /> : <b>0 ♥</b>}
-          {dt !== 0 && (
-            <>
-              {' · '}
-              <Tk n={dt} />
-            </>
-          )}
+          <span className="who">{who}</span>{' '}
+          {dh !== 0 && <Hp n={dh} />}
+          {dh !== 0 && dt !== 0 && ' · '}
+          {dt !== 0 && <Tk n={dt} />}
+          {dh === 0 && dt === 0 && <span className="same">{t('sum.same')}</span>}
         </span>
       );
     });
@@ -995,7 +1012,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
   };
 
   const speedChip = (
-    <button className="speed-chip" onClick={cycleSpeed} aria-label={`Швидкість битви: ${speed}x. Змінити`} title={bot ? 'Швидкість гри' : 'Швидкість анімацій (між гравцями до 2x)'}>
+    <button className="speed-chip" onClick={cycleSpeed} aria-label={t('speed.aria', { s: speed })} title={bot ? t('speed.titleBot') : t('speed.titlePvp')}>
       {speed}x
     </button>
   );
@@ -1009,50 +1026,49 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
       return (
         <>
           <div className="phase-tag">
-            Раунд {state.round}
-            <span className="roll-steps" aria-label={`Кидок ${roll} з ${ROLLS_PER_ROUND}`}>
+            {t('dock.round', { r: state.round })}
+            <span className="roll-steps" aria-label={t('dock.rollAria', { n: roll, max: ROLLS_PER_ROUND })}>
               {Array.from({ length: ROLLS_PER_ROUND }, (_, k) => (
                 <i key={k} className={`${k < turnP.rolls ? 'done' : ''} ${k === roll - 1 ? 'now' : ''}`} />
               ))}
             </span>
-            кидок {roll}/{ROLLS_PER_ROUND}
+            {t('dock.rollN', { n: roll, max: ROLLS_PER_ROUND })}
           </div>
           {myTurn ? (
             !turnP.hasRolled ? (
               <>
-                <div className="dock-title">{local ? `Хід: ${n}` : 'Твій хід'}</div>
+                <div className="dock-title">{local ? t('banner.turn', { name: n }) : t('dock.yourTurn')}</div>
                 <button className="btn primary big go" onClick={doRoll} disabled={rollBusy}>
-                  <Icon name="dice" className="btn-ico" /> Кинути кістки
+                  <Icon name="dice" className="btn-ico" /> {t('hint.roll')}
                 </button>
-                {keyHint('Пробіл', 'кинути')}
+                {keyHint(t('key.space'), t('key.roll'))}
               </>
             ) : (
               <>
                 <div className="dock-title">
                   {rollBusy
-                    ? 'Кістки котяться…'
+                    ? t('dock.rolling')
                     : lastRoll
-                      ? 'Останній кидок: усі кубики залишаються'
+                      ? t('dock.lastRoll')
                       : keep
-                        ? `Залишаєш ${keep}, перекинеш ${free - keep}`
-                        : 'Обери кубики, які залишаєш'}
+                        ? t('dock.keeping', { k: keep, r: free - keep })
+                        : t('dock.choose')}
                 </div>
                 <button className="btn primary big go" onClick={doEnd} disabled={rollBusy}>
                   {!lastRoll && <Icon name="dice" className="btn-ico" />}
-                  {lastRoll ? 'Готово' : keep === free ? 'Залишити всі' : keep ? 'Залишити й перекинути' : 'Перекинути все'}
+                  {lastRoll ? t('common.done') : keep === free ? t('dock.keepAll') : keep ? t('hint.keepReroll') : t('hint.rerollAll')}
                 </button>
-                {!rollBusy && !lastRoll && <div className="hint">{pad ? 'Обери кубики курсором' : 'Тапни кубики в мисці, які залишаєш'}</div>}
+                {!rollBusy && !lastRoll && <div className="hint">{pad ? t('dock.padHint') : t('dock.tapHint')}</div>}
                 {!rollBusy && !lastRoll && !pad && (
                   <span className="key-hint">
-                    <kbd>←</kbd>
-                    <kbd>→</kbd> кубик · <kbd>↑</kbd> залишити · <kbd>↓</kbd> повернути · <kbd>1-6</kbd>
+                    {tx('dock.keys', { left: <kbd>←</kbd>, right: <kbd>→</kbd>, up: <kbd>↑</kbd>, down: <kbd>↓</kbd>, nums: <kbd>1-6</kbd> })}
                   </span>
                 )}
-                {!rollBusy && keyHint('Пробіл', 'підтвердити')}
+                {!rollBusy && keyHint(t('key.space'), t('key.confirm'))}
               </>
             )
           ) : (
-            <div className="waiting">Кидає {n}…</div>
+            <div className="waiting">{t('dock.otherRolling', { name: n })}</div>
           )}
           {!rollBusy && <Tally state={state} seats={[top, view]} names={names} />}
         </>
@@ -1063,13 +1079,13 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
       if (pickerSeat !== null && pickerOpen) return null;
       return (
         <>
-          <div className="phase-tag">Раунд {state.round} · руни</div>
+          <div className="phase-tag">{t('dock.runesTag', { r: state.round })}</div>
           {pickerSeat === null ? (
-            <div className="waiting">Суперник обирає руну…</div>
+            <div className="waiting">{t('dock.oppPicking')}</div>
           ) : (
             !pickerOpen && (
               <button className="btn primary" onClick={() => setPickerOpen(true)}>
-                <Icon name="rune" className="btn-ico" /> Обрати руну
+                <Icon name="rune" className="btn-ico" /> {t('hint.pickRune')}
               </button>
             )
           )}
@@ -1082,28 +1098,26 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
       const w = state.winner;
       return (
         <>
-          <div className="phase-tag">
-            Раунд {state.round} · битва {speedChip}
-          </div>
+          <div className="phase-tag">{tx('dock.battleTag', { r: state.round, chip: speedChip })}</div>
           <div className="caption-live" aria-live="polite" aria-atomic="true">
             <div className="caption" key={step}>
-              {step < 0 && 'Руни розкрито!'}
+              {step < 0 && t('cap.revealed')}
               {curBeat && caption(curBeat, names, prevSnap ?? state.before ?? { hp: [MAX_HP, MAX_HP] })}
-              {done && (w === null ? 'Раунд завершено' : w === 'draw' ? 'Обидва впали. Нічия!' : `${names[w]} перемагає!`)}
+              {done && (w === null ? t('cap.roundDone') : w === 'draw' ? t('cap.bothFall') : t('over.wins', { name: names[w] }))}
             </div>
           </div>
           {done && summary()}
           {done &&
             (waitingOther ? (
-              <div className="waiting">Чекаємо суперника…</div>
+              <div className="waiting">{t('dock.waitOpp')}</div>
             ) : (
               <button className="btn primary go" onClick={doContinue}>
-                {w === null ? 'Наступний раунд' : 'Далі'}
+                {w === null ? t('hint.nextRound') : t('hint.next')}
               </button>
             ))}
           {playing && (
-            <button className="btn ghost small" onClick={() => setStep(beats.length)}>
-              Пропустити
+            <button className="btn ghost small skip" onClick={skipBattle}>
+              {t('hint.skip')}
             </button>
           )}
         </>
@@ -1122,7 +1136,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
   const pickerShown = pickerSeat !== null && !!pickerP && pickerOpen;
 
   return (
-    <div className={`board3d ${pad ? 'has-pad' : ''} ${pickerShown ? 'picker-open' : ''}`}>
+    <div className={`board3d ${pad ? 'has-pad' : ''} ${pickerShown ? 'picker-open' : ''}`} tabIndex={-1} data-focus-home>
       <div className="scene-host" ref={hostEl} />
       {renderPlate(top, 'top')}
       <div className="hud-foot" ref={footEl}>
@@ -1154,7 +1168,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
                   <FavorCard id={pk.power} level={pk.level} compact />
                 ) : (
                   <div className="card compact none">
-                    <h4>без руни</h4>
+                    <h4>{t('plate.noRune')}</h4>
                   </div>
                 )}
               </div>
@@ -1165,13 +1179,11 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
 
       {pickerShown && pickerP && pickerSeat !== null && (
         <div className="picker" ref={pickerEl}>
-          <button className="picker-hide" title="Подивитись на стіл" aria-label="Сховати і подивитись на стіл" onClick={() => setPickerOpen(false)}>
+          <button className="picker-hide" title={t('picker.peek')} aria-label={t('picker.hide')} onClick={() => setPickerOpen(false)}>
             ▾
           </button>
-          <h2>{local ? `${names[pickerSeat]}, обери` : 'Обери'} руну на раунд</h2>
-          <p className="muted">
-            Жетони на момент бою: <b>{projected}</b> (з золотими гранями, якщо суперник не вкраде).
-          </p>
+          <h2>{local ? t('picker.titleNamed', { name: names[pickerSeat] }) : t('picker.title')}</h2>
+          <p className="muted">{tx('picker.projected', { n: <b>{projected}</b> })}</p>
           <Tally state={state} seats={[other(pickerSeat), pickerSeat]} names={names} />
           <div className="picker-cards">
             {pickerP.powers.map((id) => (
@@ -1197,7 +1209,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
           </div>
           {selDef?.sacrifice && sel && (
             <label className="sacrifice">
-              Пожертвувати здоровʼя: <b>{sel.x ?? 0}</b> ♥
+              {tx('picker.sacrifice', { n: <b>{sel.x ?? 0}</b> })}
               <input
                 type="range"
                 min={0}
@@ -1209,7 +1221,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
           )}
           <div className="picker-actions">
             <button className="btn ghost" onClick={() => dispatch({ type: 'pick', by: pickerSeat, pick: null })}>
-              Без руни
+              {t('hint.noRune')}
             </button>
             <button
               className="btn primary"
@@ -1219,17 +1231,15 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
                 dispatch({ type: 'pick', by: pickerSeat, pick: sel });
               }}
             >
-              Закликати
+              {t('hint.cast')}
             </button>
           </div>
         </div>
       )}
 
       {viewCard && (
-        <Modal onClose={() => setViewCard(null)} className="card-modal" cardClassName="card-modal-inner" label={`Руна: ${POWERS[viewCard.id].name}`}>
-          <div className="card-owner">
-            Руна гравця <b>{names[viewCard.seat]}</b>
-          </div>
+        <Modal onClose={() => setViewCard(null)} className="card-modal" cardClassName="card-modal-inner" label={t('card.label', { name: powerName(viewCard.id) })}>
+          <div className="card-owner">{tx('card.owner', { name: <b>{names[viewCard.seat]}</b> })}</div>
           <FavorCard
             id={viewCard.id}
             level={vcLevel}
@@ -1245,7 +1255,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
             }
           />
           <button className="btn small" onClick={() => setViewCard(null)}>
-            Закрити
+            {t('common.close')}
           </button>
         </Modal>
       )}

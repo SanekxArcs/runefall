@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { CODE_LEN, normalizeCode } from '../net/net';
 import { Icon } from './icons';
+import { t } from '../i18n';
 
 /** The join link as a QR code, drawn as inline SVG. */
 export function QrCode({ text }: { text: string }) {
@@ -14,7 +15,7 @@ export function QrCode({ text }: { text: string }) {
       alive = false;
     };
   }, [text]);
-  return <div className="qr" role="img" aria-label="QR-код для приєднання" dangerouslySetInnerHTML={{ __html: svg }} />;
+  return <div className="qr" role="img" aria-label={t('qr.aria')} dangerouslySetInnerHTML={{ __html: svg }} />;
 }
 
 /** Pulls a room code out of whatever a QR code holds: a join link or the bare code. */
@@ -47,13 +48,13 @@ export function Scanner({ onCode, onClose }: { onCode: (code: string) => void; o
     const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
     const start = async () => {
       if (!navigator.mediaDevices?.getUserMedia) {
-        setError('Цей браузер не дає доступу до камери. Введи код вручну.');
+        setError(t('qr.noCamApi'));
         return;
       }
       try {
         stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
       } catch {
-        setError('Немає доступу до камери. Дозволь камеру в налаштуваннях браузера або введи код вручну.');
+        setError(t('qr.noCam'));
         return;
       }
       if (stopped) return stream.getTracks().forEach((t) => t.stop());
@@ -109,9 +110,9 @@ export function Scanner({ onCode, onClose }: { onCode: (code: string) => void; o
           <video ref={video} playsInline muted />
           <div className="scanner-frame" />
         </div>
-        <p className="muted">{error || 'Наведи камеру на QR-код з екрана суперника'}</p>
+        <p className="muted">{error || t('qr.aim')}</p>
         <button className="btn" onClick={onClose}>
-          <Icon name="exit" className="btn-ico" /> Закрити
+          <Icon name="exit" className="btn-ico" /> {t('common.close')}
         </button>
       </div>
     </div>

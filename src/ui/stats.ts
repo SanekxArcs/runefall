@@ -1,7 +1,7 @@
 // Local play statistics, kept per device in localStorage. Every access is guarded: private
 // windows and full storage just mean nothing gets remembered.
 import type { BotLevel } from '../engine/bot';
-import type { PowerId } from '../engine/data';
+import { POWER_IDS, PowerId } from '../engine/data';
 
 export type StatMode = 'hotseat' | 'bot' | 'campaign' | 'online';
 
@@ -23,6 +23,8 @@ export interface GameRecord {
   rounds: number;
   /** Final health: [local player (seat 0 in hotseat), opponent]. */
   hp: [number, number];
+  /** The local player left before the end: counted as a loss. */
+  forfeit?: true;
 }
 
 export interface RuneCount {
@@ -70,6 +72,34 @@ export const emptyStats = (): Stats => ({
 });
 
 const num = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) && x >= 0 ? Math.floor(x) : 0);
+const MODES: StatMode[] = ['hotseat', 'bot', 'campaign', 'online'];
+const LEVELS: BotLevel[] = ['easy', 'normal', 'hard'];
+const RESULTS: GameRecord['result'][] = ['win', 'loss', 'draw', 'hotseat'];
+const str = (x: unknown, max = 40) => (typeof x === 'string' ? x.slice(0, max) : '');
+
+/** One stored game, checked field by field; null when it can't be shown sensibly. */
+export function fixRecord(x: unknown): GameRecord | null {
+  if (!x || typeof x !== 'object' || Array.isArray(x)) return null;
+  const o = x as Record<string, unknown>;
+  const mode = o.mode as StatMode;
+  const result = o.result as GameRecord['result'];
+  if (!MODES.includes(mode) || !RESULTS.includes(result)) return null;
+  if (typeof o.date !== 'string' || Number.isNaN(Date.parse(o.date))) return null;
+  const hp = Array.isArray(o.hp) ? o.hp : [];
+  const r: GameRecord = {
+    date: o.date,
+    mode,
+    opponent: str(o.opponent),
+    result,
+    rounds: num(o.rounds),
+    hp: [Math.min(99, num(hp[0])), Math.min(99, num(hp[1]))],
+  };
+  if (mode === 'bot' && LEVELS.includes(o.level as BotLevel)) r.level = o.level as BotLevel;
+  if (typeof o.winner === 'string') r.winner = str(o.winner);
+  if (o.forfeit === true) r.forfeit = true;
+  return r;
+}
+
 const fixMode = (x: unknown): ModeStats => {
   const o = (x && typeof x === 'object' ? x : {}) as Partial<ModeStats>;
   return { games: num(o.games), wins: num(o.wins), losses: num(o.losses) };
@@ -86,6 +116,7 @@ export function parseStats(raw: string | null): Stats {
     const runes: Stats['runes'] = {};
     if (o.runes && typeof o.runes === 'object') {
       for (const [k, v] of Object.entries(o.runes)) {
+        if (!POWER_IDS.includes(k as PowerId)) continue;
         const c = (v && typeof v === 'object' ? v : {}) as Partial<RuneCount>;
         runes[k as PowerId] = { drafted: num(c.drafted), cast: num(c.cast) };
       }
@@ -102,8 +133,12 @@ export function parseStats(raw: string | null): Stats {
       bestBotStreak: num(o.bestBotStreak),
       rounds: num(o.rounds),
       runes,
-      winRunes: Array.isArray(o.winRunes) ? o.winRunes.filter((x): x is PowerId => typeof x === 'string') : [],
-      recent: Array.isArray(o.recent) ? o.recent.filter((r) => r && typeof r === 'object').slice(0, RECENT) : [],
+      winRunes: Array.isArray(o.winRunes)
+        ? Array.from(new Set(o.winRunes.filter((x): x is PowerId => typeof x === 'string' && POWER_IDS.includes(x as PowerId))))
+        : [],
+      recent: Array.isArray(o.recent)
+        ? o.recent.map(fixRecord).filter((r): r is GameRecord => r !== null).slice(0, RECENT)
+        : [],
     };
   } catch {
     return base;
@@ -141,7 +176,7 @@ export interface FinishedGame {
   cast: PowerId[];
 }
 
-/** Pure: the stats after one more finished game. */
+/** Pure: the stats after one more finished game (a forfeit is just a loss with a flag). */
 export function addGame(prev: Stats, g: FinishedGame): Stats {
   const s: Stats = structuredClone(prev);
   const r = g.record;

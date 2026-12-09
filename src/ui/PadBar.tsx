@@ -1,4 +1,5 @@
 import { Hint, PadBtn, PadKind, useCurrentHints, usePad } from './gamepad';
+import { t } from '../i18n';
 
 const FACE: Record<PadKind, Partial<Record<PadBtn, string>>> = {
   xbox: { a: 'A', b: 'B', x: 'X', y: 'Y', lb: 'LB', rb: 'RB', start: '☰', select: '⧉' },
@@ -13,7 +14,7 @@ export function PadGlyph({ b, kind }: { b: PadBtn | PadBtn[]; kind: PadKind }) {
     const horiz = b.includes('left') || b.includes('right');
     const vert = b.includes('up') || b.includes('down');
     return (
-      <span className={`pad-glyph dpad ${horiz && !vert ? 'h' : vert && !horiz ? 'v' : ''}`} aria-label="хрестовина">
+      <span className={`pad-glyph dpad ${horiz && !vert ? 'h' : vert && !horiz ? 'v' : ''}`} aria-label={t('pad.dpad')}>
         <i />
       </span>
     );
@@ -27,10 +28,10 @@ export function PadGlyph({ b, kind }: { b: PadBtn | PadBtn[]; kind: PadKind }) {
   return <span className={`pad-glyph btn-${b} ${kind}`}>{FACE[kind][b]}</span>;
 }
 
-const DEFAULT: Hint[] = [
-  [['up', 'down', 'left', 'right'], 'Вибір'],
-  ['a', 'Натиснути'],
-  ['b', 'Назад'],
+const defaultHints = (): Hint[] => [
+  [['up', 'down', 'left', 'right'], t('pad.select')],
+  ['a', t('pad.press')],
+  ['b', t('pad.back')],
 ];
 
 /** Small strip at the bottom: what each button does right now. Only shown with a pad connected. */
@@ -38,9 +39,9 @@ export function PadBar() {
   const kind = usePad();
   const hints = useCurrentHints();
   if (!kind) return null;
-  const list: Hint[] = [...(hints.length ? hints : DEFAULT), ['start', 'Налаштування']];
+  const list: Hint[] = [...(hints.length ? hints : defaultHints()), ['start', t('pad.settings')]];
   return (
-    <div className="pad-bar" role="note" aria-label="Кнопки геймпада">
+    <div className="pad-bar" role="note" aria-label={t('pad.aria')}>
       {list.map(([b, text], i) => (
         <span key={i} className={`pad-hint ${b === 'start' ? 'sys' : ''}`}>
           <PadGlyph b={b} kind={kind} />

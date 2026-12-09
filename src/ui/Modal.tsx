@@ -12,6 +12,24 @@ const stack: HTMLElement[] = [];
 /** True while any modal dialog is open (keyboard shortcuts should stand down). */
 export const isModalOpen = () => stack.length > 0 || !!document.querySelector('[role="dialog"][aria-modal="true"]');
 
+/**
+ * Focus goes back to the element that opened the dialog. When that was nothing in particular
+ * (a tap on the 3D table leaves focus on <body>) or it is gone, focus the screen's home
+ * element (the game board marks itself with data-focus-home) or the toolbar, so keyboard and
+ * screen-reader users do not land at the top of an empty document.
+ */
+function restoreFocus(back: HTMLElement | null) {
+  const usable = (el: HTMLElement | null): el is HTMLElement =>
+    !!el && el !== document.body && el.isConnected && (el.offsetParent !== null || getComputedStyle(el).position === 'fixed');
+  // another dialog still open underneath takes the focus itself
+  const target = usable(back)
+    ? back
+    : stack.length
+      ? stack[stack.length - 1]
+      : (document.querySelector<HTMLElement>('[data-focus-home]') ?? document.querySelector<HTMLElement>('.toolbar .icon-btn'));
+  target?.focus({ preventScroll: true });
+}
+
 interface Props {
   onClose: () => void;
   /** id of the element that names the dialog */
@@ -66,7 +84,7 @@ export function Modal({ onClose, labelledBy, label, className = 'modal', cardCla
       window.removeEventListener('keydown', onKey, true);
       const i = stack.lastIndexOf(el);
       if (i >= 0) stack.splice(i, 1);
-      if (back && document.contains(back)) back.focus({ preventScroll: true });
+      restoreFocus(back);
     };
   }, []);
 

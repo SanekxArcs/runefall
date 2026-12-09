@@ -1,7 +1,23 @@
-import { ReactNode, Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { ReactNode, Suspense, lazy, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { BOT_LEVELS, BOT_PROFILES, BotLevel, botDraft } from './engine/bot';
-import { Foe, recordAndSave } from './engine/campaign';
-import { Campaign } from './ui/Campaign';
+import {
+  CampaignOutcome,
+  DAILY_FIGHTS,
+  Foe,
+  SAGA,
+  currentDaily,
+  currentTrial,
+  dailyStreak,
+  dailyWins,
+  foeGameOptions,
+  loadDaily,
+  loadProgress,
+  recordForfeitFor,
+  recordOutcome,
+} from './engine/campaign';
+import { Campaign, foeKicker, foeRewardLine } from './ui/Campaign';
+import { FoeIntro } from './ui/FoeIntro';
+import { rewardFor } from './ui/cosmetics';
 import { Action, GameState, Seat, apply, newGame, redactFor } from './engine/engine';
 import { CODE_LEN, Link, NetMsg, host, join, normalizeCode } from './net/net';
 import { Coin, Draft, GameOver, Rules } from './ui/Screens';
@@ -11,24 +27,41 @@ import { PadBar } from './ui/PadBar';
 import { QrCode, Scanner } from './ui/Qr';
 import { Settings } from './ui/Settings';
 import { getSound, isMuted, onSound, setMuted, sfx } from './ui/sound';
-import { watchGame } from './ui/achievements';
-import { AchievementToasts, InstallButton, Progress } from './ui/Progress';
+import { recordForfeit, watchGame } from './ui/achievements';
+import { ErrorBoundary } from './ui/ErrorBoundary';
+import { Modal } from './ui/Modal';
+import { isAppReloading } from './reload';
+import { AchievementToasts, ImportFromLink, InstallButton, Progress } from './ui/Progress';
+import { checkCosmeticUnlocks } from './ui/cosmetics';
+import { LANGS, tIn } from './i18n';
+import { t, useLang } from './i18n/react';
+import { foeName, foeText } from './i18n/game';
 
 // the 3D board pulls in three.js and the physics engine: load it only when a game starts
 const Board = lazy(() => import('./ui/Board').then((m) => ({ default: m.Board })));
 
-// 'saga' is the campaign screen, 'campaign' a game against one of its foes
-type Mode = 'menu' | 'local' | 'bot' | 'host' | 'guest' | 'saga' | 'campaign';
+// 'saga' is the campaign screen, 'intro' a foe stepping up before a fight, 'campaign' a game
+// against a saga, trial or daily foe
+type Mode = 'menu' | 'local' | 'bot' | 'host' | 'guest' | 'saga' | 'intro' | 'campaign';
 
-const BOT_INFO: Record<BotLevel, { label: string; name: string; hint: string }> = {
-  easy: { label: 'Легкий', name: 'Юнга', hint: 'Кидає навмання, руни майже не кличе' },
-  normal: { label: 'Звичайний', name: 'Воїн', hint: 'Тримає добрі кубики і бʼє рунами' },
-  hard: { label: 'Важкий', name: 'Ярл', hint: 'Прораховує раунд наперед і читає твої руни' },
-};
+/** Label, in-game name and hint of a bot level, in the current language. */
+const botInfo = (l: BotLevel) => ({ label: t(`bot.${l}.label`), name: t(`bot.${l}.name`), hint: t(`bot.${l}.hint`) });
 const BOT_SEAT: Seat = 1;
 
-function Stage({ children }: { children: ReactNode }) {
-  return <div className="stage">{children}</div>;
+/**
+ * The scroll container of every screen. `screen` names what is shown: when it changes, the new
+ * screen starts at the top instead of inheriting the previous one's scroll position.
+ */
+function Stage({ screen, children }: { screen: string; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (ref.current) ref.current.scrollTop = 0;
+  }, [screen]);
+  return (
+    <div className="stage" ref={ref}>
+      {children}
+    </div>
+  );
 }
 
 const load = (k: string, d: string) => {
@@ -46,18 +79,11 @@ const save = (k: string, v: string) => {
   }
 };
 
-function ConfirmLeave({ onYes, onNo }: { onYes: () => void; onNo: () => void }) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      // keep Esc from also closing whatever is underneath (e.g. the settings)
-      e.stopImmediatePropagation();
-      e.preventDefault();
-      onNo();
-    };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [onNo]);
+function ConfirmLeave({ warning, onYes, onNo }: { warning: string; onYes: () => void; onNo: () => void }) {
+  const titleId = useId();
+  const stay = useRef<HTMLButtonElement>(null);
+  // not autoFocus: the shared Modal must first see what had focus, to give it back on close
+  useEffect(() => stay.current?.focus({ preventScroll: true }), []);
   usePadHandler(
     (b) => {
       if (b === 'b' || b === 'start') {
@@ -69,31 +95,23 @@ function ConfirmLeave({ onYes, onNo }: { onYes: () => void; onNo: () => void }) 
     [onNo],
   );
   return (
-    <div className="modal" onClick={onNo}>
-      <div
-        className="modal-card confirm"
-        style={{ maxWidth: 380, textAlign: 'center' }}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="confirm-leave-title"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <h3 id="confirm-leave-title">Вийти з гри?</h3>
-        <p className="muted">Поточний двобій буде перервано.</p>
-        <div className="share-btns">
-          <button className="btn primary" onClick={onYes}>
-            Вийти
-          </button>
-          <button className="btn ghost" autoFocus onClick={onNo}>
-            Лишитись
-          </button>
-        </div>
+    <Modal onClose={onNo} labelledBy={titleId} cardClassName="modal-card confirm">
+      <h3 id={titleId}>{t('confirm.title')}</h3>
+      <p className="muted">{warning}</p>
+      <div className="share-btns">
+        <button className="btn primary" onClick={onYes}>
+          {t('confirm.yes')}
+        </button>
+        <button className="btn ghost" ref={stay} onClick={onNo}>
+          {t('confirm.stay')}
+        </button>
       </div>
-    </div>
+    </Modal>
   );
 }
 
 export default function App() {
+  const lang = useLang();
   const [mode, setMode] = useState<Mode>('menu');
   const [game, setGame] = useState<GameState | null>(null);
   const gameRef = useRef<GameState | null>(null);
@@ -101,6 +119,10 @@ export default function App() {
   // bumped on every new online session and on leaving: late callbacks from an old link are ignored
   const session = useRef(0);
   const guestHere = useRef(false);
+  /** The online opponent is gone (left or connection lost): leaving then is no forfeit. */
+  const opponentGone = useRef(false);
+  /** The running game was already counted as a forfeit (e.g. on pagehide). */
+  const forfeited = useRef(false);
   const [ask, setAsk] = useState<null | (() => void)>(null);
   const [code, setCode] = useState('');
   const [net, setNet] = useState('');
@@ -128,8 +150,15 @@ export default function App() {
     },
     [],
   );
-  const [name1, setName1] = useState(load('rf-name1', 'Гравець 1'));
-  const [name2, setName2] = useState(load('rf-name2', 'Гравець 2'));
+  const [name1, setName1] = useState(() => load('rf-name1', t('player.1')));
+  const [name2, setName2] = useState(() => load('rf-name2', t('player.2')));
+  // untouched default names follow the language ("Гравець 1" <-> "Player 1")
+  useEffect(() => {
+    const swap = (key: 'player.1' | 'player.2') => (n: string) =>
+      LANGS.some((l) => l !== lang && n === tIn(l, key)) ? t(key) : n;
+    setName1(swap('player.1'));
+    setName2(swap('player.2'));
+  }, [lang]);
   const [joinCode, setJoinCode] = useState(() => normalizeCode(new URLSearchParams(location.search).get('join') ?? ''));
 
   useEffect(() => save('rf-name1', name1), [name1]);
@@ -163,6 +192,10 @@ export default function App() {
   );
 
   const leave = () => {
+    // leaving a running game against someone counts as a loss (no-op outside one)
+    forfeit();
+    forfeited.current = false;
+    opponentGone.current = false;
     session.current += 1;
     guestHere.current = false;
     setAsk(null);
@@ -179,22 +212,31 @@ export default function App() {
 
   const startLocal = () => {
     setMode('local');
-    commit(newGame([name1 || 'Гравець 1', name2 || 'Гравець 2']));
+    commit(newGame([name1 || t('player.1'), name2 || t('player.2')]));
   };
 
   const startBot = () => {
     setMode('bot');
-    commit(newGame([name1 || 'Гравець 1', BOT_INFO[botLevel].name]));
+    commit(newGame([name1 || t('player.1'), botInfo(botLevel).name]));
   };
 
   // ---------- Saga (campaign) ----------
   const [foe, setFoe] = useState<Foe | null>(null);
-  const [sagaNote, setSagaNote] = useState('');
+  /** What the last finished campaign game actually recorded (null while a game runs). */
+  const [sagaResult, setSagaResult] = useState<null | (CampaignOutcome & { won: boolean })>(null);
   const startFoe = (f: Foe) => {
     setFoe(f);
-    setSagaNote('');
+    setSagaResult(null);
     setMode('campaign');
-    commit(newGame([name1 || 'Гравець 1', f.name], { hp: f.hp }));
+    commit(newGame([name1 || t('player.1'), foeName(f)], foeGameOptions(f)));
+  };
+  /** Every campaign, trial and daily fight starts with the foe's intro screen. */
+  const showIntro = (f: Foe) => {
+    gameRef.current = null;
+    setGame(null);
+    setFoe(f);
+    setSagaResult(null);
+    setMode('intro');
   };
   const backToSaga = () => {
     gameRef.current = null;
@@ -207,13 +249,15 @@ export default function App() {
     if (mode !== 'campaign' || !foe || !game) return;
     if (game.phase !== 'over') {
       sagaRecorded.current = false;
+      setSagaResult(null);
       return;
     }
     if (sagaRecorded.current) return;
     sagaRecorded.current = true;
     const won = game.winner === 0;
-    recordAndSave(foe, won);
-    setSagaNote(won ? (foe.kind === 'saga' ? `Трофей: ${foe.reward}` : `Серія: ${foe.index + 1}`) : '');
+    setSagaResult({ won, ...recordOutcome(foe, won) });
+    // a saga win may open a table or dice skin; announce it (listeners live in AchievementToasts)
+    checkCosmeticUnlocks();
   }, [mode, foe, game]);
 
   // the bot picks its runes as soon as the draft opens (again after a rematch)
@@ -221,14 +265,14 @@ export default function App() {
     const vsBot = mode === 'bot' || (mode === 'campaign' && foe);
     if (!vsBot || game?.phase !== 'draft' || game.players[BOT_SEAT].draftDone) return;
     const powers = mode === 'campaign' && foe ? botDraft(foe.profile) : botDraft(botLevel);
-    const t = setTimeout(() => dispatch({ type: 'draft', by: BOT_SEAT, powers }), 500);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => dispatch({ type: 'draft', by: BOT_SEAT, powers }), 500);
+    return () => clearTimeout(timer);
   }, [mode, game, botLevel, foe, dispatch]);
 
   const startHost = () => {
     setMode('host');
     setError('');
-    setNet('Відкриваю кімнату…');
+    setNet(t('net.opening'));
     const my = ++session.current;
     const live = () => session.current === my;
     guestHere.current = false;
@@ -236,14 +280,15 @@ export default function App() {
       onOpen: (c) => {
         if (!live()) return;
         setCode(c);
-        setNet((t) => (t === 'Відкриваю кімнату…' ? '' : t));
+        setNet((s) => (s === t('net.opening') ? '' : s));
       },
       onGuest: (guestName) => {
         if (!live()) return;
         if (!guestHere.current) sfx.join();
         guestHere.current = true;
+        opponentGone.current = false;
         const g = gameRef.current;
-        if (!g) commit(newGame([name1 || 'Гравець 1', guestName || 'Гравець 2']));
+        if (!g) commit(newGame([name1 || t('player.1'), guestName || t('player.2')]));
         else {
           let n = g;
           try {
@@ -272,7 +317,8 @@ export default function App() {
         if (!live()) return;
         if (guestHere.current) sfx.leave();
         guestHere.current = false;
-        setNet('Суперник відключився. Чекаю, поки повернеться з тим самим кодом…');
+        opponentGone.current = true;
+        setNet(t('net.guestLeft'));
       },
       onError: (e) => live() && setError(e),
     });
@@ -283,37 +329,38 @@ export default function App() {
     if (c.length < CODE_LEN) return;
     setMode('guest');
     setError('');
-    setNet('Підключаюсь…');
+    setNet(t('net.connecting'));
     const my = ++session.current;
     const live = () => session.current === my;
     let lost = false;
-    link.current = join(c, name1 || 'Гість', {
+    link.current = join(c, name1 || t('player.guest'), {
       onOpen: () => {
         if (!live()) return;
         sfx.join();
         setNet('');
       },
-      onStatus: (t) => live() && setNet(t),
+      onStatus: (s) => live() && setNet(s),
       onMsg: (m) => {
         if (!live() || m.k !== 'state') return;
         const cur = gameRef.current;
         const s = m.state;
-        // relay messages can arrive twice or out of order: never step back to an older state,
-        // unless the old game is finished and the host started a fresh one
-        const fresh = s.phase === 'draft' && s.round === 1;
-        if (cur && s.seq < cur.seq && !(cur.phase === 'over' && fresh)) return;
-        gameRef.current = s;
-        setGame(s);
         // the host is clearly there: drop any stale "connection lost" note
         if (lost) sfx.join();
         lost = false;
+        opponentGone.current = false;
         setNet('');
+        // relay messages can arrive twice or out of order: only ever step forward. A rematch
+        // continues the old game's seq (engine 'rematch'), so a new game is always newer too.
+        if (cur && s.seq <= cur.seq) return;
+        gameRef.current = s;
+        setGame(s);
       },
       onClose: () => {
         if (!live()) return;
         if (!lost) sfx.leave();
         lost = true;
-        setNet('Звʼязок з господарем втрачено.');
+        opponentGone.current = true;
+        setNet(t('net.hostLost'));
       },
       onError: (e) => live() && setError(e),
     });
@@ -323,22 +370,67 @@ export default function App() {
   const local = mode === 'local';
   const canAct = useCallback((s: Seat) => (local ? true : s === seat), [local, seat]);
 
+  /**
+   * What leaving the running game right now costs, as the line for the confirmation; null when
+   * it costs nothing (hotseat, no game yet, game over, online opponent already gone).
+   */
+  const forfeitCost = (): string | null => {
+    const g = gameRef.current;
+    if (!g || g.phase === 'over' || forfeited.current) return null;
+    if (mode === 'campaign') {
+      if (!foe) return null;
+      const p = loadProgress();
+      if (foe.kind === 'daily') return t('forfeit.daily');
+      const streak = foe.kind === 'trial' && foe.index === p.streak ? p.streak : 0;
+      return streak > 0 ? t('forfeit.streak', { n: streak }) : t('forfeit.loss');
+    }
+    if (mode === 'bot' || ((mode === 'host' || mode === 'guest') && !opponentGone.current)) return t('forfeit.stats');
+    return null;
+  };
+  /** Counts leaving a running game as a loss: in stats and, in the campaign, against the foe (ends a trial streak). */
+  const forfeit = () => {
+    if (!forfeitCost()) return;
+    forfeited.current = true;
+    recordForfeit(gameRef.current, mode, seat, mode === 'bot' ? botLevel : undefined);
+    if (mode === 'campaign' && foe) recordForfeitFor(foe);
+  };
+  // closing or reloading the tab mid-game is leaving too (best effort: pagehide is the last
+  // reliable moment, and localStorage writes are synchronous). An automatic reload after a
+  // deploy is not the player's choice and does not count.
+  const latest = useRef({ forfeit, leave });
+  latest.current = { forfeit, leave };
+  useEffect(() => {
+    const onHide = () => {
+      if (!isAppReloading()) latest.current.forfeit();
+    };
+    // back from the browser's page cache after a forfeit: that game is over, return to the menu
+    const onShow = (e: PageTransitionEvent) => {
+      if (e.persisted && forfeited.current) latest.current.leave();
+    };
+    window.addEventListener('pagehide', onHide);
+    window.addEventListener('pageshow', onShow);
+    return () => {
+      window.removeEventListener('pagehide', onHide);
+      window.removeEventListener('pageshow', onShow);
+    };
+  }, []);
+
   // stats and achievements: follows every state change, records a finished game once
   const [progress, setProgress] = useState(false);
   useEffect(() => watchGame(game, mode, seat, botLevel), [game, mode, seat, botLevel]);
 
   const toolbar = (
     <div className="toolbar">
-      <button className="icon-btn" title="Правила" aria-label="Правила" onClick={() => setRules(true)}>
+      <button className="icon-btn" title={t('toolbar.rules')} aria-label={t('toolbar.rules')} onClick={() => setRules(true)}>
         <Icon name="rules" />
       </button>
-      <button className="icon-btn" title="Налаштування" aria-label="Налаштування" onClick={() => setSettings(true)}>
+      <button className="icon-btn" title={t('toolbar.settings')} aria-label={t('toolbar.settings')} onClick={() => setSettings(true)}>
         <Icon name="settings" />
       </button>
       <button
         className="icon-btn"
-        title={muted ? 'Увімкнути звук' : 'Вимкнути звук'}
-        aria-label={muted ? 'Увімкнути звук' : 'Вимкнути звук'}
+        title={muted ? t('toolbar.soundOn') : t('toolbar.soundOff')}
+        aria-label={muted ? t('toolbar.soundOn') : t('toolbar.soundOff')}
         onClick={() => {
           const s = getSound();
           // unmuting restores exactly what effects and music were set to before
@@ -349,7 +441,7 @@ export default function App() {
         <Icon name={muted ? 'speakerOff' : 'speaker'} />
       </button>
       {mode !== 'menu' && (
-        <button className="icon-btn" title="У меню" aria-label="У меню" onClick={() => confirmLeave(leave)}>
+        <button className="icon-btn" title={t('common.toMenu')} aria-label={t('common.toMenu')} onClick={() => confirmLeave(leave)}>
           <Icon name="exit" />
         </button>
       )}
@@ -361,6 +453,10 @@ export default function App() {
     else setAsk(() => then);
   };
 
+  // which screen is shown, for the scroll reset: the in-game phases (roll, pick, ...) are one screen
+  const phase = game?.phase;
+  const screen = `${mode}:${!game ? 'none' : phase === 'draft' || phase === 'coin' || phase === 'over' ? phase : 'board'}`;
+
   let body: ReactNode;
   if (mode === 'menu') {
     body = (
@@ -368,27 +464,27 @@ export default function App() {
         <div className="logo">
           <div className="logo-runes">ᚱ ᚢ ᚾ ᛖ ᚠ ᚨ ᛚ ᛚ</div>
           <h1>Runefall</h1>
-          <div className="logo-sub">кістки · руни · двобій на двох</div>
+          <div className="logo-sub">{t('menu.tagline')}</div>
         </div>
         <div className="menu-cols">
           <section className="menu-card">
-            <h3>На одному екрані</h3>
+            <h3>{t('menu.local.title')}</h3>
             <label>
-              Гравець 1 <input value={name1} maxLength={18} onChange={(e) => setName1(e.target.value)} />
+              {t('player.1')} <input value={name1} maxLength={18} onChange={(e) => setName1(e.target.value)} />
             </label>
             <label>
-              Гравець 2 <input value={name2} maxLength={18} onChange={(e) => setName2(e.target.value)} />
+              {t('player.2')} <input value={name2} maxLength={18} onChange={(e) => setName2(e.target.value)} />
             </label>
             <button className="btn primary big" onClick={startLocal}>
-              Грати удвох тут
+              {t('menu.local.play')}
             </button>
           </section>
           <section className="menu-card">
-            <h3>Проти бота</h3>
+            <h3>{t('menu.bot.title')}</h3>
             <label>
-              Твоє імʼя <input value={name1} maxLength={18} onChange={(e) => setName1(e.target.value)} />
+              {t('menu.yourName')} <input value={name1} maxLength={18} onChange={(e) => setName1(e.target.value)} />
             </label>
-            <div className="level-pick" role="radiogroup" aria-label="Складність">
+            <div className="level-pick" role="radiogroup" aria-label={t('menu.difficulty')}>
               {BOT_LEVELS.map((l) => (
                 <button
                   key={l}
@@ -400,35 +496,35 @@ export default function App() {
                     setBotLevel(l);
                   }}
                 >
-                  {BOT_INFO[l].label}
+                  {botInfo(l).label}
                 </button>
               ))}
             </div>
-            <p className="level-hint">{BOT_INFO[botLevel].hint}</p>
+            <p className="level-hint">{botInfo(botLevel).hint}</p>
             <button className="btn primary big" onClick={startBot}>
-              Грати з ботом
+              {t('menu.bot.play')}
             </button>
           </section>
           <section className="menu-card">
-            <h3>Сага</h3>
-            <p className="level-hint">Тринадцять суперників, кожен сильніший за попереднього. Далі: нескінченні Випробування.</p>
+            <h3>{t('menu.saga.title')}</h3>
+            <p className="level-hint">{t('menu.saga.hint')}</p>
             <button className="btn primary big" onClick={() => setMode('saga')}>
-              Відкрити Сагу
+              {t('menu.saga.open')}
             </button>
           </section>
           <section className="menu-card">
-            <h3>Через мережу</h3>
+            <h3>{t('menu.net.title')}</h3>
             <label>
-              Твоє імʼя <input value={name1} maxLength={18} onChange={(e) => setName1(e.target.value)} />
+              {t('menu.yourName')} <input value={name1} maxLength={18} onChange={(e) => setName1(e.target.value)} />
             </label>
             <button className="btn primary" onClick={startHost}>
-              Створити кімнату
+              {t('menu.net.host')}
             </button>
-            <div className="or">або</div>
+            <div className="or">{t('menu.or')}</div>
             <div className="join-row">
               <input
                 className="code-input"
-                placeholder="КОД"
+                placeholder={t('menu.codePlaceholder')}
                 value={joinCode}
                 inputMode="numeric"
                 autoComplete="off"
@@ -437,25 +533,27 @@ export default function App() {
                 onKeyDown={(e) => e.key === 'Enter' && startJoin()}
               />
               <button className="btn" onClick={() => startJoin()} disabled={normalizeCode(joinCode).length < CODE_LEN}>
-                Приєднатись
+                {t('menu.join')}
               </button>
             </div>
             <button className="btn ghost scan-btn" onClick={() => setScan(true)}>
-              <Icon name="camera" className="btn-ico" /> Сканувати QR-код
+              <Icon name="camera" className="btn-ico" /> {t('menu.scan')}
             </button>
           </section>
         </div>
         <button className="btn ghost" onClick={() => setRules(true)}>
-          <Icon name="rules" className="btn-ico" /> Правила гри
+          <Icon name="rules" className="btn-ico" /> {t('menu.rules')}
         </button>
         <button className="btn ghost" onClick={() => setProgress(true)}>
-          Досягнення і статистика
+          {t('menu.progress')}
         </button>
         <InstallButton />
       </div>
     );
   } else if (mode === 'saga') {
-    body = <Campaign onFight={startFoe} onBack={leave} />;
+    body = <Campaign onFight={showIntro} onBack={leave} />;
+  } else if (mode === 'intro' && foe) {
+    body = <FoeIntro key={foe.id} foe={foe} kicker={foeKicker(foe)} reward={foeRewardLine(foe)} onFight={() => startFoe(foe)} onBack={backToSaga} />;
   } else if (!game) {
     const url = `${location.origin}${location.pathname}?join=${code}`;
     body = (
@@ -463,12 +561,12 @@ export default function App() {
         {mode === 'host' ? (
           code ? (
             <>
-              <h2>Кімната готова</h2>
+              <h2>{t('lobby.ready')}</h2>
               <div className="lobby-share">
                 <QrCode text={url} />
                 <div className="lobby-code">
                   <div className="big-code">{code}</div>
-                  <p className="muted">Хай суперник наведе камеру на QR-код або введе цей код у меню «Через мережу».</p>
+                  <p className="muted">{t('lobby.instructions')}</p>
                   <div className="share-btns">
                     <button
                       className="btn small"
@@ -478,27 +576,27 @@ export default function App() {
                         setTimeout(() => setCopied(false), 1800);
                       }}
                     >
-                      {copied ? 'Скопійовано' : 'Копіювати посилання'}
+                      {copied ? t('lobby.copied') : t('lobby.copy')}
                     </button>
                     {'share' in navigator && (
-                      <button className="btn small" onClick={() => void navigator.share({ title: 'Runefall', text: 'Заходь на двобій!', url }).catch(() => undefined)}>
-                        Надіслати
+                      <button className="btn small" onClick={() => void navigator.share({ title: 'Runefall', text: t('lobby.shareText'), url }).catch(() => undefined)}>
+                        {t('lobby.send')}
                       </button>
                     )}
                   </div>
                 </div>
               </div>
-              <p className="waiting">Чекаю на суперника…</p>
+              <p className="waiting">{t('lobby.waiting')}</p>
             </>
           ) : (
-            <p className="waiting">{net || 'Відкриваю кімнату…'}</p>
+            <p className="waiting">{net || t('net.opening')}</p>
           )
         ) : (
-          !error && <p className="waiting">{net || 'Чекаю на гру від господаря…'}</p>
+          !error && <p className="waiting">{net || t('lobby.waitHost')}</p>
         )}
         {error && <p className="error">{error}</p>}
         <button className="btn ghost" onClick={leave}>
-          Назад
+          {t('common.back')}
         </button>
       </div>
     );
@@ -514,17 +612,101 @@ export default function App() {
   } else if (game.phase === 'coin') {
     body = <Coin key={game.seq} state={game} onDone={mode === 'guest' ? undefined : () => dispatch({ type: 'coinDone', by: 0 })} />;
   } else if (game.phase === 'over') {
-    body = (
-      <GameOver
-        state={game}
-        bottom={seat}
-        local={local}
-        onRematch={() => dispatch({ type: 'rematch', by: seat })}
-        onMenu={leave}
-        onSaga={mode === 'campaign' ? backToSaga : undefined}
-        note={mode === 'campaign' ? sagaNote : undefined}
-      />
-    );
+    const rematch = () => dispatch({ type: 'rematch', by: seat });
+    if (mode === 'campaign' && foe) {
+      const r = sagaResult;
+      const won = r ? r.won : game.winner === 0;
+      if (foe.kind === 'saga') {
+        // after a win: straight on to the next foe's intro, if the ladder goes on
+        const after = r?.after ?? loadProgress();
+        const next = won && SAGA[foe.index + 1] && after.unlocked > foe.index ? SAGA[foe.index + 1] : null;
+        const prize = rewardFor(foe.id);
+        const firstWin = !!r && r.won && !(r.before.wins[foe.id] ?? 0);
+        const note = !won ? undefined : prize && firstWin ? t('over.reward', { name: prize.name }) : t('over.trophy', { name: foeText(foe).reward });
+        body = next ? (
+          <GameOver
+            state={game}
+            bottom={seat}
+            local={false}
+            onRematch={() => showIntro(next)}
+            rematchLabel={t('over.next', { name: foeName(next) })}
+            rematchMain
+            onMenu={leave}
+            onSaga={backToSaga}
+            sagaLabel={t('over.toSaga')}
+            note={note}
+          />
+        ) : (
+          <GameOver
+            state={game}
+            bottom={seat}
+            local={false}
+            onRematch={rematch}
+            onMenu={leave}
+            onSaga={backToSaga}
+            sagaLabel={won ? t('over.onSaga') : t('over.toSaga')}
+            note={note}
+          />
+        );
+      } else if (foe.kind === 'daily') {
+        // daily: each slot is fought once; go on to the next one or back to the Saga
+        const d = r?.daily;
+        const counted = !!d && d.after !== d.before;
+        const today = loadDaily();
+        const next = currentDaily(today);
+        let note: string;
+        if (!counted) note = t('over.dailyNotCounted');
+        else {
+          const streak = dailyStreak(d.after, d.after.date);
+          const newDay = d.after.streak !== d.before.streak || d.after.lastWin !== d.before.lastWin;
+          note = t('over.dailyToday', {
+            wins: dailyWins(d.after),
+            fought: d.after.results.length,
+            extra: newDay ? t('over.dailyDayCounted') : '',
+            streak,
+          });
+        }
+        body = (
+          <GameOver
+            state={game}
+            bottom={seat}
+            local={false}
+            onRematch={next ? () => showIntro(next) : backToSaga}
+            rematchLabel={next ? t('over.dailyNext', { i: next.index + 1, n: DAILY_FIGHTS }) : t('over.toSaga')}
+            rematchMain
+            onMenu={leave}
+            onSaga={next ? backToSaga : undefined}
+            sagaLabel={t('over.toSaga')}
+            note={note}
+          />
+        );
+      } else {
+        // trials: no rematch of the same foe. A win moves on to the next generated foe, a loss
+        // starts a new run. The note says what was actually recorded.
+        const after = r?.after ?? loadProgress();
+        const counted = !!r && foe.index === r.before.streak;
+        let note: string | undefined;
+        if (counted && won)
+          note = t('over.trialStreak', { n: after.streak, rec: after.streak > r.before.bestStreak ? t('over.trialNewRecord') : '' });
+        else if (counted && r.before.streak > 0) note = t('over.trialBroken', { n: r.before.streak, best: after.bestStreak });
+        else if (counted) note = t('over.trialRecord', { best: after.bestStreak });
+        body = (
+          <GameOver
+            state={game}
+            bottom={seat}
+            local={false}
+            onRematch={() => showIntro(currentTrial(loadProgress()))}
+            rematchLabel={won ? t('over.trialNext') : t('over.trialNew')}
+            rematchMain
+            onMenu={leave}
+            onSaga={backToSaga}
+            sagaLabel={t('over.toSaga')}
+            note={note}
+          />
+        );
+      }
+    } else
+      body = <GameOver state={game} bottom={seat} local={local} onRematch={rematch} onMenu={leave} />;
   } else {
     body = (
       <Board
@@ -548,12 +730,16 @@ export default function App() {
   return (
     <>
       <div className="backdrop" />
-      <Stage>
-        <Suspense fallback={<p className="waiting">Завантаження…</p>}>{body}</Suspense>
+      <Stage screen={screen}>
+        {/* a failed screen (e.g. the 3D chunk gone after a deploy) shows a reload button, not a blank page */}
+        <ErrorBoundary key={mode}>
+          <Suspense fallback={<p className="waiting">{t('common.loading')}</p>}>{body}</Suspense>
+        </ErrorBoundary>
         {toolbar}
         {rules && <Rules onClose={() => setRules(false)} />}
         {progress && <Progress onClose={() => setProgress(false)} />}
         <AchievementToasts />
+        <ImportFromLink />
         {settings && (
           <Settings
             onClose={() => setSettings(false)}
@@ -570,6 +756,7 @@ export default function App() {
         )}
         {ask && (
           <ConfirmLeave
+            warning={forfeitCost() ?? t('confirm.default')}
             onYes={() => {
               const f = ask;
               setAsk(null);

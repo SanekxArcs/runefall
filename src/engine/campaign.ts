@@ -1,195 +1,331 @@
-// Single-player campaign: the Saga ladder of fixed foes, then endless Trials against generated ones.
+// Single-player campaign: the Saga ladder of fixed foes, endless Trials against generated ones,
+// and the Daily challenge (three generated foes per local date, the same for everyone).
 // Pure data and progress logic; the screen lives in ui/Campaign.tsx.
 import { MAX_HP, POWERS_PER_PLAYER, PowerId } from './data';
 import { BotProfile, scaledProfile, seeded } from './bot';
-import type { Rng } from './engine';
+import type { GameOptions, Rng } from './engine';
 
 export interface Foe {
   id: string;
-  /** 'saga' foes have a place on the ladder; 'trial' foes are generated from a seed. */
-  kind: 'saga' | 'trial';
-  /** Place on the ladder, or the streak a trial foe was made for. */
+  /** 'saga' foes have a place on the ladder; 'trial' and 'daily' foes are generated from a seed. */
+  kind: 'saga' | 'trial' | 'daily';
+  /** Place on the ladder, the streak a trial foe was made for, or the slot (0-2) of a daily foe. */
   index: number;
-  name: string;
-  title: string;
-  blurb: string;
+  /** Daily foes: the local date (YYYY-MM-DD) they belong to. */
+  day?: string;
+  /**
+   * Generated foes: indices into the name, epithet, theme, place, blurb and taunt pools. The
+   * words themselves live in the i18n dictionaries (src/i18n/game.ts foeText); saga foes are
+   * looked up there by id.
+   */
+  gen?: FoeGen;
   runes: PowerId[];
   profile: BotProfile;
-  /** Starting health: [player, foe]. */
+  /** Starting health: [player, foe]. The player always starts at full health. */
   hp: [number, number];
-  reward: string;
+  /** Starting tokens: [player, foe]. Only some trial foes bring a purse. */
+  tokens?: [number, number];
   /** 0 = easy, 1 = normal, 2 = hard (and a bit beyond). */
   strength: number;
 }
 
-interface SagaDef {
-  id: string;
-  name: string;
-  title: string;
-  blurb: string;
-  runes: [PowerId, PowerId, PowerId];
-  strength: number;
-  hp: [number, number];
-  reward: string;
+export interface FoeGen {
+  first: number;
+  epithet: number;
+  theme: number;
+  where: number;
+  blurb: number;
+  taunt: number;
 }
 
+/** Game setup for a fight against `foe`: pass it to newGame(names, foeGameOptions(foe)). */
+export const foeGameOptions = (foe: Foe): GameOptions => ({
+  hp: [...foe.hp],
+  ...(foe.tokens ? { tokens: [...foe.tokens] } : {}),
+});
+
+interface SagaDef {
+  id: string;
+  runes: [PowerId, PowerId, PowerId];
+  strength: number;
+  /** The foe's starting health; the player always starts at MAX_HP. */
+  foeHp: number;
+}
+
+// Order and strengths come from simulation (a normal-preset bot playing the player's side):
+// the chance to win falls from ~95% against the first foe to ~30% against the last.
+// Strength alone is not the difficulty: the runes matter as much, hence the uneven numbers.
 const SAGA_DEFS: SagaDef[] = [
-  {
-    id: 'gunnvald', name: 'Гуннвальд Сіть', title: 'Рибалка з фіорду', strength: 0, hp: [15, 10],
-    runes: ['aim', 'apple', 'plenty'],
-    blurb: 'Каже, що кістки кидав ще на батьковому човні, але частіше кидає їх у воду.',
-    reward: 'Гачок з китової кістки',
-  },
-  {
-    id: 'solvi', name: 'Сольві Прядка', title: 'Пряля з долини', strength: 0.25, hp: [15, 11],
-    runes: ['wisdom', 'watch', 'apple'],
-    blurb: 'Пряде нитки долі для сусідів і терпляче чекає, поки ти помилишся.',
-    reward: 'Веретено з ясена',
-  },
-  {
-    id: 'eyolf', name: 'Еййольф Ведмежа Шкура', title: 'Берсерк з лісу', strength: 0.45, hp: [15, 12],
-    runes: ['fury', 'grip', 'might'],
-    blurb: 'Рветься в бій раніше, ніж упадуть кістки, і рідко думає про захист.',
-    reward: 'Кіготь печерного ведмедя',
-  },
-  {
-    id: 'ragna', name: 'Рагна Дубовий Щит', title: 'Щитова діва', strength: 0.65, hp: [15, 13],
-    runes: ['unbroken', 'watch', 'thunder'],
-    blurb: 'Її стіна щитів не прогиналась ні перед бурею, ні перед ярлом.',
-    reward: 'Умбон з її щита',
-  },
-  {
-    id: 'hallvard', name: 'Гальвард Медоуст', title: 'Скальд з медової зали', strength: 0.85, hp: [15, 14],
-    runes: ['skald', 'wisdom', 'thunder'],
-    blurb: 'Кожну твою поразку він уже склав у вісу і співатиме її до весни.',
-    reward: 'Струна з його арфи',
-  },
-  {
-    id: 'viglaf', name: 'Віглаф Лисячий Сміх', title: 'Ошуканець з торжища', strength: 1, hp: [15, 15],
-    runes: ['trick', 'thief', 'doom'],
-    blurb: 'Продає фальшиві амулети і краде руни просто з-під пальців.',
-    reward: 'Мідний амулет (майже справжній)',
-  },
-  {
-    id: 'ingvild', name: 'Інгвільд Сніжна Тятива', title: 'Мисливиця з перевалу', strength: 1.2, hp: [15, 15],
-    runes: ['hunt', 'aim', 'apple'],
-    blurb: 'Взимку вона влучає в білку за сто кроків, а ти більший за білку.',
-    reward: 'Оперення з совиного пера',
-  },
-  {
-    id: 'sveinn', name: 'Свейн Червона Долоня', title: 'Жрець кривавих обітниць', strength: 1.4, hp: [15, 15],
-    runes: ['offering', 'bloodpledge', 'thunder'],
-    blurb: 'Платить власною кровʼю за кожен жетон і не шкодує про жодну краплю.',
-    reward: 'Чаша з чорного рогу',
-  },
-  {
-    id: 'ulfrik', name: 'Ульфрік Вовчий Зуб', title: 'Ватажок вовчої зграї', strength: 1.6, hp: [15, 15],
-    runes: ['fury', 'hunt', 'thief'],
-    blurb: 'Його зграя полює разом: сокири спереду, стріли з боків.',
-    reward: 'Намисто з вовчих іклів',
-  },
-  {
-    id: 'groa', name: 'Гроа Туманна', title: 'Віщунка з болота', strength: 1.8, hp: [15, 15],
-    runes: ['doom', 'trick', 'wisdom'],
-    blurb: 'Бачить, які руни ти покличеш, ще до того, як ти сам вирішиш.',
-    reward: 'Камінь з діркою, крізь який видно долю',
-  },
-  {
-    id: 'harek', name: 'Гарек Залізна Брова', title: 'Ярл прибережних земель', strength: 2, hp: [14, 15],
-    runes: ['might', 'fury', 'apple'],
-    blurb: 'Тримає узбережжя тридцять зим і не програв жодного двобою на своїй землі.',
-    reward: 'Срібна гривна ярла',
-  },
-  {
-    id: 'sigrun', name: 'Сігрун Буревісниця', title: 'Капітанка драккара', strength: 2.2, hp: [14, 15],
-    runes: ['thunder', 'plenty', 'watch'],
-    blurb: 'Веде свій корабель крізь шторм і кличе блискавку, коли їй нудно.',
-    reward: 'Флюгер з її драккара',
-  },
-  {
-    id: 'hrimgar', name: 'Грімгар Попелобородий', title: 'Володар Крижаного Трону', strength: 2.5, hp: [13, 15],
-    runes: ['thunder', 'fury', 'thief'],
-    blurb: 'Останній на шляху саги: його кістки вирізані з льоду, що не тане.',
-    reward: 'Корона з вічного льоду: ти завершив Сагу',
-  },
+  { id: 'gunnvald', strength: 0, foeHp: 10, runes: ['aim', 'apple', 'plenty'] },
+  { id: 'solvi', strength: 0.2, foeHp: 11, runes: ['wisdom', 'watch', 'apple'] },
+  { id: 'eyolf', strength: 0.35, foeHp: 12, runes: ['fury', 'grip', 'might'] },
+  { id: 'ragna', strength: 0.5, foeHp: 13, runes: ['unbroken', 'watch', 'thunder'] },
+  { id: 'viglaf', strength: 0.55, foeHp: 15, runes: ['trick', 'thief', 'doom'] },
+  { id: 'hallvard', strength: 0.4, foeHp: 14, runes: ['skald', 'wisdom', 'thunder'] },
+  { id: 'ingvild', strength: 0.45, foeHp: 15, runes: ['hunt', 'aim', 'apple'] },
+  { id: 'groa', strength: 1.2, foeHp: 15, runes: ['doom', 'trick', 'wisdom'] },
+  { id: 'ulfrik', strength: 1.2, foeHp: 15, runes: ['fury', 'hunt', 'thief'] },
+  { id: 'sveinn', strength: 0.6, foeHp: 15, runes: ['offering', 'bloodpledge', 'thunder'] },
+  { id: 'harek', strength: 1.25, foeHp: 15, runes: ['might', 'fury', 'apple'] },
+  { id: 'sigrun', strength: 1.6, foeHp: 15, runes: ['thunder', 'plenty', 'watch'] },
+  { id: 'hrimgar', strength: 1.5, foeHp: 15, runes: ['thunder', 'fury', 'thief'] },
 ];
 
-export const SAGA: Foe[] = SAGA_DEFS.map((d, index) => ({
+export const SAGA: Foe[] = SAGA_DEFS.map(({ foeHp, ...d }, index) => ({
   ...d,
   kind: 'saga',
   index,
   runes: [...d.runes],
+  hp: [MAX_HP, foeHp],
   profile: scaledProfile(d.strength, [...d.runes]),
 }));
 
+/** Trials open once this saga foe (the 6th) has been beaten. */
+export const TRIALS_AFTER = 5;
+
 // ---------- Trials: endless generated foes ----------
 
-const FIRST = [
-  'Асгейр', 'Бйорна', 'Вальдіс', 'Гаук', 'Даґмар', 'Ейрік', 'Ейя', 'Йорунн', 'Кнут', 'Ліва', 'Мод', 'Нарві',
-  'Одд', 'Ранвейг', 'Сіґвальд', 'Сунна', 'Торід', 'Торольф', 'Тюрі', 'Ульва', 'Фрейдіс', 'Халльбйорн', 'Хельга', 'Ярні',
-];
-const EPITHET = [
-  'Кам’яна Рука', 'Сивий Крук', 'Тихий Крок', 'Лосиний Ріг', 'Солона Борода', 'Вогняне Око', 'Ясеневий Спис',
-  'Нічна Сова', 'Кривий Ніж', 'Срібний Пояс', 'Мерзла Щока', 'Білий Вовк', 'Довга Тінь', 'Залізний Зуб',
-  'Морська Піна', 'Гірський Козел', 'Золота Коса', 'Чорний Дрізд', 'Короткий Меч', 'Терплячий',
+// Sizes of the word pools generated foes pick from (the words are in the i18n dictionaries,
+// as gen.first.N, gen.epithet.N, ...). Changing a size changes every generated foe.
+export const GEN_POOLS = { first: 24, epithet: 20, where: 8, blurb: 24, taunt: 16 } as const;
+
+/** Rune pools per foe theme; the theme's title is gen.theme.N in the dictionaries. */
+export const THEME_POOLS: PowerId[][] = [
+  ['fury', 'grip', 'might', 'thunder', 'apple'],
+  ['unbroken', 'watch', 'apple', 'thunder', 'wisdom'],
+  ['skald', 'wisdom', 'thunder', 'plenty', 'vengeance'],
+  ['trick', 'thief', 'doom', 'might', 'skald'],
+  ['hunt', 'aim', 'doom', 'apple', 'plenty'],
+  ['offering', 'bloodpledge', 'vengeance', 'thunder', 'grip'],
+  ['doom', 'wisdom', 'trick', 'thief', 'watch'],
+  ['thunder', 'fury', 'might', 'apple', 'thief'],
+  ['plenty', 'thunder', 'hunt', 'watch', 'aim'],
+  ['apple', 'watch', 'grip', 'wisdom', 'unbroken'],
 ];
 
-interface Theme {
-  title: string;
-  pool: PowerId[];
+/** Extra edges a trial foe may bring; a few of them, more often deeper into a streak. */
+interface Edge {
+  from: number;
+  tokens: number;
 }
-
-const THEMES: Theme[] = [
-  { title: 'Берсерк', pool: ['fury', 'grip', 'might', 'thunder', 'apple'] },
-  { title: 'Щитоносець', pool: ['unbroken', 'watch', 'apple', 'thunder', 'wisdom'] },
-  { title: 'Скальд', pool: ['skald', 'wisdom', 'thunder', 'plenty', 'vengeance'] },
-  { title: 'Ошуканець', pool: ['trick', 'thief', 'doom', 'might', 'skald'] },
-  { title: 'Мисливець', pool: ['hunt', 'aim', 'doom', 'apple', 'plenty'] },
-  { title: 'Жрець крові', pool: ['offering', 'bloodpledge', 'vengeance', 'thunder', 'grip'] },
-  { title: 'Віщун', pool: ['doom', 'wisdom', 'trick', 'thief', 'watch'] },
-  { title: 'Ярл', pool: ['thunder', 'fury', 'might', 'apple', 'thief'] },
-  { title: 'Мореплавець', pool: ['plenty', 'thunder', 'hunt', 'watch', 'aim'] },
-  { title: 'Знахар', pool: ['apple', 'watch', 'grip', 'wisdom', 'unbroken'] },
-];
-const WHERE = ['з фіорду', 'з перевалу', 'з торжища', 'з болота', 'з північних шхер', 'з крижаних полів', 'з дубового гаю', 'з чужого драккара'];
-const BLURBS = [
-  'Прийшов на твій вогонь, бо чув про твої перемоги.',
-  'Каже, що жодного разу не програвав у кості тверезим.',
-  'Мовчить, поки кидає, і посміхається, коли ти помиляєшся.',
-  'Ставить на кін свій щит і твою славу.',
-  'Шукає гідного суперника від самої осені.',
-  'Привезла кістки з далеких земель і не показує, з чого вони.',
+const EDGES: Edge[] = [
+  { from: 0, tokens: 2 },
+  { from: 6, tokens: 4 },
 ];
 
 const pickOne = <T>(xs: T[], rng: Rng): T => xs[Math.floor(rng() * xs.length)];
+const pickIndex = (n: number, rng: Rng): number => Math.floor(rng() * n);
 
-/** Strength of a trial foe for a given streak: starts like a normal bot and climbs past hard. */
-export const trialStrength = (streak: number) => Math.min(2.5, 1 + streak * 0.15);
+// Trials climb in tiers of four foes: within a tier the foe gets smarter, each new tier adds a
+// point of health (13, then 14) and eases the mind back a little, so the chance to win falls
+// smoothly instead of in steps. From the third tier on only the mind keeps growing (capped at 2).
+// Simulated for a normal-strength player: ~80% at streak 0, ~60% at 4, ~48% at 10, ~38% from 12 on.
+
+/** Strength of a trial foe for a given streak. */
+export function trialStrength(streak: number): number {
+  const s = Math.max(0, Math.floor(streak));
+  const x = s < 4 ? 0.9 + 0.15 * s : s < 8 ? 1.3 + 0.05 * (s - 4) : Math.min(2, 1.1 + 0.1 * (s - 8));
+  return Math.round(x * 100) / 100;
+}
+
+/** Starting health of a trial foe: 12, then one more every four wins, up to 14. */
+export const trialFoeHp = (streak: number) => 12 + Math.min(2, Math.floor(Math.max(0, streak) / 4));
+
+interface GenSpec {
+  strength: number;
+  foeHp: number;
+  /** Purses this foe may bring (none for daily foes, whose strength is fixed). */
+  edges: Edge[];
+}
+
+/** One generated foe: theme, runes, name and lines picked by an rng made from `seed` and `salt`. */
+function generate(seed: number, salt: number, spec: GenSpec) {
+  const rng = seeded(seed * 2654435761 + salt * 97 + 17);
+  const theme = pickIndex(THEME_POOLS.length, rng);
+  const pool = [...THEME_POOLS[theme]];
+  const runes: PowerId[] = [];
+  while (runes.length < POWERS_PER_PLAYER) runes.push(pool.splice(Math.floor(rng() * pool.length), 1)[0]);
+  const first = pickIndex(GEN_POOLS.first, rng);
+  const epithet = pickIndex(GEN_POOLS.epithet, rng);
+  const where = pickIndex(GEN_POOLS.where, rng);
+  const blurb = pickIndex(GEN_POOLS.blurb, rng);
+  // about one foe in four brings a purse; the bigger one only later in a streak
+  const edge = rng() < 0.25 && spec.edges.length ? pickOne(spec.edges, rng) : null;
+  // picked last, so foes generated before taunts existed keep their names and runes
+  const taunt = pickIndex(GEN_POOLS.taunt, rng);
+  const gen: FoeGen = { first, epithet, theme, where, blurb, taunt };
+  return {
+    gen,
+    runes,
+    profile: scaledProfile(spec.strength, [...runes]),
+    hp: [MAX_HP, spec.foeHp] as [number, number],
+    ...(edge ? { tokens: [0, edge.tokens] as [number, number] } : {}),
+    strength: spec.strength,
+  };
+}
 
 /** A trial foe made from `seed`, scaled by the current `streak`. Same seed and streak, same foe. */
 export function trialFoe(seed: number, streak: number): Foe {
-  const rng = seeded(seed * 2654435761 + streak * 97 + 17);
-  const theme = pickOne(THEMES, rng);
-  const pool = [...theme.pool];
-  const runes: PowerId[] = [];
-  while (runes.length < POWERS_PER_PLAYER) runes.push(pool.splice(Math.floor(rng() * pool.length), 1)[0]);
-  const strength = trialStrength(streak);
-  const foeHp = Math.min(MAX_HP, 12 + streak);
-  const playerHp = Math.max(12, MAX_HP - Math.floor(streak / 4));
-  const name = `${pickOne(FIRST, rng)} ${pickOne(EPITHET, rng)}`;
   return {
     id: `trial-${seed}-${streak}`,
     kind: 'trial',
     index: streak,
-    name,
-    title: `${theme.title} ${pickOne(WHERE, rng)}`,
-    blurb: pickOne(BLURBS, rng),
-    runes,
-    profile: scaledProfile(strength, [...runes]),
-    hp: [playerHp, foeHp],
-    reward: `Серія: ${streak + 1}`,
-    strength,
+    ...generate(seed, streak, {
+      strength: trialStrength(streak),
+      foeHp: trialFoeHp(streak),
+      edges: EDGES.filter((e) => streak >= e.from),
+    }),
   };
+}
+
+// ---------- Daily challenge ----------
+// Three generated foes per local date, the same for everyone who plays that day. Each slot is
+// fought once, in order; a win or a loss (leaving counts as a loss) uses the slot up.
+// The daily streak counts consecutive days with at least one win: three fights at fixed, rising
+// strength are a real test, and one win a day keeps the habit without punishing a bad last fight.
+
+export const DAILY_FIGHTS = 3;
+/** Bot strength of the three daily foes, easiest first. */
+export const DAILY_STRENGTHS = [1.0, 1.3, 1.6] as const;
+const DAILY_HP = [12, 13, 14] as const;
+
+const pad2 = (n: number) => String(n).padStart(2, '0');
+
+/** Local date as YYYY-MM-DD (the player's own midnight starts a new day). */
+export const dateKey = (d: Date = new Date()) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+
+const KEY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+export const isDateKey = (k: unknown): k is string => typeof k === 'string' && KEY_RE.test(k);
+
+/** The date `days` after `key` (negative for earlier), as YYYY-MM-DD. */
+export function shiftDateKey(key: string, days: number): string {
+  const m = KEY_RE.exec(key);
+  if (!m) return key;
+  // UTC arithmetic: no daylight-saving surprises
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3] + days));
+  return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
+}
+
+/** A stable seed (1..1e9) for a date key: FNV-1a over the text. */
+export function dateSeed(key: string): number {
+  let h = 2166136261;
+  for (const ch of `rf-daily:${key}`) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
+  return ((h >>> 0) % 1e9) + 1;
+}
+
+/** The daily foe for `key` in `slot` (0-2). Same date and slot, same foe, on every device. */
+export function dailyFoe(key: string, slot: number): Foe {
+  const s = Math.max(0, Math.min(DAILY_FIGHTS - 1, Math.floor(slot)));
+  return {
+    id: `daily-${key}-${s}`,
+    kind: 'daily',
+    index: s,
+    day: key,
+    ...generate(dateSeed(key), s, { strength: DAILY_STRENGTHS[s], foeHp: DAILY_HP[s], edges: [] }),
+  };
+}
+
+export const dailyFoes = (key: string) => Array.from({ length: DAILY_FIGHTS }, (_, i) => dailyFoe(key, i));
+
+export interface DailyProgress {
+  /** The day `results` belong to. */
+  date: string;
+  /** Result per fought slot, in order (true = win). */
+  results: boolean[];
+  /** Consecutive days with at least one win, ending on `lastWin`. */
+  streak: number;
+  bestStreak: number;
+  /** Last day with a daily win ('' if none yet). */
+  lastWin: string;
+}
+
+export const DAILY_KEY = 'rf-daily';
+
+export const freshDaily = (today: string): DailyProgress => ({ date: today, results: [], streak: 0, bestStreak: 0, lastWin: '' });
+
+/** Accepts anything and returns valid daily progress for `today` (a new day starts with no fights). */
+export function sanitizeDaily(raw: unknown, today: string): DailyProgress {
+  const base = freshDaily(today);
+  if (!raw || typeof raw !== 'object') return base;
+  const r = raw as Partial<DailyProgress>;
+  const streak = nonNeg(r.streak);
+  const lastWin = isDateKey(r.lastWin) ? r.lastWin : '';
+  const sameDay = r.date === today && Array.isArray(r.results);
+  return {
+    date: today,
+    results: sameDay ? r.results!.slice(0, DAILY_FIGHTS).map((x) => x === true) : [],
+    streak: lastWin ? streak : 0,
+    bestStreak: Math.max(streak, nonNeg(r.bestStreak)),
+    lastWin,
+  };
+}
+
+export function loadDaily(today: string = dateKey()): DailyProgress {
+  try {
+    const s = localStorage.getItem(DAILY_KEY);
+    return sanitizeDaily(s ? JSON.parse(s) : null, today);
+  } catch {
+    return freshDaily(today);
+  }
+}
+
+export function saveDaily(p: DailyProgress) {
+  try {
+    localStorage.setItem(DAILY_KEY, JSON.stringify(p));
+  } catch {
+    /* storage may be blocked */
+  }
+}
+
+/** The streak as it stands on `today`: alive while the last win was today or yesterday, else 0. */
+export const dailyStreak = (p: DailyProgress, today: string) =>
+  p.lastWin === today || p.lastWin === shiftDateKey(today, -1) ? p.streak : 0;
+
+export const dailyWins = (p: DailyProgress) => p.results.filter(Boolean).length;
+
+/** The slot waiting today, or null when all three are fought. */
+export const nextDailySlot = (p: DailyProgress): number | null => (p.results.length < DAILY_FIGHTS ? p.results.length : null);
+
+/** The daily foe waiting today, or null when the day is done. */
+export const currentDaily = (p: DailyProgress): Foe | null => {
+  const s = nextDailySlot(p);
+  return s === null ? null : dailyFoe(p.date, s);
+};
+
+/**
+ * Daily progress after a finished fight with daily `foe`. Pure. Counts only on the foe's own day
+ * (`p` must be loaded for it) and only for the slot waiting there; anything else changes nothing.
+ */
+export function recordDaily(p: DailyProgress, foe: Foe, won: boolean): DailyProgress {
+  if (foe.kind !== 'daily' || !foe.day || p.date !== foe.day) return p;
+  if (foe.index !== p.results.length || p.results.length >= DAILY_FIGHTS) return p;
+  const n: DailyProgress = { ...p, results: [...p.results, won] };
+  if (won && n.lastWin !== foe.day) {
+    n.streak = n.lastWin && n.lastWin === shiftDateKey(foe.day, -1) ? n.streak + 1 : 1;
+    n.lastWin = foe.day;
+    n.bestStreak = Math.max(n.bestStreak, n.streak);
+  }
+  return n;
+}
+
+/** The date of the stored daily record ('' if none or unreadable). */
+function storedDailyDate(): string {
+  try {
+    const s = localStorage.getItem(DAILY_KEY);
+    const d = s ? (JSON.parse(s) as { date?: unknown })?.date : '';
+    return isDateKey(d) ? d : '';
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Which day a finished daily fight is booked on: the foe's own day, so a fight started before
+ * midnight still counts, unless a newer day is already on record (or the foe is from the future).
+ */
+function dailyBookDay(foe: Foe, today: string): string {
+  const stored = storedDailyDate();
+  return foe.day && foe.day <= today && (!stored || stored <= foe.day) ? foe.day : today;
 }
 
 // ---------- Progress ----------
@@ -218,6 +354,19 @@ export const freshProgress = (): CampaignProgress => ({
 
 const nonNeg = (x: unknown, d = 0) => (typeof x === 'number' && Number.isFinite(x) && x >= 0 ? Math.floor(x) : d);
 
+/**
+ * The furthest saga foe that can be fought, judged by wins per foe id: one past the furthest foe
+ * ever beaten. Ids are stable, places on the ladder are not, so this keeps saves made before the
+ * ladder was reordered sensible (an already beaten foe never locks again).
+ */
+function frontFromWins(wins: Record<string, number>): number {
+  let front = 0;
+  SAGA.forEach((f, i) => {
+    if ((wins[f.id] ?? 0) > 0) front = Math.max(front, i + 1);
+  });
+  return front;
+}
+
 /** Accepts anything (e.g. a stale or edited localStorage value) and returns valid progress. */
 export function sanitize(raw: unknown): CampaignProgress {
   const base = freshProgress();
@@ -227,11 +376,12 @@ export function sanitize(raw: unknown): CampaignProgress {
   if (r.wins && typeof r.wins === 'object') {
     for (const [k, v] of Object.entries(r.wins)) if (typeof k === 'string' && nonNeg(v) > 0) wins[k] = nonNeg(v);
   }
+  const streak = nonNeg(r.streak);
   return {
-    unlocked: Math.min(SAGA.length - 1, nonNeg(r.unlocked)),
+    unlocked: Math.min(SAGA.length - 1, Math.max(nonNeg(r.unlocked), frontFromWins(wins))),
     wins,
-    streak: nonNeg(r.streak),
-    bestStreak: nonNeg(r.bestStreak),
+    streak,
+    bestStreak: Math.max(streak, nonNeg(r.bestStreak)),
     trialSeed: nonNeg(r.trialSeed, base.trialSeed) || base.trialSeed,
   };
 }
@@ -253,11 +403,23 @@ export function saveProgress(p: CampaignProgress) {
   }
 }
 
+/** Forget all saga and trial progress (for a "reset the Saga" button). */
+export function resetCampaignProgress() {
+  try {
+    localStorage.removeItem(STORAGE_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
 /** The whole saga is beaten once the last foe has a win. */
 export const sagaDone = (p: CampaignProgress) => (p.wins[SAGA[SAGA.length - 1].id] ?? 0) > 0;
 
-/** Trials open after the saga is done. */
-export const trialsOpen = sagaDone;
+/** Trials open once the 6th saga foe has fallen (or the whole saga, for very old saves). */
+export const trialsOpen = (p: CampaignProgress) => (p.wins[SAGA[TRIALS_AFTER].id] ?? 0) > 0 || sagaDone(p);
+
+/** Saga foes beaten at least once. */
+export const sagaBeaten = (p: CampaignProgress) => SAGA.filter((f) => (p.wins[f.id] ?? 0) > 0).length;
 
 /** Progress after a finished game against `foe`. Pure: returns a new object. */
 export function recordResult(p: CampaignProgress, foe: Foe, won: boolean): CampaignProgress {
@@ -265,10 +427,12 @@ export function recordResult(p: CampaignProgress, foe: Foe, won: boolean): Campa
   if (foe.kind === 'saga') {
     if (won) {
       n.wins[foe.id] = (n.wins[foe.id] ?? 0) + 1;
-      if (foe.index === n.unlocked) n.unlocked = Math.min(SAGA.length - 1, foe.index + 1);
+      n.unlocked = Math.min(SAGA.length - 1, Math.max(n.unlocked, foe.index + 1));
     }
     return n;
   }
+  // daily fights live in their own progress (recordDaily)
+  if (foe.kind === 'daily') return n;
   // a trial counts only for the foe of the current streak (not a rematch of an older one)
   if (foe.index !== p.streak) return n;
   if (won) {
@@ -284,9 +448,31 @@ export function recordResult(p: CampaignProgress, foe: Foe, won: boolean): Campa
 /** The trial foe waiting at the current streak. */
 export const currentTrial = (p: CampaignProgress) => trialFoe(p.trialSeed, p.streak);
 
-/** Load, record and save in one go. Returns the new progress. */
-export function recordAndSave(foe: Foe, won: boolean): CampaignProgress {
-  const n = recordResult(loadProgress(), foe, won);
-  saveProgress(n);
-  return n;
+/** Progress before and after one recorded game (e.g. for "streak ended at N · best M"). */
+export interface CampaignOutcome {
+  before: CampaignProgress;
+  after: CampaignProgress;
+  /** Daily fights: the daily progress on both sides of the change. */
+  daily?: { before: DailyProgress; after: DailyProgress };
 }
+
+/** Load, record and save in one go, keeping both sides of the change. `today` is for tests. */
+export function recordOutcome(foe: Foe, won: boolean, today: string = dateKey()): CampaignOutcome {
+  const before = loadProgress();
+  const after = recordResult(before, foe, won);
+  saveProgress(after);
+  if (foe.kind !== 'daily') return { before, after };
+  const stored = loadDaily(dailyBookDay(foe, today));
+  const dAfter = recordDaily(stored, foe, won);
+  if (dAfter !== stored) saveDaily(dAfter);
+  return { before, after, daily: { before: stored, after: dAfter } };
+}
+
+/** Load, record and save in one go. Returns the new progress. */
+export const recordAndSave = (foe: Foe, won: boolean): CampaignProgress => recordOutcome(foe, won).after;
+
+/**
+ * The player walked away from a running fight with `foe`: it counts as a loss (a trial streak
+ * ends, a daily slot is used up, a saga foe stays where it was). Call it once per abandoned game.
+ */
+export const recordForfeitFor = (foe: Foe, today?: string): CampaignOutcome => recordOutcome(foe, false, today);

@@ -1,12 +1,16 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { DICE, FaceKind, MAX_HP, POWERS, PowerId } from '../engine/data';
+import { t as tr } from '../i18n';
 import type { GameState, ResolveEvent, RollAnim, Seat } from '../engine/engine';
-import { floatText } from '../ui/fx';
-import { sfx } from '../ui/sound';
+import { clearFloats, floatText } from '../ui/fx';
+import { cancelSfx, sfx, withoutSfx } from '../ui/sound';
 import { BOWL_INNER_R, DIE, FACE_NORMALS, FLOOR_Y } from './physics';
 import {
+  DICE_SKINS,
+  DiceSkinId,
   TableKind,
+  applySurface,
   dieFaceTexture,
   disposeTree,
   glowTexture,
@@ -20,7 +24,7 @@ import {
   woodTexture,
 } from './textures';
 import { Tweens, ease } from './tween';
-import { getTable, onTable } from '../ui/prefs';
+import { getDice, getTable, onDice, onTable } from '../ui/prefs';
 
 // ---------- Layout ----------
 // Positions are given for seat 0 (the near side, +z); seat 1 is mirrored through the centre.
@@ -129,17 +133,58 @@ interface Particle {
 }
 
 const faceMaterials = new Map<string, THREE.MeshStandardMaterial>();
-function faceMat(kind: FaceKind, gold: boolean) {
-  const key = `${kind}${gold}`;
+function faceMat(kind: FaceKind, gold: boolean, skinId: DiceSkinId) {
+  const key = `${skinId}:${kind}${gold}`;
   let m = faceMaterials.get(key);
   if (!m) {
-    m = new THREE.MeshStandardMaterial({ map: dieFaceTexture(kind, gold), roughness: 0.5, metalness: gold ? 0.05 : 0 });
+    const skin = DICE_SKINS[skinId] ?? DICE_SKINS.bone;
+    const map = dieFaceTexture(kind, gold, skinId);
+    m = new THREE.MeshStandardMaterial({ map, roughness: skin.roughness, metalness: skin.metalness + (gold ? 0.05 : 0) });
+    if (skin.glow) {
+      m.emissive.set('#ffffff');
+      m.emissiveMap = map;
+      m.emissiveIntensity = skin.glow;
+    }
     faceMaterials.set(key, m);
   }
   return m;
 }
+/** The six materials of die `i` (by box group) in a skin. */
+const dieMats = (i: number, skin: DiceSkinId) => GROUP_TO_FACE.map((f) => faceMat(DICE[i][f].kind, DICE[i][f].gold, skin));
 // Box geometry groups: +x, -x, +y, -y, +z, -z. DICE face order: front(+z), back(-z), right(+x), left(-x), top(+y), bottom(-y).
 const GROUP_TO_FACE = [2, 3, 4, 5, 0, 1];
+
+// Battle timings (ms at 1x speed) shared by playEvent and sceneLandMs().
+const GOLD_COIN = { delay: 200, dur: 560 };
+const STEAL = { lunge: 1200, contactAt: 0.4, back: 600, dur: 520 };
+const EFFECT_GO = 800;
+const POWER_GO = 900;
+const HEAL_DUR = 520;
+const COIN_DUR = 480;
+
+/**
+ * When (ms after playEvent, at 1x) the first projectile of an event reaches the gems/tokens it
+ * changes, i.e. when Board should show the new numbers (Board's timing().land) so the gems grow /
+ * tokens drop exactly as the projectile lands. Divide by speed like the rest of timing().
+ * null: the scene has no such landing (clash and failed powers use Board's own timings).
+ */
+export function sceneLandMs(e: ResolveEvent): number | null {
+  switch (e.t) {
+    case 'gold':
+      return GOLD_COIN.delay + GOLD_COIN.dur; // 760
+    case 'steal':
+      return STEAL.lunge * STEAL.contactAt + STEAL.back + STEAL.dur; // 1600
+    case 'effect':
+      return EFFECT_GO + (e.kind === 'heal' ? HEAL_DUR : COIN_DUR); // 1320 heal, 1280 coins
+    case 'power':
+      if (!e.ok) return null;
+      if (e.power === 'apple') return POWER_GO + HEAL_DUR; // 1420
+      if (e.power === 'skald' || e.power === 'offering') return POWER_GO + COIN_DUR; // 1380
+      return null;
+    default:
+      return null;
+  }
+}
 
 export class Scene3D {
   private renderer: THREE.WebGLRenderer;
@@ -162,6 +207,53 @@ export class Scene3D {
   setSpeed(mult: number) {
     this.speed = Math.max(0.25, Math.min(4, Number.isFinite(mult) ? mult : 1));
     this.dirty = true;
+  }
+  /**
+   * Skips every pending animation (battle tweens, delayed calls, projectiles, roll replays) to its
+   * end state without a sound, cuts effect sounds that are scheduled or still ringing, and clears
+   * particles and floating numbers. Board calls it on "Skip" and when the tab gets hidden.
+   */
+  flushEffects() {
+    if (this.disposed) return;
+    this.flushing = true;
+    try {
+      withoutSfx(() => {
+        // callbacks may start new tweens (a hit spawns a coin throw): run a few rounds of jumps
+        for (let i = 0; i < 8 && (this.tweens.active || this.rollPlays.length); i++) {
+          this.clock += 60_000;
+          this.tweens.tick(this.clock);
+          this.stepRolls();
+        }
+      });
+    } finally {
+      this.flushing = false;
+    }
+    for (const p of this.particles) {
+      this.scene.remove(p.sprite);
+      p.sprite.material.dispose();
+    }
+    this.particles = [];
+    for (const s of [0, 1] as Seat[])
+      for (const o of this.dice[s]) {
+        o.busy = 0;
+        o.rollingUntil = 0;
+        o.mesh.position.copy(o.targetPos);
+        o.mesh.quaternion.copy(o.targetQuat);
+      }
+    cancelSfx();
+    clearFloats();
+    // Board jumps to the final numbers right after a skip: snap those too instead of animating
+    this.snapUntil = performance.now() + 600;
+    this.dirty = true;
+  }
+  /** Until then (wall clock) gem/token changes snap without animation or sound. */
+  private snapUntil = 0;
+  /** True while flushEffects() fast-forwards: no new particles or floating text. */
+  private flushing = false;
+  /** Scene-clock deadlines per seat: gem/token changes until then are voiced by a battle projectile. */
+  private quietUntil = { gem: [0, 0], token: [0, 0] };
+  private quiet(kind: 'gem' | 'token', seat: Seat, ms = 3000) {
+    this.quietUntil[kind][seat] = Math.max(this.quietUntil[kind][seat], this.clock + ms);
   }
   setReducedMotion(on: boolean) {
     this.reducedMotion = on;
@@ -286,6 +378,7 @@ export class Scene3D {
     cancelAnimationFrame(this.raf);
     this.raf = 0;
     this.unTable?.();
+    this.unDice?.();
     this.resizeObs.disconnect();
     document.removeEventListener('visibilitychange', this.onVisibility);
     this.renderer.domElement.removeEventListener('pointerdown', this.onPointer);
@@ -317,6 +410,8 @@ export class Scene3D {
     if (document.hidden) {
       cancelAnimationFrame(this.raf);
       this.raf = 0;
+      // queued tweens would otherwise all fire (with their sounds) the moment the tab returns
+      if (this.tweens.active || this.rollPlays.length) this.flushEffects();
     } else if (!this.raf) {
       this.last = performance.now();
       this.dirty = true;
@@ -335,16 +430,20 @@ export class Scene3D {
     this.scene.add(this.table);
     this.setSurface(getTable());
     this.unTable = onTable((t) => this.setSurface(t));
+    this.unDice = onDice((d) => this.setSkin(d));
   }
   private setSurface(kind: TableKind) {
-    const s = tableSurface(kind);
-    const m = this.table.material as THREE.MeshStandardMaterial;
-    m.map = s.map;
-    m.bumpMap = s.bump ?? null;
-    m.bumpScale = s.bumpScale ?? 1;
-    m.roughness = s.roughness;
-    m.color.set(s.color);
-    m.needsUpdate = true;
+    applySurface(this.table.material as THREE.MeshStandardMaterial, tableSurface(kind));
+    this.dirty = true;
+  }
+
+  // dice skin: every die swaps its face materials live
+  private skin: DiceSkinId = getDice();
+  private unDice?: () => void;
+  private setSkin(skin: DiceSkinId) {
+    if (skin === this.skin) return;
+    this.skin = skin;
+    for (const row of this.dice) row.forEach((d, i) => (d.mesh.material = dieMats(i, skin)));
     this.dirty = true;
   }
 
@@ -428,8 +527,7 @@ export class Scene3D {
 
   private buildDice(seat: Seat) {
     for (let i = 0; i < 6; i++) {
-      const mats = GROUP_TO_FACE.map((f) => faceMat(DICE[i][f].kind, DICE[i][f].gold));
-      const mesh = new THREE.Mesh(this.geo.die, mats);
+      const mesh = new THREE.Mesh(this.geo.die, dieMats(i, this.skin));
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       mesh.userData = { kind: 'die', seat, i };
@@ -967,6 +1065,8 @@ export class Scene3D {
   }
 
   private setGems(seat: Seat, hp: number, force: boolean) {
+    // nothing animates while hidden: snap instead of queueing tweens for the return
+    force = force || document.hidden || performance.now() < this.snapUntil;
     const prev = this.gemShown[seat];
     if (hp === prev && !force) return;
     this.gemShown[seat] = hp;
@@ -1028,7 +1128,8 @@ export class Scene3D {
     g.position.copy(this.gemPos(seat, j));
     g.scale.setScalar(0.001);
     this.burst(g.position.clone().add(new THREE.Vector3(0, 0.1, 0)), 'heal', 6, 0.4);
-    if (j % 3 === 0) sfx.heal();
+    // during a battle the healing projectile's landing is the sound; this is only the fallback
+    if (j % 3 === 0 && this.clock >= this.quietUntil.gem[seat]) this.sound('heal', 200, () => sfx.heal());
     this.tweens.add(600, (k) => g.userData.anim === id && g.scale.setScalar(Math.max(0.001, s0 * k)), {
       ease: ease.outBack,
       delay: (j % 3) * 60,
@@ -1039,6 +1140,7 @@ export class Scene3D {
   }
 
   private setTokens(seat: Seat, n: number, force: boolean) {
+    force = force || document.hidden || performance.now() < this.snapUntil;
     const prev = this.tokenShown[seat];
     if (n === prev && !force) return;
     this.tokenShown[seat] = Math.min(n, MAX_TOKENS);
@@ -1075,7 +1177,7 @@ export class Scene3D {
             done: () => {
               if (t.userData.anim !== id) return;
               t.userData.anim = 0;
-              this.sound('coin', 80, () => sfx.coin());
+              if (this.clock >= this.quietUntil.token[seat]) this.sound('coin', 80, () => sfx.coin());
             },
           },
         );
@@ -1250,6 +1352,7 @@ export class Scene3D {
   // ---------- effects ----------
 
   private burst(at: THREE.Vector3, kind: keyof Scene3D['sprites'], n = 12, size = 0.35) {
+    if (this.flushing) return;
     for (let k = 0; k < n; k++) {
       const s = new THREE.Sprite(
         new THREE.SpriteMaterial({ map: this.sprites[kind], transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }),
@@ -1269,7 +1372,7 @@ export class Scene3D {
   }
 
   private flash(at: THREE.Vector3, kind: keyof Scene3D['sprites'], size = 1.4, life = 0.5) {
-    if (this.reducedMotion) return;
+    if (this.reducedMotion || this.flushing) return;
     const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.sprites[kind], transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
     s.position.copy(at);
     s.scale.setScalar(size * 0.4);
@@ -1290,15 +1393,19 @@ export class Scene3D {
 
   private float(at: THREE.Vector3, text: string, cls: string, delay = 0) {
     // the delay runs on the scene clock; the DOM animation is shortened by the same speed
-    this.tweens.after(delay, () =>
-      floatText(this.anchor(at), text, cls, 0, { duration: 1400 / this.speed, reduced: this.reducedMotion }),
-    );
+    this.tweens.after(delay, () => {
+      if (this.flushing || document.hidden) return;
+      floatText(this.anchor(at), text, cls, 0, { duration: 1400 / this.speed, reduced: this.reducedMotion });
+    });
   }
 
-  /** Plays a sound at most once per `gap` ms of real time (keeps hit chains from turning into noise). */
+  /**
+   * Plays a sound at most once per `gap` ms of wall-clock time, whatever the animation speed
+   * (at 3x a hit chain comes 3x denser, but the ear still needs the same spacing).
+   */
   private sound(key: string, gap: number, play: () => void) {
     const t = performance.now();
-    if (t - (this.sfxGate.get(key) ?? -Infinity) < gap / this.speed) return;
+    if (t - (this.sfxGate.get(key) ?? -Infinity) < Math.max(gap, 40)) return;
     this.sfxGate.set(key, t);
     play();
   }
@@ -1537,6 +1644,8 @@ export class Scene3D {
 
   /** Plays the visuals for one resolution event. Timings match Board's timing(). */
   playEvent(e: ResolveEvent, state: GameState, hit: (seat: Seat) => void) {
+    // a hidden tab doesn't render: Board's sync snaps the numbers, nothing should queue up
+    if (document.hidden || this.disposed) return;
     const STAGGER = 280;
     const EXTRA = 110;
     const o = (e.p === 0 ? 1 : 0) as Seat;
@@ -1548,12 +1657,13 @@ export class Scene3D {
           this.hop(die, k * 150, 0.45);
           this.tweens.after(k * 150 + 150, () => this.flash(die.targetPos.clone().add(new THREE.Vector3(0, 0.3, 0)), 'gold', 0.9, 0.4));
           this.projectile('coin', die.targetPos.clone().add(new THREE.Vector3(0, 0.4, 0)), this.tokensTop(e.p, this.tokenShown[e.p] + k + 1), {
-            delay: 200 + k * 150,
-            dur: 560,
+            delay: GOLD_COIN.delay + k * 150,
+            dur: GOLD_COIN.dur,
             arc: 1.1,
-            onLand: () => sfx.coin(),
+            onLand: () => this.sound(`coin${e.p}`, 60, () => sfx.coin()),
           });
         });
+        this.quiet('token', e.p);
         this.float(this.tokensTop(e.p), `+${e.amount}`, 'gain', 850);
         break;
 
@@ -1563,27 +1673,28 @@ export class Scene3D {
           const target = this.tokensTop(o);
           this.lunge(die, target, {
             delay: k * 160,
-            dur: 1200,
-            contactAt: 0.4,
+            dur: STEAL.lunge,
+            contactAt: STEAL.contactAt,
             stopShort: 0.25,
             lift: 0.8,
             onContact: () => {
               // the grab sound lands with the hit, once per die (a few at most)
-              if (k < 3) sfx.steal();
+              if (k < 3) this.sound('steal', 60, () => sfx.steal());
               this.burst(target, 'steal', 8, 0.35);
               if (k < e.amount) {
                 this.projectile('coin', target, die.targetPos.clone().add(new THREE.Vector3(0, 0.45, 0)), { dur: 560, arc: 0.6 });
                 this.projectile('coin', die.targetPos.clone().add(new THREE.Vector3(0, 0.45, 0)), this.tokensTop(e.p, this.tokenShown[e.p] + k + 1), {
-                  delay: 600,
-                  dur: 520,
+                  delay: STEAL.back,
+                  dur: STEAL.dur,
                   arc: 0.9,
-                  onLand: () => sfx.coin(),
+                  onLand: () => this.sound(`coin${e.p}`, 60, () => sfx.coin()),
                 });
               }
             },
           });
         });
-        if (!e.amount) this.float(this.tokensTop(o), 'порожньо', 'muted', 600);
+        if (e.amount) this.quiet('token', e.p, 4000);
+        if (!e.amount) this.float(this.tokensTop(o), tr('float.empty'), 'muted', 600);
         else {
           this.float(this.tokensTop(o), `-${e.amount}`, 'loss', 600);
           this.float(this.tokensTop(e.p), `+${e.amount}`, 'gain', 1300);
@@ -1598,13 +1709,13 @@ export class Scene3D {
         const allHits = e.hitDice.length + Math.min(e.extraHits, 12);
         const blockedK = (k: number) => k < e.blocked && k < allHits;
         const strike = () => {
-          sfx.hit(melee ? 'axe' : 'arrow');
+          this.sound('strike', 40, () => sfx.hit(melee ? 'axe' : 'arrow'));
           this.burst(gems, 'blood', 10, 0.45);
           hit(o);
         };
         // extra hits come in a fast chain: one light sound each, the full one every 3rd
         const chainStrike = (x: number) => {
-          if (x % 3 === 0) sfx.hit(melee ? 'axe' : 'arrow');
+          if (x % 3 === 0) this.sound('strike', 40, () => sfx.hit(melee ? 'axe' : 'arrow'));
           else this.sound('chain', 60, () => sfx.hit('bolt'));
           this.burst(gems, 'blood', 6, 0.4);
           hit(o);
@@ -1667,7 +1778,7 @@ export class Scene3D {
             arc: melee ? 1 : 1.4,
             onLand: () => {
               if (blocked) {
-                if (x % 3 === 0) sfx.block(melee ? 'axe' : 'arrow');
+                if (x % 3 === 0) this.sound('block', 40, () => sfx.block(melee ? 'axe' : 'arrow'));
                 this.burst(tgt, 'spark', 8, 0.3);
               } else chainStrike(x);
             },
@@ -1678,21 +1789,24 @@ export class Scene3D {
         const nBlocked = Math.min(e.blocked, allHits);
         if (e.dmg) this.float(this.gemLabel(o), `-${e.dmg}`, 'loss', last + 120);
         if (nBlocked) {
-          const txt = e.dmg ? `${nBlocked} заблоковано` : 'заблоковано';
+          const txt = e.dmg ? tr('float.blockedN', { n: nBlocked }) : tr('float.blocked');
           this.float(this.rowLabel(o, e.blockDice), txt, 'block', e.dmg ? last + 260 : last + 120);
-        } else if (!e.dmg) this.float(this.rowLabel(o, e.blockDice), 'заблоковано', 'block', last + 120);
+        } else if (!e.dmg) this.float(this.rowLabel(o, e.blockDice), tr('float.blocked'), 'block', last + 120);
         break;
       }
 
       case 'effect': {
         this.cast(e.p, e.power, true);
+        // one sound per landing projectile; the gems/tokens Board updates at the same moment stay silent
         if (e.kind === 'heal') {
-          this.projectile('heal', this.centre(), this.gemsCenter(e.p), { delay: 800, dur: 520, arc: 0.6, onLand: () => sfx.heal() });
-          this.float(this.gemLabel(e.p), `+${e.amount}`, 'heal', 1000);
+          this.quiet('gem', e.p);
+          this.projectile('heal', this.centre(), this.gemsCenter(e.p), { delay: EFFECT_GO, dur: HEAL_DUR, arc: 0.6, onLand: () => this.sound('heal', 200, () => sfx.heal()) });
+          this.float(this.gemLabel(e.p), `+${e.amount}`, 'heal', EFFECT_GO + HEAL_DUR);
         } else {
+          this.quiet('token', e.p);
           for (let k = 0; k < Math.min(8, e.amount); k++)
-            this.projectile('coin', this.centre(), this.tokensTop(e.p), { delay: 800 + k * 90, dur: 480, onLand: () => this.sound('coin', 80, () => sfx.coin()) });
-          this.float(this.tokensTop(e.p), `+${e.amount}`, 'gain', 1000);
+            this.projectile('coin', this.centre(), this.tokensTop(e.p), { delay: EFFECT_GO + k * 90, dur: COIN_DUR, onLand: () => this.sound(`coin${e.p}`, 80, () => sfx.coin()) });
+          this.float(this.tokensTop(e.p), `+${e.amount}`, 'gain', EFFECT_GO + COIN_DUR);
         }
         break;
       }
@@ -1701,14 +1815,14 @@ export class Scene3D {
         this.cast(e.p, e.power, e.ok);
         if (!e.ok) {
           this.tweens.after(700, () => sfx.fail());
-          this.float(this.centre(), 'бракує жетонів', 'muted', 800);
+          this.float(this.centre(), tr('float.noTokens'), 'muted', 800);
           break;
         }
         sfx.power();
         this.float(this.tokensTop(e.p), `-${e.cost}`, 'loss', 200);
         const c = this.centre();
         const amt = e.amount ?? 0;
-        const go = 900;
+        const go = POWER_GO;
         switch (e.power) {
           case 'thunder':
             for (let k = 0; k < amt; k++)
@@ -1717,7 +1831,7 @@ export class Scene3D {
                 dur: 360,
                 arc: 0.2,
                 onLand: () => {
-                  sfx.hit('bolt');
+                  this.sound('thunder', 60, () => sfx.hit('bolt'));
                   this.flash(this.gemsCenter(o), 'bolt', 1.4, 0.3);
                   hit(o);
                 },
@@ -1725,14 +1839,16 @@ export class Scene3D {
             if (amt) this.float(this.gemLabel(o), `-${amt}`, 'loss', go + 600);
             break;
           case 'apple':
-            this.projectile('heal', c, this.gemsCenter(e.p), { delay: go, dur: 520, onLand: () => sfx.heal() });
+            this.quiet('gem', e.p);
+            this.projectile('heal', c, this.gemsCenter(e.p), { delay: go, dur: HEAL_DUR, onLand: () => this.sound('heal', 200, () => sfx.heal()) });
             this.float(this.gemLabel(e.p), `+${amt}`, 'heal', go + 500);
             break;
           case 'skald':
           case 'offering':
             if (e.sacrificed) this.float(this.gemLabel(e.p), `-${e.sacrificed}`, 'loss', 300);
+            if (amt) this.quiet('token', e.p);
             for (let k = 0; k < Math.min(8, amt); k++)
-              this.projectile('coin', c, this.tokensTop(e.p), { delay: go + k * 100, dur: 480, onLand: () => this.sound('coin', 80, () => sfx.coin()) });
+              this.projectile('coin', c, this.tokensTop(e.p), { delay: go + k * 100, dur: COIN_DUR, onLand: () => this.sound(`coin${e.p}`, 80, () => sfx.coin()) });
             if (amt) this.float(this.tokensTop(e.p), `+${amt}`, 'gain', go + 500);
             break;
           case 'doom':
@@ -1740,7 +1856,7 @@ export class Scene3D {
             if (e.sacrificed) this.float(this.gemLabel(e.p), `-${e.sacrificed}`, 'loss', 300);
             if (amt) this.tweens.after(go, () => sfx.steal());
             for (let k = 0; k < Math.min(8, amt); k++)
-              this.projectile('coin', this.tokensTop(o), c, { delay: go + k * 90, dur: 420, arc: 0.5, onLand: () => this.sound('coin', 80, () => sfx.coin()) });
+              this.projectile('coin', this.tokensTop(o), c, { delay: go + k * 90, dur: 420, arc: 0.5, onLand: () => this.sound('coinc', 80, () => sfx.coin()) });
             if (amt) this.float(this.tokensTop(o), `-${amt}`, 'loss', go + 200);
             this.tweens.after(go + 500, () => this.burst(c, 'blood', 16, 0.5));
             break;

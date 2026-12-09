@@ -76,3 +76,8 @@ export function floatText(target: Element | null, text: string, cls: string, del
       ];
   el.animate(frames, { duration: opts.duration ?? 1400, delay, easing: 'ease-out', fill: 'both' }).onfinish = () => el.remove();
 }
+
+/** Removes every floating number still on screen (used when the battle playback is skipped). */
+export function clearFloats() {
+  if (layer) layer.replaceChildren();
+}

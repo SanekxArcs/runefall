@@ -1,0 +1,74 @@
+/* settings: table and dice pickers (see ui/Settings.tsx LookPicker) */
+.looks {
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 8px;
+}
+.table-pick.look {
+  position: relative;
+  min-height: 44px;
+  justify-content: flex-start;
+  padding: 6px 5px 8px;
+  line-height: 1.2;
+  text-align: center;
+}
+.table-pick.look i {
+  height: 46px;
+  flex: none;
+}
+.table-pick.look .die-swatch {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  border-radius: 9px;
+  box-shadow:
+    inset 0 0 0 1px #0004,
+    inset -3px -4px 8px #0003,
+    0 2px 4px #0004;
+}
+.die-swatch svg {
+  width: 30px;
+  height: 30px;
+}
+.look-name {
+  font-size: 12px;
+  overflow-wrap: break-word;
+  hyphens: auto;
+}
+.look-src {
+  font-size: 10.5px;
+  font-weight: 500;
+  opacity: 0.85;
+}
+.table-pick.look.locked {
+  cursor: not-allowed;
+  background: #00000018;
+}
+.table-pick.look.locked i,
+.table-pick.look.locked .look-name {
+  filter: grayscale(0.85) brightness(0.8);
+  opacity: 0.55;
+}
+.look-lock {
+  position: absolute;
+  top: 18px;
+  left: 50%;
+  width: 22px;
+  height: 22px;
+  margin-left: -11px;
+  color: #2a1a0e;
+  filter: drop-shadow(0 0 2px #f3e6c8);
+}
+.look-count {
+  margin-left: 6px;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  opacity: 0.75;
+}
+.look-hint {
+  min-height: 1.2em;
+  margin: 6px 0 0;
+}
+.look-hint:empty {
+  min-height: 0;
+  margin: 0;
+}

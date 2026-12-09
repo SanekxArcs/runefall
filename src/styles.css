@@ -1586,6 +1586,10 @@ body.pad-mode .card:has(.card-main:focus) {
   font-size: 18px;
   padding: 10px 6px;
 }
+/* settings: language */
+.lang-pick .table-pick.speed {
+  font-size: 15px;
+}
 
 /* menu: bot level pills must fit "ЗВИЧАЙНИЙ" on narrow phones */
 .level-pick .btn {
@@ -1626,4 +1630,313 @@ body.pad-mode .card:has(.card-main:focus) {
     animation: none !important;
     transition: none !important;
   }
+}
+
+/* ---------- menu layout: 2x2 on wide screens, one column on phones ----------
+   Order (DOM is hotseat, bot, saga, network): Saga, bot, hotseat, network. The links under
+   the cards (rules, progress, install) sit side by side so they stay above the fold. */
+.screen.menu {
+  flex-flow: row wrap;
+  align-content: center;
+  column-gap: 12px;
+  row-gap: 14px;
+}
+.screen.menu > .logo,
+.screen.menu > .menu-cols {
+  flex-basis: 100%;
+}
+.screen.menu > .logo {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.menu-cols {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 420px));
+  justify-content: center;
+  align-items: stretch;
+  gap: 18px 22px;
+  margin: 10px 0 4px;
+}
+.menu-cols > .menu-card {
+  width: auto;
+  padding: 18px 22px;
+  gap: 10px;
+}
+.menu-cols > .menu-card:nth-child(1) { order: 3; }
+.menu-cols > .menu-card:nth-child(2) { order: 2; }
+.menu-cols > .menu-card:nth-child(3) { order: 1; justify-content: center; }
+.menu-cols > .menu-card:nth-child(4) { order: 4; }
+/* network card: "create room" and the join row on one line each, no tall "or" gap */
+.menu-card .or {
+  margin: -4px 0;
+}
+@media (min-width: 721px) {
+  .logo h1 {
+    font-size: clamp(64px, 9vh, 104px);
+  }
+  .logo-runes {
+    font-size: 20px;
+    margin-bottom: 4px;
+  }
+  .logo-sub {
+    margin-top: 8px;
+    font-size: 14px;
+  }
+}
+@media (min-width: 1600px) and (min-height: 950px) {
+  /* the 2x2 grid is tall enough already: no zoom here */
+  .screen.menu > * {
+    zoom: 1;
+  }
+}
+@media (max-width: 720px) {
+  .menu-cols {
+    grid-template-columns: minmax(0, 360px);
+    gap: 14px;
+    margin-top: 8px;
+  }
+  .screen.menu {
+    padding-top: calc(56px + env(safe-area-inset-top));
+    row-gap: 8px;
+  }
+}
+.menu-cols > .menu-card:not(:nth-child(3)) > .btn.big:last-child {
+  margin-top: auto;
+}
+
+/* ---------- touch: 44px targets, no text under 12px ---------- */
+@media (max-width: 720px), (pointer: coarse), (max-height: 500px) {
+  .icon-btn {
+    width: 44px;
+    height: 44px;
+  }
+  .toolbar {
+    gap: 6px;
+  }
+  input {
+    min-height: 44px;
+  }
+  .btn {
+    min-height: 44px;
+  }
+  .btn.small {
+    font-size: 12px;
+  }
+  .modal-card .close {
+    min-width: 44px;
+    min-height: 44px;
+    right: 6px;
+    top: 4px;
+  }
+  /* small chips keep their look but get a finger-sized hit area */
+  .speed-chip,
+  .rune-chip {
+    position: relative;
+  }
+  .speed-chip::after,
+  .rune-chip::after,
+  .picker-hide::after {
+    content: '';
+    position: absolute;
+    inset: -10px;
+  }
+  .picker-hide {
+    width: 40px;
+    height: 40px;
+    right: 6px;
+    top: 6px;
+  }
+}
+
+/* ghost buttons on the parchment dialogs: dark ink, not the dim parchment used on wood
+   (#4a3214 on #e2cfa4 is about 8:1) */
+.modal-card .btn.ghost {
+  color: #4a3214;
+  border-color: #8a6a3a;
+  background: #ffffff2e;
+}
+.modal-card .btn.ghost:hover:not(:disabled) {
+  background: #ffffff55;
+  filter: none;
+}
+
+/* draft: the confirm bar stays on screen at every size */
+.draft-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 20;
+  justify-content: center;
+  align-self: stretch;
+  padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+  margin: 0 -16px;
+  background: linear-gradient(transparent, #0d0906e6 35%);
+}
+.screen.draft {
+  padding-bottom: 0;
+}
+@media (max-width: 720px) {
+  .draft-footer {
+    position: fixed;
+    margin: 0;
+  }
+  .screen.draft {
+    padding-bottom: 90px;
+  }
+}
+
+/* picker: runes you cannot pay for yet */
+.card-short {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 800;
+  color: #7a1d12;
+  background: #a32a1a1f;
+  border: 1px solid #a32a1a66;
+  white-space: nowrap;
+}
+.card-short svg {
+  width: 13px;
+  height: 13px;
+}
+.card.short:not(.selected) {
+  filter: saturate(0.45) brightness(0.78);
+}
+.card.short:not(.selected) .card-rune {
+  opacity: 0.6;
+}
+.card-lvl.too {
+  opacity: 0.6;
+}
+.card-lvl.too.on {
+  opacity: 1;
+}
+
+.board3d:focus {
+  outline: none;
+}
+.round-sum .same {
+  color: var(--parch-dim);
+  font-weight: 600;
+}
+
+/* phone picker rows: name (and what is missing) across the top, text and the three levels below */
+@media (max-width: 720px) {
+  .picker-cards .card {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      'head'
+      'text'
+      'levels';
+    row-gap: 4px;
+  }
+  .picker-cards .card-levels > * {
+    flex: 1;
+  }
+  .picker-cards .card-lvl {
+    flex-direction: row;
+    justify-content: center;
+    gap: 6px;
+  }
+  .picker-cards .card-head {
+    min-width: 0;
+  }
+  .picker-cards .card-short {
+    margin-left: auto;
+  }
+  .picker-cards .card-lvl {
+    font-size: 12px;
+    min-width: 52px;
+  }
+  .picker-cards .card-lvl .eff {
+    max-width: none;
+  }
+}
+@media (max-width: 720px) {
+  .board3d .picker {
+    overflow-x: hidden;
+  }
+  /* the two buttons stay reachable when the sheet has to scroll */
+  .picker-actions {
+    position: sticky;
+    bottom: calc(-14px - env(safe-area-inset-bottom));
+    z-index: 2;
+    align-self: stretch;
+    justify-content: center;
+    margin: 0 -10px calc(-14px - env(safe-area-inset-bottom));
+    padding: 10px 10px calc(14px + env(safe-area-inset-bottom));
+    background: linear-gradient(#1c110800, #1c1108 30%);
+  }
+  .picker-actions .btn {
+    flex: 1;
+    max-width: 200px;
+  }
+}
+
+/* ---------- short screens (phones in landscape) ---------- */
+@media (max-height: 500px) {
+  .screen {
+    padding-top: calc(12px + env(safe-area-inset-top));
+    padding-bottom: calc(12px + env(safe-area-inset-bottom));
+    padding-left: calc(70px + env(safe-area-inset-left));
+    padding-right: calc(70px + env(safe-area-inset-right));
+  }
+  .over-card {
+    padding: 16px 28px;
+    gap: 8px;
+  }
+  .over-rune {
+    font-size: 52px;
+  }
+  .over .title-sm {
+    font-size: 30px;
+  }
+  .over-card p {
+    margin: 0;
+  }
+  .modal-card {
+    max-height: calc(100vh - 16px);
+    max-height: calc(100dvh - 16px);
+  }
+  .logo h1 {
+    font-size: 52px;
+  }
+  .logo-runes,
+  .logo-sub {
+    display: none;
+  }
+}
+@media (max-width: 720px), (pointer: coarse), (max-height: 500px) {
+  .toggle {
+    min-height: 44px;
+  }
+}
+@media (max-width: 720px) {
+  .modal-card ol,
+  .modal-card ul:not(.faces):not(.pg-runes):not(.pg-ach):not(.pg-recent) {
+    padding-left: 20px;
+  }
+}
+@media (max-width: 720px), (pointer: coarse), (max-height: 500px) {
+  .card-prio {
+    font-size: 12px;
+  }
+  .card-prio small {
+    font-size: 12px;
+    letter-spacing: 0.04em;
+  }
+  .card-text,
+  .card-lvl {
+    font-size: 12px;
+  }
+}
+
+/* ---------- leave confirmation ---------- */
+.modal-card.confirm {
+  max-width: 380px;
+  text-align: center;
 }
