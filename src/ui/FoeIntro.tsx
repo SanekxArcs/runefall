@@ -39,7 +39,7 @@ export function FoeIntro({
   );
   return (
     <div className="screen foe-intro">
-      <section className="menu-card intro-card" aria-labelledby="intro-name">
+      <section className="menu-card intro-card" aria-labelledby="intro-name" data-vt-hero>
         <div className="intro-kicker">{kicker}</div>
         <h1 id="intro-name" className="intro-name">
           {ft.name}

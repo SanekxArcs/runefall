@@ -1,6 +1,6 @@
 // All player-facing text lives in uk.ts, so wording can be polished in one place.
-// Only Ukrainian for now; the Lang type and the subscription stay so another language can be
-// added later as one more dictionary with the same keys.
+// Only Ukrainian for now; the Lang type and the subscription (useLang) stay so another language
+// can be added later as one more dictionary with the same keys, plus a setter.
 // Pure TS (no React here), so the 3D scene, the share card and the net layer can use `t` too.
 import { uk } from './uk';
 
@@ -9,23 +9,15 @@ export type Key = keyof typeof uk;
 export type Dict = Record<Key, string>;
 export type Params = Record<string, string | number>;
 
-export const LANGS: Lang[] = ['uk'];
-export const DICTS: Record<Lang, Dict> = { uk };
-
-let lang: Lang = 'uk';
+const lang: Lang = 'uk';
+const dict: Dict = uk;
 const listeners = new Set<(l: Lang) => void>();
 
 if (typeof document !== 'undefined') document.documentElement.lang = lang;
 
 export const getLang = (): Lang => lang;
 
-export function setLang(l: Lang) {
-  if (l === lang || !LANGS.includes(l)) return;
-  lang = l;
-  listeners.forEach((f) => f(l));
-}
-
-/** Called after every language change. Returns unsubscribe. */
+/** Called after every language change (none yet: there is one language). Returns unsubscribe. */
 export function onLang(f: (l: Lang) => void) {
   listeners.add(f);
   return () => {
@@ -37,8 +29,7 @@ const fill = (s: string, params?: Params) =>
   params ? s.replace(/\{(\w+)\}/g, (m, k: string) => (k in params ? String(params[k]) : m)) : s;
 
 /** Plural form index: Ukrainian one/few/many. */
-export function pluralIndex(n: number, l: Lang = lang): number {
-  void l;
+export function pluralIndex(n: number): number {
   const a = Math.abs(n);
   if (!Number.isInteger(a)) return 1;
   const m10 = a % 10;
@@ -48,14 +39,11 @@ export function pluralIndex(n: number, l: Lang = lang): number {
   return 2;
 }
 
-/** The raw text of `key` in `l` (falls back to Ukrainian, then to the key itself). */
-export const raw = (key: Key, l: Lang = lang): string => DICTS[l][key] ?? uk[key] ?? key;
+/** The raw text of `key` (the key itself if it is missing). */
+export const raw = (key: Key): string => dict[key] ?? key;
 
 /** Translated text with `{name}` placeholders filled in. */
 export const t = (key: Key, params?: Params): string => fill(raw(key), params);
-
-/** The same in a given language (e.g. to recognise another language's default name). */
-export const tIn = (l: Lang, key: Key, params?: Params): string => fill(raw(key, l), params);
 
 /**
  * Plural text: the entry holds the forms separated by "|" (one|few|many).
@@ -69,8 +57,7 @@ export function tn(key: Key, n: number, params?: Params): string {
 
 /** Text for a key built at runtime (pools, per-id entries); missing ones come back as ''. */
 export function tKey(key: string, params?: Params): string {
-  const d = DICTS[lang] as Record<string, string>;
-  const s = d[key] ?? (uk as Record<string, string>)[key];
+  const s = (dict as Record<string, string>)[key];
   return s === undefined ? '' : fill(s, params);
 }
 

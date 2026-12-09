@@ -88,8 +88,8 @@ export default defineConfig({
     }),
   ],
   server: { port: 5180 },
-  // the main chunk is now ~260 kB; only the lazily loaded 3D chunk (three.js + cannon-es,
-  // ~175 kB gzip) is over Vite's 500 kB default, and it cannot be split much further
+  // only the lazily loaded 3D chunk (three.js + cannon-es) is over Vite's 500 kB default,
+  // and it cannot be split much further
   build: {
     chunkSizeWarningLimit: 700,
     rollupOptions: {

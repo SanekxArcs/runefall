@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { apply, newGame, redactFor, surgeHits, Action, GameState, Seat } from './engine';
-import { DICE, FaceKind, POWERS, PowerId, SURGE_FROM_ROUND } from './data';
+import { apply, maxHpOf, newGame, redactFor, surgeHits, variantOf, variantOptions, Action, GameState, Seat } from './engine';
+import { DICE, FaceKind, MAX_HP, POWERS, PowerId, SURGE_FROM_ROUND } from './data';
 
 const seq = (vals: number[]) => {
   let i = 0;
@@ -106,6 +106,52 @@ function setFaces(s: GameState, seat: Seat, kinds: FaceKind[]) {
 
 const pick = (s: GameState, by: Seat, power: PowerId | null, level: 0 | 1 | 2 = 0) =>
   apply(s, { type: 'pick', by, pick: power ? { power, level } : null });
+
+describe('vengeance', () => {
+  it('the vengeance heal comes before the rune it answers, so snapshots never dip below the real HP', () => {
+    let s = toFavor(seq([0.7]));
+    s.first = 1;
+    s.players[1].powers = ['vengeance', 'apple', 'fury'];
+    s.players[0].tokens = 10;
+    s.players[1].tokens = 10;
+    s.players[1].hp = 8;
+    s = pick(s, 1, 'vengeance');
+    s = pick(s, 0, 'fury');
+    const rune = s.events.findIndex((e) => e.t === 'power' && e.power === 'fury');
+    const heal = s.events.findIndex((e) => e.t === 'effect' && e.power === 'vengeance');
+    expect(heal).toBeGreaterThan(-1);
+    expect(rune).toBe(heal + 1);
+    const healed = (s.events[heal] as { amount: number }).amount;
+    expect(healed).toBeGreaterThan(0);
+    expect(s.events[heal].hp[1]).toBe(8 + healed);
+    expect(s.events[rune].hp[1]).toBe(8 + healed);
+    // no event ever shows the defender below the HP they really had
+    for (const e of s.events) expect(e.hp[1]).toBeGreaterThan(0);
+  });
+
+  it('heals its level in health for every full pair of tokens the opponent spends', () => {
+    const healFor = (level: 0 | 1 | 2, power: PowerId, theirLevel: 0 | 1 | 2) => {
+      let s = toFavor(seq([0.7]));
+      s.first = 1;
+      s.players[0].powers = ['fury', 'might', 'thunder'];
+      s.players[1].powers = ['vengeance', 'apple', 'fury'];
+      s.players[0].tokens = 20;
+      s.players[1].tokens = 20;
+      s.players[1].hp = 2;
+      s = pick(s, 1, 'vengeance', level);
+      s = pick(s, 0, power, theirLevel);
+      const e = s.events.find((x) => x.t === 'effect' && x.power === 'vengeance');
+      return e ? (e as { amount: number }).amount : 0;
+    };
+    const pairs = (power: PowerId, level: 0 | 1 | 2) => Math.floor(POWERS[power].costs[level] / 2);
+    for (const level of [0, 1, 2] as const) {
+      expect(healFor(level, 'fury', 0)).toBe(pairs('fury', 0) * POWERS.vengeance.values[level]);
+    }
+    // an odd last token heals nothing
+    expect(POWERS.might.costs[0] % 2).toBe(1);
+    expect(healFor(2, 'might', 0)).toBe(pairs('might', 0) * POWERS.vengeance.values[2]);
+  });
+});
 
 describe('round end: first to fall loses on the spot', () => {
   const lowHp = (hpA: number, hpB: number) => {
@@ -307,7 +353,7 @@ describe('thief', () => {
     });
 
     it('fails as usual when even the steals do not cover the original cost', () => {
-      const s = setup(true, 1); // thief costs 1, so nothing is left to steal
+      const s = setup(true, POWERS.thief.costs[0]); // thief's whole cost goes, so nothing is left to steal
       const t = powerEvent(s, 'thunder');
       expect(t?.ok).toBe(false);
       expect(t?.cancelled).toBeUndefined();
@@ -467,5 +513,46 @@ describe('long games escalate', () => {
     expect(late.players[1].hp).toBe(15 - 2);
     // the defender has no axes or arrows, but still strikes back with the surge hits
     expect(late.players[0].hp).toBe(15 - 2);
+  });
+});
+
+describe('match variants', () => {
+  it('normal adds no options; short and long set full health', () => {
+    expect(variantOptions('normal')).toEqual({});
+    const short = newGame(['A', 'B'], variantOptions('short'));
+    const long = newGame(['A', 'B'], variantOptions('long'));
+    expect(short.players.map((p) => p.hp)).toEqual([10, 10]);
+    expect(long.players.map((p) => p.hp)).toEqual([20, 20]);
+    expect(newGame(['A', 'B']).players.map((p) => p.hp)).toEqual([MAX_HP, MAX_HP]);
+    expect([variantOf(short), variantOf(long), variantOf(newGame(['A', 'B']))]).toEqual(['short', 'long', 'normal']);
+  });
+
+  it('ignores a bad maxHp and keeps start health within it', () => {
+    for (const bad of [0, -3, 21, 2.5, NaN, '20' as unknown as number]) expect(maxHpOf(newGame(['A', 'B'], { maxHp: bad }))).toBe(MAX_HP);
+    const g = newGame(['A', 'B'], { maxHp: 10, hp: [12, 7] });
+    expect(g.players.map((p) => p.hp)).toEqual([10, 7]);
+  });
+
+  it('a rematch keeps the variant', () => {
+    let s = newGame(['A', 'B'], variantOptions('long'));
+    s = { ...s, phase: 'over', winner: 0 };
+    const r = apply(s, { type: 'rematch', by: 0 });
+    expect(r.opts).toEqual({ maxHp: 20 });
+    expect(r.players[1].hp).toBe(20);
+  });
+
+  it('healing caps at the full health of the game', () => {
+    const heal = (opts: GameState['opts']) => {
+      let s = toFavor(seq([0.5])); // all shields: nobody takes damage
+      s.opts = opts;
+      s.players[0].hp = 14;
+      s.players[0].tokens = 30;
+      s = pick(s, 0, 'apple', 2);
+      s = pick(s, 1, null);
+      return s.players[0].hp;
+    };
+    const v = POWERS.apple.values[2];
+    expect(heal(undefined)).toBe(Math.min(14 + v, MAX_HP));
+    expect(heal({ maxHp: 20 })).toBe(Math.min(14 + v, 20));
   });
 });

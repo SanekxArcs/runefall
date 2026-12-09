@@ -118,8 +118,6 @@ export function rewardFor(foeId: string): Cosmetic | undefined {
   return id ? COSMETICS.find((c) => c.id === id) : undefined;
 }
 
-export const cosmeticById = (id: string) => COSMETICS.find((c) => c.id === id);
-
 /** Unknown ids are locked; starters always open. Reads storage each call (cheap, tolerant). */
 export function isUnlocked(id: string): boolean {
   if (!UNLOCK.has(id)) return false;
@@ -131,10 +129,6 @@ export function isUnlocked(id: string): boolean {
   } catch {
     return false;
   }
-}
-
-export function unlockedCosmetics(): Cosmetic[] {
-  return COSMETICS.filter((c) => isUnlocked(c.id));
 }
 
 // ---------- "new" notices ----------

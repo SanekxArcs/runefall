@@ -240,10 +240,19 @@ function prefetchAll() {
 }
 
 // Browsers only allow sound after a user gesture: unlock, preload and start music on the first one.
+// For touch, pointerdown is NOT a user-activation event (only touchend/pointerup/click are), so
+// the first pointerdown creates the context but its resume()/play() may be refused: every later
+// gesture retries whatever is still stuck (suspended context, unprimed deck, paused track).
 let unlocked = false;
 function unlock() {
   if (unlocked) {
+    // everything already runs: gestures have nothing left to retry
+    if (settled()) return;
     resume();
+    if (settings.music) {
+      primeDeck();
+      retryMusic();
+    }
     return;
   }
   unlocked = true;
@@ -265,7 +274,8 @@ function unlock() {
 if (typeof window !== 'undefined') {
   // capture phase on window runs before any element's own handler (the 3D canvas plays a sound
   // on pointerdown), so the very first gesture already has a running context
-  for (const ev of ['pointerdown', 'keydown', 'touchend'] as const) window.addEventListener(ev, unlock, { capture: true, passive: true });
+  for (const ev of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'] as const)
+    window.addEventListener(ev, unlock, { capture: true, passive: true });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       pauseMusic();
@@ -288,13 +298,19 @@ if (typeof window !== 'undefined') {
 interface Voice {
   start: number;
   end: number;
-  cut: (at: number) => void;
+  cut: (at: number, fade?: number) => void;
 }
 let voices: Voice[] = [];
 /** Hard cap on simultaneous voices (counting each synth partial); phones choke on more. */
 const MAX_VOICES = 16;
+/** Stings (win/lose) may go over the cap a little, so their tails aren't cut off. */
+const STING_VOICES = 24;
 /** >0 while effects are being skipped: nothing may make a sound. */
 let hush = 0;
+/** >0 while an online call-back sound plays (turn, join, leave): allowed in a hidden tab. */
+let urgent = 0;
+/** >0 while a win/lose sting is being scheduled: uses the larger voice cap. */
+let stinging = 0;
 /** Bumped whenever pending sounds are cancelled, so late-loading ones don't sneak in afterwards. */
 let epoch = 0;
 
@@ -305,27 +321,74 @@ let epoch = 0;
  */
 function canPlay(n = 1) {
   if (!settings.sfx || !unlocked || hush > 0) return false;
-  if (typeof document !== 'undefined' && document.hidden) return false;
+  const hidden = typeof document !== 'undefined' && document.hidden;
+  // a hidden tab only lets the online call-backs through (they bring the player back)
+  if (hidden && urgent <= 0) return false;
   const c = ac();
   if (c.state !== 'running') {
+    // hidden: a suspended context would hold the sound and play it late, so drop it
+    if (hidden) return false;
     const ua = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation;
     // inside a gesture resume() is already on its way: let this one through
     if (!ua || !ua.isActive) return false;
   }
   const now = c.currentTime;
   voices = voices.filter((v) => v.end > now);
-  return voices.length + n <= MAX_VOICES;
+  return voices.length + n <= (stinging > 0 ? STING_VOICES : MAX_VOICES);
+}
+function urgently(fn: () => void) {
+  urgent++;
+  try {
+    fn();
+  } finally {
+    urgent--;
+  }
+}
+/** Fades out the battle sounds still ringing (heal shimmer tails etc.), then plays a sting. */
+function sting(fn: () => void) {
+  if (!settings.sfx || !unlocked || hush > 0) return;
+  fadeSfx();
+  stinging++;
+  try {
+    fn();
+  } finally {
+    stinging--;
+  }
+}
+/**
+ * Notice chimes (toast, reward): they come rarely and must not be starved by a busy board or a
+ * sting still ringing, so they get the larger voice cap too (without fading anything out).
+ */
+function chime(fn: () => void) {
+  stinging++;
+  try {
+    fn();
+  } finally {
+    stinging--;
+  }
 }
 function addVoice(start: number, end: number, gain: GainNode, nodes: AudioScheduledSourceNode[]) {
   voices.push({
     start,
     end,
-    cut: (at) => {
+    cut: (at, fade = 0.015) => {
+      if (at < start) {
+        // not started yet: drop it outright (cancelling its ramp would leave the gain at 1 -> a click)
+        gain.gain.cancelScheduledValues(0);
+        gain.gain.setValueAtTime(0, at);
+        for (const n of nodes)
+          try {
+            n.stop(at);
+          } catch {
+            /* already stopped */
+          }
+        return;
+      }
       gain.gain.cancelScheduledValues(at);
-      gain.gain.setTargetAtTime(0, at, 0.015);
+      gain.gain.setTargetAtTime(0, at, fade);
       for (const n of nodes)
         try {
-          n.stop(at + 0.1);
+          n.stop(at + fade * 6 + 0.01);
         } catch {
           /* already stopped */
         }
@@ -347,6 +410,15 @@ export function cancelSfx(all = false) {
     v.cut(now);
     return false;
   });
+}
+
+/** Like cancelSfx(true) but with a softer fade (~0.1 s), for clearing the way before a sting. */
+function fadeSfx() {
+  epoch++;
+  if (!ctx) return;
+  const now = ctx.currentTime;
+  for (const v of voices) if (v.end > now) v.cut(now, 0.04);
+  voices = [];
 }
 
 /** Runs `fn` with all effect sounds suppressed (used while skipping animations to their end). */
@@ -548,37 +620,69 @@ export const sfx = {
   shake() {
     play('shake', { vol: 0.6 });
   },
-  /** Victory sting: a rising horn call (fifth then octave) crowned with bells. */
+  /**
+   * Victory sting: a rising horn call (fifth then octave) crowned with bells. Fades out battle
+   * sounds still ringing first and has priority voices, so it's never clipped by the voice cap.
+   */
   win() {
-    horn(147, 0.7, 0, 0.09);
-    horn(220, 0.7, 0.32, 0.08);
-    horn(294, 1.4, 0.64, 0.1);
-    play('bell', { vol: 0.55, delay: 0.66 });
-    play('bell', { vol: 0.4, delay: 0.9, rate: 1.26 });
-    shimmer(0.7);
+    sting(() => {
+      horn(147, 0.7, 0, 0.09);
+      horn(220, 0.7, 0.32, 0.08);
+      horn(294, 1.4, 0.64, 0.1);
+      play('bell', { vol: 0.55, delay: 0.66 });
+      play('bell', { vol: 0.4, delay: 0.9, rate: 1.26 });
+      shimmer(0.7);
+    });
   },
-  /** Defeat sting: a low falling horn over a heavy thud. */
+  /** Defeat sting: a low falling horn over a heavy thud (same priority rules as win). */
   lose() {
-    play('thud', { vol: 0.8, rate: 0.7 });
-    horn(98, 0.9, 0.05, 0.09);
-    horn(82.4, 1.8, 0.75, 0.09);
-    tone(73.4, 1.6, 'triangle', 0.05, 0.8, -12);
+    sting(() => {
+      play('thud', { vol: 0.8, rate: 0.7 });
+      horn(98, 0.9, 0.05, 0.09);
+      horn(82.4, 1.8, 0.75, 0.09);
+      tone(73.4, 1.6, 'triangle', 0.05, 0.8, -12);
+    });
   },
-  /** Soft, quiet chime when it becomes this player's turn. */
+  /** Soft, quiet chime when it becomes this player's turn. Also plays in a hidden tab. */
   turn() {
     // quiet, but still audible through a phone speaker
-    tone(880, 0.35, 'sine', 0.05);
-    tone(1318.5, 0.5, 'sine', 0.04, 0.08);
+    urgently(() => {
+      tone(880, 0.35, 'sine', 0.05);
+      tone(1318.5, 0.5, 'sine', 0.04, 0.08);
+    });
   },
-  /** Online: the opponent joined (or came back). */
+  /** Online: the opponent joined (or came back). Also plays in a hidden tab. */
   join() {
-    tone(659, 0.3, 'sine', 0.035);
-    tone(988, 0.45, 'sine', 0.03, 0.1);
+    urgently(() => {
+      tone(659, 0.3, 'sine', 0.035);
+      tone(988, 0.45, 'sine', 0.03, 0.1);
+    });
   },
-  /** Online: the opponent left or the connection dropped. */
+  /** Online: the opponent left or the connection dropped. Also plays in a hidden tab. */
   leave() {
-    tone(523, 0.3, 'triangle', 0.04);
-    tone(392, 0.5, 'triangle', 0.035, 0.14);
+    urgently(() => {
+      tone(523, 0.3, 'triangle', 0.04);
+      tone(392, 0.5, 'triangle', 0.035, 0.14);
+    });
+  },
+  /** Online quick reaction: a soft, quick two-note pop. */
+  emote() {
+    tone(784, 0.16, 'sine', 0.03);
+    tone(1175, 0.22, 'sine', 0.022, 0.07);
+  },
+  /** Toast / notification: a soft, short, quiet bell (about a third of a normal effect). */
+  toast() {
+    chime(() => {
+      play('bell', { vol: 0.3, rate: 1.5 });
+      tone(1568, 0.35, 'sine', 0.018, 0.02);
+    });
+  },
+  /** Cosmetic unlock / reward: a brighter bell with a quick rising sparkle. */
+  reward() {
+    chime(() => {
+      play('bell', { vol: 0.4, rate: 1.26 });
+      [1047, 1319, 1568, 2093].forEach((f, k) => tone(f, 0.45, 'sine', 0.028, 0.04 + k * 0.07));
+    });
   },
 };
 
@@ -616,6 +720,18 @@ function ensureDeck() {
     const g = c.createGain();
     g.gain.value = 0;
     src.connect(g).connect(musicBus);
+    // a track that can't load (missing file, decode error) is not retried on every gesture
+    a.addEventListener('error', () => {
+      broken[i] = true;
+      // the playing one: move on to the next track (a few times at most, so a dead server can't loop)
+      if (i === current && playing && skips < TRACKS.length) {
+        skips++;
+        nextTrack();
+      }
+    });
+    a.addEventListener('playing', () => {
+      if (i === current) skips = 0;
+    });
     a.addEventListener('timeupdate', () => {
       // start the next track a little before this one ends
       if (i === current && a.duration && a.duration - a.currentTime < FADE + 0.2) nextTrack();
@@ -630,23 +746,75 @@ function ensureDeck() {
  * later from 'timeupdate', so both deck elements get a muted play/pause during the unlock gesture.
  */
 let deckPrimed = false;
+// per element: primed once a play() really succeeded (a refused one is retried on the next gesture)
+const primed = [false, false];
+const priming = [false, false];
+/** Per element: its source failed for a reason a gesture can't fix (error/404): not retried until it gets a new one. */
+const broken = [false, false];
+/** Tracks skipped in a row because they failed to load. */
+let skips = 0;
+/** play() was refused for some reason other than the missing gesture (NotAllowedError) or a pause (AbortError). */
+const hopeless = (e: unknown) => {
+  const n = (e as { name?: string } | null)?.name;
+  return n !== 'NotAllowedError' && n !== 'AbortError';
+};
+/** Whether the unlock gestures have anything left to do: the context runs and the music (if on) really plays. */
+function settled() {
+  if (!ctx || ctx.state !== 'running') return false;
+  if (!settings.music) return true;
+  if (!playing || current < 0) return false;
+  const a = deck[current];
+  return primed.every((p, i) => p || broken[i]) && !!a && (broken[current] || (!a.paused && a.currentTime > 0));
+}
 function primeDeck() {
   // no track is downloaded until music is actually on
   if (deckPrimed || !settings.music) return;
-  deckPrimed = true;
   ensureDeck();
   deck.forEach((a, k) => {
+    if (primed[k] || priming[k] || broken[k]) return;
+    // already playing for real (time moved on): it obviously may play
+    if (!a.paused && !a.muted && a.currentTime > 0) {
+      primed[k] = true;
+      deckPrimed = primed.every(Boolean);
+      return;
+    }
     if (!a.src) a.src = `${BASE}music/${TRACKS[(trackIdx + 1 + k) % TRACKS.length]}.mp3`;
+    priming[k] = true;
     a.muted = true;
     a.play()
       .then(() => {
+        primed[k] = true;
+        deckPrimed = primed.every(Boolean);
         if (k !== current || !playing) a.pause();
       })
-      .catch(() => undefined)
+      .catch((e) => {
+        if (hopeless(e)) broken[k] = true;
+      })
       .finally(() => {
+        priming[k] = false;
         a.muted = false;
       });
   });
+}
+
+/** From a gesture: the music should be playing but its element was refused earlier, so start it now. */
+function retryMusic() {
+  if (!playing || document.hidden || current < 0) return;
+  const a = deck[current];
+  if (a && a.src && a.paused && !a.ended && !broken[current]) {
+    // the fade-in scheduled with the refused play() has long run out on the context clock:
+    // start it again, so the track comes in softly instead of at full level
+    const c = ac();
+    const g = deckGain[current].gain;
+    const t = c.currentTime;
+    g.cancelScheduledValues(t);
+    g.setValueAtTime(0.0001, t);
+    g.linearRampToValueAtTime(1, t + FADE);
+    const k = current;
+    void a.play().catch((e) => {
+      if (hopeless(e)) broken[k] = true;
+    });
+  }
 }
 
 function nextTrack() {
@@ -657,8 +825,13 @@ function nextTrack() {
   trackIdx = (trackIdx + 1) % TRACKS.length;
   const a = deck[current];
   a.src = `${BASE}music/${TRACKS[trackIdx]}.mp3`;
+  // a new source: whatever failed with the old one may work now
+  broken[current] = false;
   a.currentTime = 0;
-  void a.play().catch(() => undefined);
+  const k = current;
+  void a.play().catch((e) => {
+    if (hopeless(e)) broken[k] = true;
+  });
   const t = c.currentTime;
   deckGain[current].gain.cancelScheduledValues(t);
   deckGain[current].gain.setValueAtTime(0.0001, t);

@@ -4,9 +4,31 @@ import { DICE_SKINS, DiceSkinId } from '../three/diceSkins';
 import { COSMETICS, Cosmetic, CosmeticKind, isUnlocked } from './cosmetics';
 import { Icon, LockIcon } from './icons';
 import { Modal } from './Modal';
-import { SPEEDS, getBattleSpeed, getDice, getTable, onBattleSpeed, onDice, onTable, setBattleSpeed, setDice, setTable } from './prefs';
+import {
+  SPEEDS,
+  getBattleSpeed,
+  getDice,
+  getHaptics,
+  getShowEmotes,
+  getShowTally,
+  getTable,
+  onBattleSpeed,
+  onDice,
+  onHaptics,
+  onShowEmotes,
+  onShowTally,
+  onTable,
+  setBattleSpeed,
+  setDice,
+  setHaptics,
+  setShowEmotes,
+  setShowTally,
+  setTable,
+} from './prefs';
+import { canVibrate, haptic } from './haptics';
+import { SpeechIcon } from './icons';
 import { getSound, onSound, setSound, sfx } from './sound';
-import { t, useLang } from '../i18n/react';
+import { t } from '../i18n/react';
 
 /** A grid of looks of one kind: open ones pick on tap, locked ones show how to earn them. */
 function LookPicker({ kind, label, value, onPick }: { kind: CosmeticKind; label: string; value: string; onPick: (id: string) => void }) {
@@ -71,6 +93,12 @@ export function Settings({ onClose, onLeave }: { onClose: () => void; onLeave?: 
   const counts = useMemo(() => ({ table: openCount('table'), dice: openCount('dice') }), []);
   const [speed, setSpeed] = useState(getBattleSpeed());
   useEffect(() => onBattleSpeed(setSpeed), []);
+  const [showEmotes, setSE] = useState(getShowEmotes());
+  useEffect(() => onShowEmotes(setSE), []);
+  const [showTally, setST] = useState(getShowTally());
+  useEffect(() => onShowTally(setST), []);
+  const [vibe, setV] = useState(getHaptics());
+  useEffect(() => onHaptics(setV), []);
   const titleId = useId();
 
   return (
@@ -151,6 +179,48 @@ export function Settings({ onClose, onLeave }: { onClose: () => void; onLeave?: 
           ))}
         </div>
         <p className="muted small">{t('set.speedNote')}</p>
+      </section>
+
+      <section>
+        <h4>{t('set.other')}</h4>
+        <div className="set-toggles">
+          <button
+            className={`toggle ${showEmotes ? 'on' : ''}`}
+            aria-pressed={showEmotes}
+            onClick={() => {
+              sfx.select();
+              setShowEmotes(!showEmotes);
+            }}
+          >
+            <SpeechIcon />
+            {t('set.emotes')}
+          </button>
+          <button
+            className={`toggle ${showTally ? 'on' : ''}`}
+            aria-pressed={showTally}
+            onClick={() => {
+              sfx.select();
+              setShowTally(!showTally);
+            }}
+          >
+            <Icon name="axe" />
+            {t('set.tally')}
+          </button>
+          {canVibrate() && (
+            <button
+              className={`toggle ${vibe ? 'on' : ''}`}
+              aria-pressed={vibe}
+              onClick={() => {
+                setHaptics(!vibe);
+                // a little buzz when switching it on, so the player feels what it does
+                if (!vibe) haptic.test();
+              }}
+            >
+              <Icon name="dice" />
+              {t('set.haptics')}
+            </button>
+          )}
+        </div>
       </section>
 
       <div className="settings-foot">

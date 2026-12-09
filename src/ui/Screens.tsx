@@ -7,6 +7,8 @@ import { Modal } from './Modal';
 import { FavorCard } from './parts';
 import { ShareResultButton } from './ShareCardButton';
 import { sfx } from './sound';
+import { nav } from './transitions';
+import { haptic } from './haptics';
 import { rich, t, tx } from '../i18n/react';
 
 export function Draft({
@@ -93,26 +95,95 @@ export function Draft({
   );
 }
 
-export function Coin({ state, onDone }: { state: GameState; onDone?: () => void }) {
+type CoinSide = 0 | 1; // 0: the bust (Голова), 1: the cross (Хрест)
+type CoinMod = typeof import('../three/CoinScene');
+
+/** A small picture of one coin face, cut from the same texture the 3D coin wears. */
+function faceImage(side: CoinSide, coinFaceTextures: (s: 'bust' | 'cross') => { map: { image: unknown; dispose(): void }; bump: { dispose(): void } }) {
+  const tex = coinFaceTextures(side === 0 ? 'bust' : 'cross');
+  try {
+    const c = document.createElement('canvas');
+    c.width = c.height = 192;
+    const x = c.getContext('2d');
+    if (!x) return '';
+    x.beginPath();
+    x.arc(96, 96, 96, 0, Math.PI * 2);
+    x.clip();
+    x.drawImage(tex.map.image as CanvasImageSource, 0, 0, 192, 192);
+    return c.toDataURL('image/png');
+  } catch {
+    return '';
+  } finally {
+    tex.map.dispose();
+    tex.bump.dispose();
+  }
+}
+
+/**
+ * The coin toss for the first throw. With `pickSide` the player (seat 0) first calls a side; the
+ * engine has already decided who starts, so the coin lands on the called side when seat 0 starts
+ * and on the other one otherwise. `onToss` fires when the coin leaves the hand.
+ */
+export function Coin({
+  state,
+  onDone,
+  pickSide = false,
+  onToss,
+}: {
+  state: GameState;
+  onDone?: () => void;
+  pickSide?: boolean;
+  onToss?: () => void;
+}) {
   const [landed, setLanded] = useState(false);
+  const [called, setCalled] = useState<CoinSide | null>(null);
+  const [faces, setFaces] = useState<[string, string] | null>(null);
   const host = useRef<HTMLDivElement>(null);
-  const r = (state.coinResult ?? 0) as Seat;
+  const r = (state.coinResult ?? state.first) as Seat;
+  const tossing = !pickSide || called !== null;
+  // the face that comes up: seat 0 is the bust unless the player called a side
+  const up: CoinSide = called === null ? r : r === 0 ? called : ((1 - called) as CoinSide);
+  const latest = useRef({ onDone, onToss });
+  latest.current = { onDone, onToss };
+
+  // three.js loads on demand, so the menu does not wait for it; fetch it while the player chooses
+  const mod = useRef<Promise<CoinMod> | null>(null);
+  const load = () => (mod.current ??= import('../three/CoinScene'));
   useEffect(() => {
-    // three.js loads on demand, so the menu does not wait for it
+    if (!pickSide) return;
+    let gone = false;
+    Promise.all([load(), import('../three/textures')]).then(
+      ([, tx]) => {
+        if (!gone) setFaces([faceImage(0, tx.coinFaceTextures), faceImage(1, tx.coinFaceTextures)]);
+      },
+      () => {
+        /* no pictures: the buttons still show the names */
+      },
+    );
+    return () => {
+      gone = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!tossing) return;
     let scene: { dispose(): void } | null = null;
     let t: ReturnType<typeof setTimeout> | undefined;
     let gone = false;
-    import('../three/CoinScene').then(
+    load().then(
       ({ CoinScene, COIN_TOTAL_MS }) => {
         if (gone || !host.current) return;
-        scene = new CoinScene(host.current, r, () => setLanded(true));
-        t = setTimeout(() => onDone?.(), COIN_TOTAL_MS + 1600);
+        scene = new CoinScene(host.current, up, () => setLanded(true));
+        latest.current.onToss?.();
+        t = setTimeout(() => latest.current.onDone?.(), COIN_TOTAL_MS + 1600);
       },
       () => {
         // no 3D coin (e.g. offline before it was cached): just show the result
         if (gone) return;
+        latest.current.onToss?.();
         setLanded(true);
-        t = setTimeout(() => onDone?.(), 1800);
+        t = setTimeout(() => latest.current.onDone?.(), 1800);
       },
     );
     return () => {
@@ -121,19 +192,56 @@ export function Coin({ state, onDone }: { state: GameState; onDone?: () => void 
       scene?.dispose();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [tossing]);
+
+  const sideName = (s: CoinSide) => (s === 0 ? t('coin.heads') : t('coin.tails'));
+  // who each face stands for: seat 0 owns the called side (or the bust when nobody called)
+  const owner = (s: CoinSide) => state.players[called === null ? s : s === called ? 0 : 1].name;
+
   return (
     <div className="coin-screen3d">
       <div className="scene-host" ref={host} />
-      <div className="coin-legend">
-        <span>
-          <b>{t('coin.heads')}</b> · {state.players[0].name}
-        </span>
-        <span>
-          <b>{t('coin.tails')}</b> · {state.players[1].name}
-        </span>
+      {!tossing ? (
+        <div className="coin-pick" role="group" aria-labelledby="coin-pick-title">
+          <h2 id="coin-pick-title">{t('coin.pickTitle')}</h2>
+          <p className="muted">{t('coin.pickText')}</p>
+          <div className="coin-pick-row">
+            {([0, 1] as CoinSide[]).map((s) => (
+              <button
+                key={s}
+                className={`coin-side ${s === 0 ? 'heads' : 'tails'}`}
+                onClick={() => {
+                  sfx.select();
+                  haptic.tap();
+                  setCalled(s);
+                }}
+              >
+                <span className="coin-face" aria-hidden>
+                  {faces?.[s] ? <img src={faces[s]} alt="" /> : <i>{s === 0 ? 'ᛟ' : '✚'}</i>}
+                </span>
+                <span className="coin-side-name">{sideName(s)}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <div className="coin-legend">
+          {([0, 1] as CoinSide[]).map((s) => (
+            <span key={s}>
+              <b>{sideName(s)}</b> · {owner(s)}
+            </span>
+          ))}
+        </div>
+      )}
+      {/* the result is only in the page once the coin is down: no spoiler for screen readers */}
+      <div className={`coin-result ${landed ? 'show' : ''}`} role="status">
+        {landed && (
+          <>
+            <span className="coin-landed">{up === 0 ? t('coin.landedHeads') : t('coin.landedTails')}</span>
+            <h2>{t('coin.first', { name: state.players[r].name })}</h2>
+          </>
+        )}
       </div>
-      <h2 className={`coin-result ${landed ? 'show' : ''}`}>{t('coin.first', { name: state.players[r].name })}</h2>
     </div>
   );
 }
@@ -157,7 +265,7 @@ export function GameOver({
   onRematch: () => void;
   /** Label of the rematch button (campaign trials use it for the next foe or a new run). */
   rematchLabel?: string;
-  /** Show the rematch button as the main action, ahead of the Saga one. */
+  /** Show the rematch button as the main action, ahead of the Saga one (a loss always does). */
   rematchMain?: boolean;
   onMenu: () => void;
   /** Campaign games: back to the Saga screen. */
@@ -177,9 +285,11 @@ export function GameOver({
         : w === bottom
           ? t('over.win')
           : t('over.loss');
-  const sagaMain = !!onSaga && !rematchMain;
+  // after a loss the main action is to try again, not to go back to the Saga
+  const lost = !local && w !== 'draw' && w !== bottom;
+  const sagaMain = !!onSaga && !rematchMain && !lost;
   const rematch = (
-    <button className={`btn ${sagaMain ? '' : 'primary big'}`} onClick={onRematch}>
+    <button className={`btn ${sagaMain ? '' : 'primary big'}`} onClick={nav(onRematch)}>
       {rematchLabel}
     </button>
   );
@@ -195,12 +305,12 @@ export function GameOver({
         <div className="row">
           {!sagaMain && rematch}
           {onSaga && (
-            <button className={`btn ${sagaMain ? 'primary big' : ''}`} onClick={onSaga}>
+            <button className={`btn ${sagaMain ? 'primary big' : ''}`} onClick={nav(onSaga)}>
               {sagaLabel}
             </button>
           )}
           {sagaMain && rematch}
-          <button className="btn ghost" onClick={onMenu}>
+          <button className="btn ghost" onClick={nav(onMenu)}>
             {t('common.toMenu')}
           </button>
           <ShareResultButton state={state} bottom={bottom} local={local} note={shareNote ?? note} />

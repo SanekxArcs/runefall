@@ -3,18 +3,21 @@ import { CODE_LEN, normalizeCode } from '../net/net';
 import { Icon } from './icons';
 import { t } from '../i18n';
 
-/** The join link as a QR code, drawn as inline SVG. */
-export function QrCode({ text }: { text: string }) {
+/**
+ * A link as a QR code, drawn as inline SVG. `ecl` is the error correction level: 'M' by default,
+ * 'L' packs a long link (the progress transfer) into a smaller, easier to scan code.
+ */
+export function QrCode({ text, ecl = 'M' }: { text: string; ecl?: 'L' | 'M' }) {
   const [svg, setSvg] = useState('');
   useEffect(() => {
     let alive = true;
     void import('qrcode').then((q) =>
-      q.toString(text, { type: 'svg', margin: 1, errorCorrectionLevel: 'M', color: { dark: '#1a0f07', light: '#f3e6c8' } }).then((s) => alive && setSvg(s)),
+      q.toString(text, { type: 'svg', margin: 1, errorCorrectionLevel: ecl, color: { dark: '#1a0f07', light: '#f3e6c8' } }).then((s) => alive && setSvg(s)),
     );
     return () => {
       alive = false;
     };
-  }, [text]);
+  }, [text, ecl]);
   return <div className="qr" role="img" aria-label={t('qr.aria')} dangerouslySetInnerHTML={{ __html: svg }} />;
 }
 

@@ -3,6 +3,8 @@
 // the browser can do it cheaply, then base64url-encoded into a code string:
 //   'RF1z' + base64url(deflate(json))  or  'RF1p' + base64url(utf-8 json)
 import { Key, t } from '../i18n';
+import { STATS_KEY } from './stats';
+import { ACH_KEY } from './achievements';
 
 export const IO_VERSION = 1;
 const MAGIC = 'RF' + IO_VERSION;
@@ -188,8 +190,53 @@ export function applyProgress(p: ProgressPayload, store: Storage = localStorage)
   }
 }
 
+/** Applies `f` to the JSON object stored under `key`; anything unreadable stays as it is. */
+function editJson(data: Record<string, string>, key: string, f: (o: Record<string, unknown>) => Record<string, unknown>) {
+  const raw = data[key];
+  if (!raw) return;
+  try {
+    const o = JSON.parse(raw) as unknown;
+    if (o && typeof o === 'object' && !Array.isArray(o)) data[key] = JSON.stringify(f(o as Record<string, unknown>));
+  } catch {
+    /* unreadable: the importing side sanitizes it */
+  }
+}
+
+const pad2 = (n: number) => String(n).padStart(2, '0');
+/** The calendar day (YYYY-MM-DD) of a timestamp in this device's time zone; the input unchanged when it isn't one. */
+export function localDay(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+/**
+ * Reads a stored date. A bare day (YYYY-MM-DD, from a QR import) is a local calendar day: it is
+ * read as local noon, since `new Date('YYYY-MM-DD')` means UTC midnight and shows the previous
+ * day west of Greenwich. Full timestamps are read as they are.
+ */
+export function parseDay(v: string): Date {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
+  return m ? new Date(+m[1], +m[2] - 1, +m[3], 12) : new Date(v);
+}
+
+/**
+ * The saves trimmed for the QR code, which must stay small enough to scan: the stats lose their
+ * list of recent games (the bulk of a save, and the least needed on a new device) and achievement
+ * dates keep only the day (the local one, read back with parseDay). The full code keeps everything.
+ */
+export function qrData(data: Record<string, string>): Record<string, string> {
+  const out = { ...data };
+  editJson(out, STATS_KEY, (o) => ({ ...o, recent: [] }));
+  editJson(out, ACH_KEY, (o) =>
+    Object.fromEntries(Object.entries(o).map(([k, v]) => [k, typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(v) ? localDay(v) : v])),
+  );
+  return out;
+}
+
 /** Link that opens the game and offers to import the code. */
 export const importLink = (code: string) => `${location.origin}${location.pathname}?import=${code}`;
 
-/** The longest link still drawn as a QR: denser codes do not scan off a phone screen. */
-export const QR_MAX = 1000;
+/**
+ * The longest link still drawn as a QR (at error correction L, about version 29): denser codes do
+ * not scan off a phone screen. Links are built from the trimmed qrData, not the full code.
+ */
+export const QR_MAX = 1600;

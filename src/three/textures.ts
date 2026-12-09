@@ -242,10 +242,11 @@ export function dieFaceTexture(kind: FaceKind, gold: boolean, skinId: DiceSkinId
     x.strokeStyle = gg;
     x.lineWidth = b;
     x.strokeRect(b / 2 + 4, b / 2 + 4, S - b - 8, S - b - 8);
-    x.strokeStyle = skin.gildLine;
-    x.lineWidth = 2;
-    x.strokeRect(b + 6, b + 6, S - 2 * b - 12, S - 2 * b - 12);
-    x.strokeRect(5, 5, S - 10, S - 10);
+    // bold outline on both sides of the band, so it reads even when rim and body are both golden
+    x.strokeStyle = skin.gildEdge;
+    x.lineWidth = 4;
+    x.strokeRect(4, 4, S - 8, S - 8);
+    x.strokeRect(b + 4, b + 4, S - 2 * b - 8, S - 2 * b - 8);
     // brick-like notches on the border, as on gilded tokens
     x.globalAlpha = 0.55;
     x.fillStyle = skin.gildLine;

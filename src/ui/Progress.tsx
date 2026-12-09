@@ -2,10 +2,13 @@ import { onCosmeticUnlock } from './cosmetics';
 import { useEffect, useId, useRef, useState } from 'react';
 import { SAGA, resetCampaignProgress, sagaBeaten, sanitize } from '../engine/campaign';
 import { POWERS } from '../engine/data';
-import { ACHIEVEMENTS, AchievementDef, loadUnlocked, onUnlock } from './achievements';
+import { ACHIEVEMENTS, loadUnlocked, onUnlock } from './achievements';
 import { StarIcon } from './icons';
 import { Modal } from './Modal';
-import { ImportError, ProgressPayload, QR_MAX, applyProgress, collectKeys, importLink, packProgress, unpackProgress } from './progressIO';
+import { ImportError, ProgressPayload, QR_MAX, applyProgress, collectKeys, importLink, packProgress, parseDay, qrData, unpackProgress } from './progressIO';
+import { revalidateLooks } from './prefs';
+import { sfx } from './sound';
+import { appNavigate } from '../reload';
 import { QrCode } from './Qr';
 import { ShareSummaryButton } from './ShareCardButton';
 import { GameRecord, Stats, favouriteRunes, loadStats, parseStats, resetStats, totalGames, totalLosses, totalWins } from './stats';
@@ -29,7 +32,7 @@ const RESULT_LABEL: Record<GameRecord['result'], Key> = {
 };
 
 const fmtDate = (iso: string) => {
-  const d = new Date(iso);
+  const d = parseDay(iso);
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString(dateLocale(), { day: 'numeric', month: 'short', year: 'numeric' });
 };
 const fmtShort = (iso: string) => {
@@ -184,6 +187,7 @@ export function Progress({ onClose }: { onClose: () => void }) {
                 onClick={() => {
                   resetStats();
                   setStats(loadStats());
+                  revalidateLooks();
                   setConfirm(null);
                   setVer((v) => v + 1);
                 }}
@@ -203,6 +207,7 @@ export function Progress({ onClose }: { onClose: () => void }) {
                 className="btn small primary"
                 onClick={() => {
                   resetCampaignProgress();
+                  revalidateLooks();
                   setConfirm(null);
                   setSagaReset(true);
                   setVer((v) => v + 1);
@@ -261,10 +266,14 @@ function payloadSummary(p: ProgressPayload): string {
   return when + (parts.length ? parts.join(' · ') : t('io.settingsOnly'));
 }
 
-/** Writes the import and restarts the app without the ?import= in the address. */
+/**
+ * Writes the import and restarts the app without the ?import= in the address. The restart is the
+ * app's own: pagehide must not book a forfeit of a running game into the imported saves.
+ */
 function applyAndReload(p: ProgressPayload): boolean {
   if (!applyProgress(p)) return false;
-  location.replace(location.pathname);
+  revalidateLooks();
+  appNavigate(location.pathname);
   return true;
 }
 
@@ -307,6 +316,8 @@ async function copyText(text: string, field: HTMLTextAreaElement | null): Promis
 function Transfer() {
   const [tab, setTab] = useState<'export' | 'import' | null>(null);
   const [code, setCode] = useState('');
+  /** The trimmed code for the QR (see qrData). */
+  const [qrCode, setQrCode] = useState('');
   const [copied, setCopied] = useState('');
   const [input, setInput] = useState('');
   const [error, setError] = useState('');
@@ -317,9 +328,13 @@ function Transfer() {
   const openExport = async () => {
     setTab('export');
     setCopied('');
-    setCode(await packProgress(collectKeys()));
+    const data = collectKeys();
+    const [full, small] = await Promise.all([packProgress(data), packProgress(qrData(data))]);
+    setCode(full);
+    setQrCode(small);
   };
   const link = code ? importLink(code) : '';
+  const qrLink = qrCode ? importLink(qrCode) : '';
   const canShare = typeof navigator !== 'undefined' && !!navigator.share;
 
   return (
@@ -374,9 +389,9 @@ function Transfer() {
                   {copied}
                 </p>
               )}
-              {link.length <= QR_MAX ? (
+              {qrLink.length <= QR_MAX ? (
                 <div className="pg-io-qr">
-                  <QrCode text={link} />
+                  <QrCode text={qrLink} ecl="L" />
                   <p className="muted">{t('io.qrHint')}</p>
                 </div>
               ) : (
@@ -494,8 +509,20 @@ export function ImportFromLink() {
 /** Small corner note for each newly unlocked achievement, one at a time. */
 type Toast = { id: string; label: string; name: string };
 
-/** Achievement and cosmetic unlock notices, one at a time. */
-export function AchievementToasts() {
+/** How long a notice stays up. */
+const TOAST_MS = 3500;
+/** A notice resumed after a hold stays at least this long, so it can still be read. */
+const TOAST_MIN_MS = 1200;
+/** After a round's playback ends the win/lose sting plays: notices wait this long so their chime isn't drowned. */
+const STING_GAP_MS = 2000;
+
+/**
+ * Achievement and cosmetic unlock notices, one at a time, each with a soft chime. While `hold` is
+ * set (a round is playing back) they wait, so a notice never gives away how the round ends, and
+ * for a moment after it, while the win/lose sting plays. A notice cut off by a hold comes back
+ * afterwards for the rest of its time, without a second chime.
+ */
+export function AchievementToasts({ hold = false }: { hold?: boolean }) {
   const [queue, setQueue] = useState<Toast[]>([]);
   useEffect(() => onUnlock((a) => setQueue((q) => [...q, { id: `a-${a.id}`, label: t('toast.ach'), name: a.name }])), []);
   useEffect(
@@ -505,11 +532,43 @@ export function AchievementToasts() {
       ),
     [],
   );
-  const cur = queue[0];
+  // a short pause right after a hold ends (the sting)
+  const [gap, setGap] = useState(false);
+  const wasHeld = useRef(hold);
+  useEffect(() => {
+    if (hold) {
+      wasHeld.current = true;
+      setGap(false);
+      return;
+    }
+    if (!wasHeld.current) return;
+    wasHeld.current = false;
+    setGap(true);
+    const tm = setTimeout(() => setGap(false), STING_GAP_MS);
+    return () => clearTimeout(tm);
+  }, [hold]);
+  // the notice already shown (chimed) and how much of its time is left
+  const shown = useRef<{ id: string; left: number } | null>(null);
+  const cur = hold || gap ? undefined : queue[0];
   useEffect(() => {
     if (!cur) return;
-    const t = setTimeout(() => setQueue((q) => q.slice(1)), 3500);
-    return () => clearTimeout(t);
+    let left = TOAST_MS;
+    if (shown.current?.id === cur.id) left = shown.current.left;
+    else {
+      shown.current = { id: cur.id, left };
+      if (cur.id.startsWith('c-')) sfx.reward();
+      else sfx.toast();
+    }
+    const from = performance.now();
+    const tm = setTimeout(() => {
+      shown.current = null;
+      setQueue((q) => q.slice(1));
+    }, left);
+    return () => {
+      clearTimeout(tm);
+      // interrupted (a hold began): keep the rest of its time for later
+      if (shown.current?.id === cur.id) shown.current.left = Math.max(TOAST_MIN_MS, left - (performance.now() - from));
+    };
   }, [cur]);
   return (
     <div className="ach-toast-wrap" aria-live="polite" role="status">

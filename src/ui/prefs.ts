@@ -1,5 +1,7 @@
+import { isVariant, type Variant } from '../engine/engine';
 import type { DiceSkinId } from '../three/diceSkins';
 import type { TableKind } from '../three/textures';
+import { onUnlock } from './achievements';
 import { COSMETICS, STARTER_DICE, STARTER_TABLE, isUnlocked } from './cosmetics';
 
 // Per-device look settings. Each player picks their own: nothing here is synced online.
@@ -29,15 +31,25 @@ function lookPref<T extends string>(key: string, ids: readonly T[], starter: T) 
   })();
   const listeners = new Set<(v: T) => void>();
   const get = (): T => (isUnlocked(saved) ? saved : starter);
+  /** The look listeners were last told about (or started with). */
+  let shown: T = get();
   /** Ignores ids that are unknown or locked. */
   const set = (v: T) => {
     if (!ids.includes(v) || !isUnlocked(v)) return;
     saved = v;
+    shown = v;
     try {
       localStorage.setItem(key, v);
     } catch {
       /* ignore */
     }
+    listeners.forEach((f) => f(v));
+  };
+  /** Tells listeners when the look in effect changed because the saved one got locked or unlocked. */
+  const revalidate = () => {
+    const v = get();
+    if (v === shown) return;
+    shown = v;
     listeners.forEach((f) => f(v));
   };
   const on = (f: (v: T) => void) => {
@@ -46,7 +58,7 @@ function lookPref<T extends string>(key: string, ids: readonly T[], starter: T) 
       listeners.delete(f);
     };
   };
-  return { get, set, on };
+  return { get, set, on, revalidate };
 }
 
 const tablePref = lookPref<TableKind>('runefall-table', TABLES.map((t) => t.id), STARTER_TABLE);
@@ -58,6 +70,19 @@ const dicePref = lookPref<DiceSkinId>('runefall-dice', DICE_LOOKS.map((d) => d.i
 export const getDice = dicePref.get;
 export const setDice = dicePref.set;
 export const onDice = dicePref.on;
+
+/**
+ * Call after progress was reset or replaced (or on startup): a saved table or dice look that is
+ * now locked falls back to the starter, and onTable/onDice listeners (the 3D scene) hear of it.
+ */
+export function revalidateLooks() {
+  tablePref.revalidate();
+  dicePref.revalidate();
+}
+// An achievement can award a look (and a saved look that was locked comes back): re-check after
+// every unlock, whatever path unlocked it. Deferred so the achievement is stored first.
+// (Not via onCosmeticUnlock: listening there would mark news as seen even with no one to show it.)
+onUnlock(() => setTimeout(revalidateLooks, 0));
 
 // ---------- battle speed ----------
 // 1x/2x/3x. Against the computer everything speeds up; between two people only the
@@ -94,3 +119,60 @@ export function onBattleSpeed(f: (s: BattleSpeed) => void) {
 }
 /** Next speed in the 1x → 2x → 3x → 1x cycle. */
 export const nextSpeed = (s: BattleSpeed): BattleSpeed => SPEEDS[(SPEEDS.indexOf(s) + 1) % SPEEDS.length];
+
+// ---------- simple per-device switches and choices ----------
+
+/** A remembered, listenable value; `parse` turns what storage gives back into a value (or undefined). */
+function storedPref<T>(key: string, fallback: T, parse: (raw: string) => T | undefined, show: (v: T) => string = String) {
+  let value: T = (() => {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw === null ? fallback : (parse(raw) ?? fallback);
+    } catch {
+      return fallback;
+    }
+  })();
+  const listeners = new Set<(v: T) => void>();
+  const get = () => value;
+  const set = (v: T) => {
+    value = v;
+    try {
+      localStorage.setItem(key, show(v));
+    } catch {
+      /* ignore */
+    }
+    listeners.forEach((f) => f(v));
+  };
+  const on = (f: (v: T) => void) => {
+    listeners.add(f);
+    return () => {
+      listeners.delete(f);
+    };
+  };
+  return { get, set, on };
+}
+const bool = (raw: string) => (raw === '1' ? true : raw === '0' ? false : undefined);
+const showBool = (v: boolean) => (v ? '1' : '0');
+
+/** Match length for quick games (vs the computer, hotseat, hosting online). */
+const variantPref = storedPref<Variant>('rf-variant', 'normal', (raw) => (isVariant(raw) ? raw : undefined));
+export const getVariant = variantPref.get;
+export const setVariant = variantPref.set;
+
+/** Online: show the opponent's quick reactions. */
+const emotesPref = storedPref('rf-emotes', true, bool, showBool);
+export const getShowEmotes = emotesPref.get;
+export const setShowEmotes = emotesPref.set;
+export const onShowEmotes = emotesPref.on;
+
+/** The dice tally + battle forecast panel during the throw; off until the player turns it on. */
+const tallyPref = storedPref('rf-tally', false, bool, showBool);
+export const getShowTally = tallyPref.get;
+export const setShowTally = tallyPref.set;
+export const onShowTally = tallyPref.on;
+
+/** Vibration on phones (see ./haptics). */
+const hapticsPref = storedPref('rf-haptics', true, bool, showBool);
+export const getHaptics = hapticsPref.get;
+export const setHaptics = hapticsPref.set;
+export const onHaptics = hapticsPref.on;

@@ -120,6 +120,23 @@ export interface GameState {
   seq: number;
 }
 
+/**
+ * Where a game stands for leaving it: 'setup' before the first roll (draft, coin: nothing is at
+ * stake yet), 'play' while undecided, 'decided' once someone has won (also while the KO round
+ * still plays back, before 'over'). Leaving costs a forfeit only in 'play'.
+ *
+ * `tossed`: the coin has already been tossed in this game (modes where the player picks a side
+ * first, see App). Once the toss is under way the first move is drawn, so leaving then counts
+ * like 'play': otherwise a player could walk out of every unlucky toss for free.
+ */
+export type GameStage = 'setup' | 'play' | 'decided';
+export function gameStage(g: GameState, opts?: { tossed?: boolean }): GameStage {
+  if (g.winner !== null || g.phase === 'over') return 'decided';
+  if (g.phase === 'coin' && opts?.tossed) return 'play';
+  if (g.phase === 'lobby' || g.phase === 'draft' || g.phase === 'coin') return 'setup';
+  return 'play';
+}
+
 export type Action =
   | { type: 'draft'; by: Seat; powers: PowerId[] }
   | { type: 'coinDone'; by: Seat }
@@ -150,16 +167,42 @@ const newPlayer = (name: string): PlayerState => ({
 
 /** Per-game setup, kept in the state so a rematch repeats it. */
 export interface GameOptions {
-  /** Starting health per seat (1..MAX_HP); healing still caps at MAX_HP. */
+  /** Full health for this game (1..HP_LIMIT, default MAX_HP): both start with it, healing caps at it. */
+  maxHp?: number;
+  /** Starting health per seat (1..maxHp); healing still caps at maxHp. */
   hp?: [number, number];
   /** Starting tokens per seat (0..20). */
   tokens?: [number, number];
 }
 
+/** The most health a game can be set up with (the long variant). */
+export const HP_LIMIT = 20;
+
+/** Full health of a game: its `opts.maxHp` when valid, MAX_HP otherwise. */
+export function maxHpOf(s: { opts?: GameOptions } | null | undefined): number {
+  const m = s?.opts?.maxHp;
+  return typeof m === 'number' && Number.isInteger(m) && m >= 1 && m <= HP_LIMIT ? m : MAX_HP;
+}
+
+/** Match lengths for quick games (local, vs the computer, online host). */
+export type Variant = 'normal' | 'short' | 'long';
+export const VARIANTS: Variant[] = ['normal', 'short', 'long'];
+export const VARIANT_HP: Record<Variant, number> = { normal: MAX_HP, short: 10, long: HP_LIMIT };
+export const isVariant = (x: unknown): x is Variant => typeof x === 'string' && (VARIANTS as string[]).includes(x);
+/** Game options of a variant; the normal one adds nothing, so its games look exactly as before. */
+export const variantOptions = (v: Variant): GameOptions => (v === 'normal' ? {} : { maxHp: VARIANT_HP[v] });
+/** Which variant a game was set up as (games with other setups, e.g. campaign foes, read as 'normal'). */
+export function variantOf(s: { opts?: GameOptions } | null | undefined): Variant {
+  const m = maxHpOf(s);
+  return VARIANTS.find((v) => VARIANT_HP[v] === m) ?? 'normal';
+}
+
 export function newGame(names: [string, string], opts: GameOptions = {}): GameState {
   const players: [PlayerState, PlayerState] = [newPlayer(names[0]), newPlayer(names[1])];
+  const max = maxHpOf({ opts });
+  players.forEach((p) => (p.hp = max));
   opts.hp?.forEach((h, i) => {
-    if (i < 2 && Number.isInteger(h) && h >= 1 && h <= MAX_HP) players[i].hp = h;
+    if (i < 2 && Number.isInteger(h) && h >= 1 && h <= max) players[i].hp = h;
   });
   opts.tokens?.forEach((t, i) => {
     if (i < 2 && Number.isInteger(t) && t >= 0 && t <= 20) players[i].tokens = t;
@@ -458,7 +501,7 @@ export function resolveRound(s: GameState) {
 
   const heal = (p: Seat, n: number) => {
     const pl = s.players[p];
-    const h = Math.max(0, Math.min(n, MAX_HP - pl.hp));
+    const h = Math.max(0, Math.min(n, maxHpOf(s) - pl.hp));
     pl.hp += h;
     return h;
   };
@@ -509,7 +552,7 @@ export function resolveRound(s: GameState) {
   /** Levels a thief takes off each seat's rune, applied when that rune is paid. */
   const cuts: [number, number] = [0, 0];
 
-  const pay = (p: Seat): { v: number; cost: number; pick: Pick; from?: number } | null => {
+  const pay = (p: Seat): { v: number; cost: number; pick: Pick; from?: number; healed: number } | null => {
     const pick = picks[p];
     if (!pick) return null;
     const def = POWERS[pick.power];
@@ -528,53 +571,59 @@ export function resolveRound(s: GameState) {
     const cost = def.costs[level];
     s.players[p].tokens -= cost;
     const o = other(p);
-    if (mods[o].vengeance) {
-      const h = heal(o, cost * mods[o].vengeance);
-      if (h) push({ t: 'effect', p: o, power: 'vengeance', kind: 'heal', amount: h });
-    }
+    // the opponent's vengeance heals v per full pair of tokens spent; its event follows the rune's own
+    const healed = mods[o].vengeance ? heal(o, Math.floor(cost / 2) * mods[o].vengeance) : 0;
     const paid: Pick = { ...pick, level: level as Pick['level'] };
-    return { v: def.values[level], cost, pick: paid, ...(cuts[p] ? { from: pick.level } : {}) };
+    return { v: def.values[level], cost, pick: paid, healed, ...(cuts[p] ? { from: pick.level } : {}) };
   };
 
   const applyPower = (p: Seat) => {
     const paid = pay(p);
     if (!paid) return;
-    const { v, cost, pick, from } = paid;
+    const { v, cost, pick, from, healed } = paid;
     const o = other(p);
     const m = mods[p];
+    /**
+     * The opponent's vengeance heals at payment, so its event comes first; the rune's own snapshot
+     * then already includes the heal and never shows a fake 0 HP.
+     */
+    const pushRune = (e: DistOmit<ResolveEvent>) => {
+      if (healed) push({ t: 'effect', p: o, power: 'vengeance', kind: 'heal', amount: healed });
+      push(e);
+    };
     const base = { t: 'power' as const, p, power: pick.power, level: pick.level, ok: true, cost, ...(from !== undefined ? { from } : {}) };
     switch (pick.power) {
       case 'thief': {
         // the cut lands when the opponent pays for their rune (now, or after combat)
         if (!picks[o]) {
-          push({ ...base, amount: 0, text: 'nothing to steal' });
+          pushRune({ ...base, amount: 0, text: 'nothing to steal' });
           break;
         }
         cuts[o] += v;
-        push({ ...base, amount: v, text: `cut ${v}` });
+        pushRune({ ...base, amount: v, text: `cut ${v}` });
         break;
       }
       case 'vengeance':
         m.vengeance = v;
-        push({ ...base, text: 'vengeance' });
+        pushRune({ ...base, text: 'vengeance' });
         break;
       case 'trick': {
         const pool = KINDS.flatMap((k) => diceOfKind(s, o, k));
         const targets = pool.slice(0, v);
         s.shattered[o].push(...targets);
-        push({ ...base, targets, amount: targets.length, text: 'ban' });
+        pushRune({ ...base, targets, amount: targets.length, text: 'ban' });
         break;
       }
       case 'doom': {
         const n = burn(o, v * diceOfKind(s, p, 'arrow').length);
-        push({ ...base, amount: n, text: 'burn' });
+        pushRune({ ...base, amount: n, text: 'burn' });
         break;
       }
       case 'bloodpledge': {
         const x = Math.min(pick.x ?? 0, s.players[p].hp - 1);
         s.players[p].hp -= Math.max(0, x);
         const n = burn(o, v * Math.max(0, x));
-        push({ ...base, amount: n, sacrificed: x, text: 'pledge' });
+        pushRune({ ...base, amount: n, sacrificed: x, text: 'pledge' });
         break;
       }
       case 'plenty': {
@@ -588,56 +637,56 @@ export function resolveRound(s: GameState) {
           }
         }
         m.extra[best] += v;
-        push({ ...base, amount: v, face: best, text: 'plenty' });
+        pushRune({ ...base, amount: v, face: best, text: 'plenty' });
         break;
       }
       case 'skald': {
         const n = v * diceOfKind(s, p, 'hand').length;
         s.players[p].tokens += n;
-        push({ ...base, amount: n, text: 'skald' });
+        pushRune({ ...base, amount: n, text: 'skald' });
         break;
       }
       case 'watch':
         m.watch = v;
-        push({ ...base, text: 'watch' });
+        pushRune({ ...base, text: 'watch' });
         break;
       case 'wisdom':
         m.wisdom = v;
-        push({ ...base, text: 'wisdom' });
+        pushRune({ ...base, text: 'wisdom' });
         break;
       case 'might':
         mods[o].helmRemoved += v;
-        push({ ...base, amount: v, text: 'might' });
+        pushRune({ ...base, amount: v, text: 'might' });
         break;
       case 'fury':
         m.axeMult = v;
-        push({ ...base, text: 'fury' });
+        pushRune({ ...base, text: 'fury' });
         break;
       case 'grip':
         m.grip = v;
-        push({ ...base, text: 'grip' });
+        pushRune({ ...base, text: 'grip' });
         break;
       case 'hunt':
         m.arrowPerDie = v;
-        push({ ...base, text: 'hunt' });
+        pushRune({ ...base, text: 'hunt' });
         break;
       case 'unbroken':
         m.blockPerDie = v;
-        push({ ...base, text: 'unbroken' });
+        pushRune({ ...base, text: 'unbroken' });
         break;
       case 'aim':
         m.pierce = v;
-        push({ ...base, amount: v, text: 'aim' });
+        pushRune({ ...base, amount: v, text: 'aim' });
         break;
       case 'thunder': {
         const d = damage(o, v);
-        push({ ...base, amount: d, text: 'thunder' });
+        pushRune({ ...base, amount: d, text: 'thunder' });
         stopIfOver();
         break;
       }
       case 'apple': {
         const h = heal(p, v);
-        push({ ...base, amount: h, text: 'apple' });
+        pushRune({ ...base, amount: h, text: 'apple' });
         break;
       }
       case 'offering': {
@@ -645,7 +694,7 @@ export function resolveRound(s: GameState) {
         s.players[p].hp -= Math.max(0, x);
         const n = v * Math.max(0, x);
         s.players[p].tokens += n;
-        push({ ...base, amount: n, sacrificed: x, text: 'offering' });
+        pushRune({ ...base, amount: n, sacrificed: x, text: 'offering' });
         break;
       }
     }

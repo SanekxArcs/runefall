@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { POWERS, POWER_IDS } from '../engine/data';
 import { SAGA, TRIALS_AFTER } from '../engine/campaign';
-import { GameState, ResolveEvent, newGame } from '../engine/engine';
+import { GameState, ResolveEvent, gameStage, newGame } from '../engine/engine';
 import {
   ACHIEVEMENTS,
   ACH_KEY,
@@ -13,6 +13,7 @@ import {
   loadUnlocked,
   onUnlock,
   recordForfeit,
+  recordResignWin,
   roundFacts,
   watchGame,
 } from './achievements';
@@ -102,6 +103,17 @@ describe('game checks', () => {
   it('flawless, no runes, swift', () => {
     const got = ids(checkGame(game({ hp: 15, minHp: 15, cast: [], rounds: 4, level: 'hard' }), ctx(), {}));
     expect(got).toEqual(expect.arrayContaining(['flawless', 'no-runes', 'swift', 'beat-hard']));
+  });
+  it('flawless needs 13 health or more', () => {
+    expect(ids(checkGame(game({ hp: 13, minHp: 13 }), ctx(), {}))).toContain('flawless');
+    expect(ids(checkGame(game({ hp: 12, minHp: 12 }), ctx(), {}))).not.toContain('flawless');
+  });
+  it('flawless is relative to the game length; swift skips short games', () => {
+    expect(ids(checkGame(game({ hp: 18, minHp: 18, maxHp: 20 }), ctx(), {}))).toContain('flawless');
+    expect(ids(checkGame(game({ hp: 17, minHp: 17, maxHp: 20 }), ctx(), {}))).not.toContain('flawless');
+    expect(ids(checkGame(game({ hp: 8, minHp: 8, maxHp: 10 }), ctx(), {}))).toContain('flawless');
+    expect(ids(checkGame(game({ rounds: 3, maxHp: 10 }), ctx(), {}))).not.toContain('swift');
+    expect(ids(checkGame(game({ rounds: 3, maxHp: 20 }), ctx(), {}))).toContain('swift');
   });
   it('a loss unlocks nothing win-related', () => {
     const got = ids(checkGame(game({ result: 'loss', hp: 0, minHp: 0, cast: [], rounds: 3 }), ctx(), {}));
@@ -252,6 +264,16 @@ describe('watchGame', () => {
     expect(loadUnlocked()).toEqual({});
     off();
   });
+  it("the online opponent's forfeit is booked once as a win, only for a running game", () => {
+    expect(recordResignWin(newGame(['a', 'b']), 'host', 0)).toBe(false); // still drafting
+    const s = running();
+    expect(recordResignWin(s, 'host', 0)).toBe(true);
+    expect(recordResignWin(s, 'host', 0)).toBe(false);
+    const st = loadStats();
+    expect(st.online).toEqual(expect.objectContaining({ wins: 1, losses: 0 }));
+    expect(st.recent[0].result).toBe('win');
+    expect(st.recent[0].forfeit).toBeUndefined();
+  });
   it('a forfeit works without a watched game, and is ignored when nothing is at stake', () => {
     expect(recordForfeit(running(), 'campaign', 0)).toBe(true);
     expect(loadStats().campaign.losses).toBe(1);
@@ -262,6 +284,24 @@ describe('watchGame', () => {
     expect(recordForfeit({ ...running(), phase: 'over', winner: 0 }, 'host', 0)).toBe(false);
     expect(recordForfeit(running(), 'guest', 1)).toBe(true);
     expect(loadStats().online.losses).toBe(1);
+  });
+  it('no forfeit before the first roll or once the game is decided (KO still playing back)', () => {
+    expect(recordForfeit({ ...running(), phase: 'coin' }, 'campaign', 0)).toBe(false);
+    // once the coin is tossed (bot/campaign side pick) the first move is drawn: leaving is a loss
+    expect(recordForfeit({ ...running(), phase: 'coin' }, 'campaign', 0, undefined, { tossed: false })).toBe(false);
+    expect(gameStage({ ...running(), phase: 'coin' }, { tossed: true })).toBe('play');
+    expect(gameStage({ ...running(), phase: 'draft' }, { tossed: true })).toBe('setup');
+    expect(gameStage({ ...running(), phase: 'over', winner: 0 }, { tossed: true })).toBe('decided');
+    expect(recordForfeit({ ...running(), phase: 'coin' }, 'bot', 0, 'easy', { tossed: true })).toBe(true);
+    expect(loadStats().bot.easy).toEqual({ games: 1, wins: 0, losses: 1 });
+    watchGame(null, 'menu', 0);
+    const ko = { ...running(), phase: 'resolve' as const, winner: 0 as const };
+    watchGame(ko, 'bot', 0, 'normal');
+    expect(recordForfeit(ko, 'bot', 0, 'normal')).toBe(false);
+    // leaving on the KO screen records the real result, as if the game had reached 'over'
+    watchGame({ ...ko, phase: 'over' }, 'bot', 0, 'normal');
+    expect(loadStats().bot.normal).toEqual({ games: 1, wins: 1, losses: 0 });
+    expect(loadStats().campaign.games).toBe(0);
   });
   it('a finished game cannot be forfeited afterwards', () => {
     const s = running();

@@ -10,10 +10,21 @@ let reloading = false;
 /** True while the app is reloading itself (not the player leaving): a running game is not forfeited. */
 export const isAppReloading = () => reloading;
 
+/** Flags the coming page unload as the app's own doing (pagehide then records no forfeit). */
+export function markAppReload() {
+  reloading = true;
+}
+
 /** Reloads the page on the app's own initiative. */
 export function appReload() {
-  reloading = true;
+  markAppReload();
   location.reload();
+}
+
+/** Opens `url` in place of the app on its own initiative (e.g. restarting after an import). */
+export function appNavigate(url: string) {
+  markAppReload();
+  location.replace(url);
 }
 
 /** Reloads once when a lazily loaded chunk fails; returns false when it already tried recently. */

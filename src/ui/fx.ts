@@ -36,6 +36,38 @@ const OUTLINE = [
   '0 4px 10px rgba(0,0,0,.85)',
 ].join(',');
 
+/** Kept clear at the top of the screen (toolbar, exit button) and at the left/right edges. */
+const SAFE_TOP = 64;
+const SAFE_SIDE = 12;
+const SAFE_BOTTOM = 8;
+
+/**
+ * Moves a float's anchor into the safe central area: the whole word stays on screen inside the
+ * side margins, below the toolbar strip, and off the player plates (avatar, name, stats) and the
+ * bottom HUD. The text drifts up to ~1.6x its height above the anchor and starts ~0.7x below it.
+ */
+function safeSpot(x: number, y: number, w: number, h: number) {
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const half = w / 2;
+  const up = h * 1.6;
+  const down = h * 0.7;
+  let minY = SAFE_TOP + up;
+  let maxY = vh - SAFE_BOTTOM - down;
+  const left = Math.min(vw - SAFE_SIDE - half, Math.max(SAFE_SIDE + half, x));
+  for (const o of document.querySelectorAll('.plate, .hud-foot')) {
+    const r = o.getBoundingClientRect();
+    if (!r.width || !r.height) continue;
+    // only obstacles the word would overlap sideways
+    if (r.right < left - half || r.left > left + half) continue;
+    if (r.top + r.height / 2 < vh / 2) minY = Math.max(minY, r.bottom + up + 4);
+    else maxY = Math.min(maxY, r.top - down - 4);
+  }
+  // no room left (landscape phone): the middle of what remains is the least bad spot
+  const top = minY <= maxY ? Math.min(maxY, Math.max(minY, y)) : (minY + maxY) / 2;
+  return { x: left, y: top };
+}
+
 export interface FloatOpts {
   /** Total animation time in ms (default 1400). */
   duration?: number;
@@ -58,9 +90,9 @@ export function floatText(target: Element | null, text: string, cls: string, del
   el.style.letterSpacing = '0.02em';
   if (cls === 'block' || cls === 'muted') el.style.fontSize = '24px';
   getLayer().appendChild(el);
-  // keep the whole word on screen (centred text near the edge of a phone)
-  const half = el.offsetWidth / 2 + 8;
-  el.style.left = `${Math.min(window.innerWidth - half, Math.max(half, p.x))}px`;
+  const safe = safeSpot(p.x, p.y, el.offsetWidth, el.offsetHeight);
+  el.style.left = `${safe.x}px`;
+  el.style.top = `${safe.y}px`;
   const frames = opts.reduced
     ? [
         { transform: 'translate(-50%,-70%)', opacity: 0 },

@@ -4,7 +4,7 @@
 import type { BotLevel } from '../engine/bot';
 import { STORAGE_KEY as CAMPAIGN_KEY, sagaBeaten, sagaDone, sanitize } from '../engine/campaign';
 import { MAX_HP, POWER_IDS, PowerId } from '../engine/data';
-import type { GameState, ResolveEvent, Seat } from '../engine/engine';
+import { gameStage, maxHpOf, type GameState, type ResolveEvent, type Seat } from '../engine/engine';
 import { Params, tKey } from '../i18n';
 import { FinishedGame, Stats, StatMode, recordGame, totalGames, totalWins } from './stats';
 
@@ -33,6 +33,8 @@ export interface GameFacts {
   minHp: number;
   cast: PowerId[];
   stolen: number;
+  /** Full health of the game (match length variants); MAX_HP when absent. */
+  maxHp?: number;
 }
 
 export interface Ctx {
@@ -54,6 +56,14 @@ export interface AchievementDef {
 
 const win = (g: GameFacts) => g.result === 'win';
 
+/**
+ * 'flawless' (id kept for saved data): win having lost at most this much health. Relative to the
+ * game's full health, so it means the same in short and long games (13+ of 15 in a normal one).
+ */
+export const FLAWLESS_LOSS = 2;
+/** A game with less health than usual (the short variant): "fast win" achievements skip it. */
+const shortGame = (g: GameFacts) => (g.maxHp ?? MAX_HP) < MAX_HP;
+
 /** True when the saved campaign says the whole saga is done (tolerates any shape, or none). */
 export const campaignDone = (raw: unknown): boolean => sagaDone(sanitize(raw));
 
@@ -63,7 +73,7 @@ const sagaFoesBeaten = (raw: unknown): number => sagaBeaten(sanitize(raw));
 type AchSpec = Omit<AchievementDef, 'name' | 'text'>;
 
 /** Numbers some achievement texts mention. */
-const TEXT_PARAMS: Record<string, Params> = { flawless: { n: MAX_HP }, 'all-runes': { n: POWER_IDS.length } };
+const TEXT_PARAMS: Record<string, Params> = { flawless: { n: FLAWLESS_LOSS }, 'all-runes': { n: POWER_IDS.length } };
 
 /** Adds live `name` and `text` getters, so a language switch shows up without rebuilding the list. */
 const withText = (a: AchSpec): AchievementDef =>
@@ -77,9 +87,9 @@ const withText = (a: AchSpec): AchievementDef =>
 const SPECS: AchSpec[] = [
   { id: 'first-win', rune: 'ᚠ', game: win },
   { id: 'last-breath', rune: 'ᚺ', game: (g) => win(g) && g.hp === 1 },
-  { id: 'flawless', rune: 'ᛟ', game: (g) => win(g) && g.hp >= MAX_HP },
+  { id: 'flawless', rune: 'ᛟ', game: (g) => win(g) && g.hp >= (g.maxHp ?? MAX_HP) - FLAWLESS_LOSS },
   { id: 'no-runes', rune: 'ᛁ', game: (g) => win(g) && g.cast.length === 0 },
-  { id: 'swift', rune: 'ᛊ', game: (g) => win(g) && g.rounds <= 4 },
+  { id: 'swift', rune: 'ᛊ', game: (g) => win(g) && g.rounds <= 4 && !shortGame(g) },
   { id: 'phoenix', rune: 'ᚲ', game: (g) => win(g) && g.minHp <= 3 },
   { id: 'long-war', rune: 'ᛃ', game: (g) => g.mode !== 'hotseat' && g.rounds >= 10 },
   { id: 'greedy', rune: 'ᚦ', game: (g) => g.mode !== 'hotseat' && g.stolen >= 5 },
@@ -232,7 +242,7 @@ function trackerFor(state: GameState, mode: StatMode, seat: Seat, level?: BotLev
     tracker.seat !== seat ||
     (state.phase === 'draft' && state.round === 1 && (tracker.started || tracker.recorded));
   if (isNew)
-    tracker = { mode, level: mode === 'bot' ? level : undefined, seat, started: false, drafted: [], rounds: new Set(), cast: [], stolen: 0, minHp: MAX_HP, recorded: false };
+    tracker = { mode, level: mode === 'bot' ? level : undefined, seat, started: false, drafted: [], rounds: new Set(), cast: [], stolen: 0, minHp: maxHpOf(state), recorded: false };
   const t = tracker!;
   if (!t.started && state.phase !== 'draft' && state.phase !== 'lobby') {
     t.started = true;
@@ -300,6 +310,7 @@ export function watchGame(state: GameState | null, appMode: string, seat: Seat, 
       minHp: t.minHp,
       cast: t.cast,
       stolen: t.stolen,
+      maxHp: maxHpOf(state),
     };
     unlock(checkGame(facts, { stats, campaign: readCampaign() }, loadUnlocked()));
   }
@@ -309,13 +320,32 @@ export function watchGame(state: GameState | null, appMode: string, seat: Seat, 
  * The local player left a running game (bot, campaign or online): it goes into the stats as a
  * loss, once per game (the same guard as watchGame, so a game that later reaches 'over', or a
  * second call, is not counted again). Never unlocks achievements. Ignored for hotseat games and
- * for games still in the draft (nothing has been played yet) or already over (already recorded).
- * Returns true when a loss was recorded.
+ * outside gameStage 'play': before the first roll nothing is at stake, and a decided game is
+ * recorded with its real result (watchGame). Returns true when a loss was recorded.
  */
-export function recordForfeit(game: GameState | null, appMode: string, seat: Seat, botLevel?: string): boolean {
+export function recordForfeit(game: GameState | null, appMode: string, seat: Seat, botLevel?: string, opts?: { tossed?: boolean }): boolean {
+  return recordEarlyEnd(game, appMode, seat, 'loss', botLevel, opts);
+}
+
+/**
+ * Books a win when the online opponent forfeited a running game (left on purpose). Counted in
+ * the stats like any win; no achievements, since the game was not played to the end.
+ */
+export function recordResignWin(game: GameState | null, appMode: string, seat: Seat): boolean {
+  return recordEarlyEnd(game, appMode, seat, 'win');
+}
+
+function recordEarlyEnd(
+  game: GameState | null,
+  appMode: string,
+  seat: Seat,
+  result: 'win' | 'loss',
+  botLevel?: string,
+  opts?: { tossed?: boolean },
+): boolean {
   const mode = statMode(appMode);
   if (!game || !mode || mode === 'hotseat') return false;
-  if (game.phase === 'lobby' || game.phase === 'draft' || game.phase === 'over') return false;
+  if (gameStage(game, opts) !== 'play') return false;
   const level = botLevel === 'easy' || botLevel === 'normal' || botLevel === 'hard' ? botLevel : undefined;
   const t = trackerFor(game, mode, seat, level);
   if (t.recorded) return false;
@@ -327,11 +357,11 @@ export function recordForfeit(game: GameState | null, appMode: string, seat: Sea
       mode,
       level: t.level,
       opponent: game.players[o].name,
-      result: 'loss',
-      winner: game.players[o].name,
+      result,
+      winner: game.players[result === 'win' ? seat : o].name,
       rounds: game.round,
       hp: [Math.max(0, game.players[seat].hp), Math.max(0, game.players[o].hp)],
-      forfeit: true,
+      ...(result === 'loss' ? { forfeit: true as const } : {}),
     },
     drafted: t.drafted,
     cast: t.cast,

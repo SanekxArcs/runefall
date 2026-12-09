@@ -46,10 +46,17 @@ const ICE: RTCIceServer[] = [
 ];
 const PEER_OPTS = { debug: 0, config: { iceServers: ICE } };
 
+/** How many quick reactions there are (their texts live in the UI: ui/emotes). */
+export const EMOTE_COUNT = 6;
+
 export type NetMsg =
   | { k: 'hello'; name: string }
   | { k: 'state'; state: GameState }
   | { k: 'action'; action: Action }
+  /** A quick reaction (index into the reaction list). Not part of the game state. */
+  | { k: 'emote'; e: number }
+  /** The sender left a running game on purpose (a forfeit), not a lost connection. */
+  | { k: 'resign' }
   | { k: 'bye' };
 
 // ---------- relay (fallback transport) ----------
@@ -74,7 +81,10 @@ export function isNetMsg(x: unknown): x is NetMsg {
     case 'hello':
       return typeof m.name === 'string';
     case 'bye':
+    case 'resign':
       return true;
+    case 'emote':
+      return Number.isInteger(m.e) && (m.e as number) >= 0 && (m.e as number) < EMOTE_COUNT;
     case 'action': {
       const a = m.action as Record<string, unknown> | null;
       return !!a && typeof a === 'object' && typeof a.type === 'string';
@@ -220,6 +230,17 @@ export function host(h: HostHandlers, wantedCode?: string): Link {
   let relayGuest: string | null = null;
   let rel: Relay | null = null;
   let relCode = '';
+  /** The code already shown to the player (the room is open under it): it never changes after that. */
+  let shown = false;
+  /**
+   * PeerJS lost this code to someone else after the room was shown: new guests come over the relay
+   * only. A direct game already running on the old peer goes on; the peer is dropped when it ends.
+   */
+  let relayOnly = false;
+  const dropPeer = (p: Peer) => {
+    p.destroy();
+    if (peer === p) peer = undefined;
+  };
 
   const listenRelay = () => {
     // PeerJS re-emits 'open' after every reconnect to its broker: keep the relay that already
@@ -234,6 +255,7 @@ export function host(h: HostHandlers, wantedCode?: string): Link {
     if (closed) return;
     clearTimeout(peerTimer);
     listenRelay();
+    shown = true;
     h.onOpen(code);
   };
   // the PeerJS broker normally answers in a second or two; if it doesn't, a relay guest can still join
@@ -288,6 +310,8 @@ export function host(h: HostHandlers, wantedCode?: string): Link {
       });
       c.on('close', () => {
         if (conn === c) conn = null;
+        // relay-only host: the direct game that kept this peer alive is over
+        if (relayOnly && !conn) dropPeer(p);
         if (via === 'rtc' && !closed) {
           via = null;
           h.onGuestLeft();
@@ -298,6 +322,14 @@ export function host(h: HostHandlers, wantedCode?: string): Link {
       if (p !== peer || closed) return;
       if (e.type === 'unavailable-id') {
         if (wantedCode) return h.onError(describe(e.type, e.message));
+        if (shown) {
+          // the room already opened over the relay under this code (the broker was slow, or the
+          // code was lost on a reconnect) and the guest may have it: keep the code and take new
+          // guests over the relay only. A direct game in progress keeps its peer until it ends.
+          relayOnly = true;
+          if (!conn?.open) dropPeer(p);
+          return;
+        }
         // someone already uses this code: quietly pick another one
         p.destroy();
         code = makeCode();
@@ -310,7 +342,7 @@ export function host(h: HostHandlers, wantedCode?: string): Link {
       }
     });
     p.on('disconnected', () => {
-      if (p === peer && !p.destroyed && !closed) p.reconnect();
+      if (p === peer && !p.destroyed && !closed && !relayOnly) p.reconnect();
     });
   };
   loadPeer().then(
@@ -375,8 +407,9 @@ export function join(code: string, name: string, h: GuestHandlers): Link {
   let hello: ReturnType<typeof setInterval> | undefined;
   let noAnswer: ReturnType<typeof setTimeout> | undefined;
 
-  // Direct link failed or is too slow: go through the relay instead.
-  const useRelay = () => {
+  // Direct link failed or is too slow: go through the relay instead. `silent` is the error shown
+  // when the host never answers there either.
+  const useRelay = (silent = t('net.hostSilent')) => {
     if (via || done) return;
     clearTimeout(fallbackTimer);
     via = 'relay';
@@ -392,7 +425,7 @@ export function join(code: string, name: string, h: GuestHandlers): Link {
     hello = setInterval(() => !opened && !done && rel?.send({ k: 'hello', name }), 2500);
     noAnswer = setTimeout(() => {
       clearInterval(hello);
-      if (!opened && !done) h.onError(t('net.hostSilent'));
+      if (!opened && !done) h.onError(silent);
     }, 20000);
     rel = relay(code, 'guest', (m, _from, main) => {
       if (done) return;
@@ -439,15 +472,14 @@ export function join(code: string, name: string, h: GuestHandlers): Link {
       });
       // a direct link normally opens in a second or two
       clearTimeout(fallbackTimer);
-      fallbackTimer = setTimeout(useRelay, 6000);
+      fallbackTimer = setTimeout(() => useRelay(), 6000);
     });
     peer.on('error', (e) => {
       if (via === 'relay') return;
-      if (e.type === 'peer-unavailable') {
-        clearTimeout(fallbackTimer);
-        done = true;
-        h.onError(describe(e.type, e.message));
-      } else useRelay(); // broker or WebRTC trouble: the relay may still work
+      // no such peer: the host may still be there over the relay only (its code was taken on the
+      // PeerJS broker after the room opened), so ask there before saying the room does not exist
+      if (e.type === 'peer-unavailable') useRelay(describe(e.type, e.message));
+      else useRelay(); // broker or WebRTC trouble: the relay may still work
     });
   };
   loadPeer().then(
@@ -459,7 +491,7 @@ export function join(code: string, name: string, h: GuestHandlers): Link {
     () => useRelay(),
   );
   // the PeerJS broker itself may be unreachable
-  fallbackTimer = setTimeout(useRelay, 8000);
+  fallbackTimer = setTimeout(() => useRelay(), 8000);
   // ?relay in the address skips the direct attempt (handy for testing)
   if (new URLSearchParams(location.search).has('relay')) useRelay();
   return {

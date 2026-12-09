@@ -18,7 +18,7 @@ import {
 import { Campaign, foeKicker, foeRewardLine } from './ui/Campaign';
 import { FoeIntro } from './ui/FoeIntro';
 import { rewardFor } from './ui/cosmetics';
-import { Action, GameState, Seat, apply, newGame, redactFor } from './engine/engine';
+import { Action, GameState, Seat, VARIANTS, VARIANT_HP, Variant, apply, gameStage, newGame, redactFor, variantOptions } from './engine/engine';
 import { CODE_LEN, Link, NetMsg, host, join, normalizeCode } from './net/net';
 import { Coin, Draft, GameOver, Rules } from './ui/Screens';
 import { usePadHandler } from './ui/gamepad';
@@ -27,14 +27,16 @@ import { PadBar } from './ui/PadBar';
 import { QrCode, Scanner } from './ui/Qr';
 import { Settings } from './ui/Settings';
 import { getSound, isMuted, onSound, setMuted, sfx } from './ui/sound';
-import { recordForfeit, watchGame } from './ui/achievements';
+import { recordForfeit, recordResignWin, watchGame } from './ui/achievements';
 import { ErrorBoundary } from './ui/ErrorBoundary';
 import { Modal } from './ui/Modal';
+import { nav } from './ui/transitions';
 import { isAppReloading } from './reload';
 import { AchievementToasts, ImportFromLink, InstallButton, Progress } from './ui/Progress';
 import { checkCosmeticUnlocks } from './ui/cosmetics';
-import { LANGS, tIn } from './i18n';
-import { t, useLang } from './i18n/react';
+import { getShowEmotes, getVariant, revalidateLooks, setVariant as saveVariant } from './ui/prefs';
+import { EMOTE_GAP, rateGate } from './ui/emotes';
+import { t } from './i18n/react';
 import { foeName, foeText } from './i18n/game';
 
 // the 3D board pulls in three.js and the physics engine: load it only when a game starts
@@ -45,7 +47,11 @@ const Board = lazy(() => import('./ui/Board').then((m) => ({ default: m.Board })
 type Mode = 'menu' | 'local' | 'bot' | 'host' | 'guest' | 'saga' | 'intro' | 'campaign';
 
 /** Label, in-game name and hint of a bot level, in the current language. */
-const botInfo = (l: BotLevel) => ({ label: t(`bot.${l}.label`), name: t(`bot.${l}.name`), hint: t(`bot.${l}.hint`) });
+const botInfo = (l: BotLevel) => ({
+  label: t(`bot.${l}.label`),
+  name: t(`bot.${l}.name`),
+  hint: t(`bot.${l}.hint`),
+});
 const BOT_SEAT: Seat = 1;
 
 /**
@@ -79,6 +85,34 @@ const save = (k: string, v: string) => {
   }
 };
 
+/** Match length for quick games: a compact segmented control (shared by the menu cards). */
+function VariantPick({ value, onPick }: { value: Variant; onPick: (v: Variant) => void }) {
+  return (
+    <div className="variant-pick" role="radiogroup" aria-label={t('menu.variant')}>
+      {VARIANTS.map((v) => (
+        <button
+          key={v}
+          role="radio"
+          aria-checked={value === v}
+          aria-label={t('variant.aria', {
+            name: t(`variant.${v}`),
+            n: VARIANT_HP[v],
+          })}
+          className={`variant-opt ${value === v ? 'on' : ''}`}
+          onClick={() => {
+            if (v === value) return;
+            sfx.select();
+            onPick(v);
+          }}
+        >
+          <span className="variant-name">{t(`variant.${v}`)}</span>
+          <span className="variant-hp">{VARIANT_HP[v]} ♥</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function ConfirmLeave({ warning, onYes, onNo }: { warning: string; onYes: () => void; onNo: () => void }) {
   const titleId = useId();
   const stay = useRef<HTMLButtonElement>(null);
@@ -99,10 +133,10 @@ function ConfirmLeave({ warning, onYes, onNo }: { warning: string; onYes: () => 
       <h3 id={titleId}>{t('confirm.title')}</h3>
       <p className="muted">{warning}</p>
       <div className="share-btns">
-        <button className="btn primary" onClick={onYes}>
+        <button className="btn ghost leave" onClick={onYes}>
           {t('confirm.yes')}
         </button>
-        <button className="btn ghost" ref={stay} onClick={onNo}>
+        <button className="btn primary" ref={stay} onClick={onNo}>
           {t('confirm.stay')}
         </button>
       </div>
@@ -111,7 +145,6 @@ function ConfirmLeave({ warning, onYes, onNo }: { warning: string; onYes: () => 
 }
 
 export default function App() {
-  const lang = useLang();
   const [mode, setMode] = useState<Mode>('menu');
   const [game, setGame] = useState<GameState | null>(null);
   const gameRef = useRef<GameState | null>(null);
@@ -123,6 +156,12 @@ export default function App() {
   const opponentGone = useRef(false);
   /** The running game was already counted as a forfeit (e.g. on pagehide). */
   const forfeited = useRef(false);
+  /**
+   * The coin of the current game has been tossed (bot and campaign: the player picks a side, then
+   * the toss draws who starts). From then on leaving is a forfeit, as in 'play'. Cleared by every
+   * state outside the coin phase (a new game or a rematch starts at the draft) and on leaving.
+   */
+  const tossed = useRef(false);
   const [ask, setAsk] = useState<null | (() => void)>(null);
   const [code, setCode] = useState('');
   const [net, setNet] = useState('');
@@ -134,31 +173,21 @@ export default function App() {
   const [scan, setScan] = useState(false);
   const [copied, setCopied] = useState(false);
   // controller: Start opens the settings, Select the rules (and closes them again)
-  usePadHandler(
-    (b) => {
-      if (b === 'start') {
-        setRules(false);
-        setSettings((v) => !v);
-        return true;
-      }
-      if (b === 'select') {
-        setSettings(false);
-        setRules((v) => !v);
-        return true;
-      }
-      return false;
-    },
-    [],
-  );
+  usePadHandler((b) => {
+    if (b === 'start') {
+      setRules(false);
+      setSettings((v) => !v);
+      return true;
+    }
+    if (b === 'select') {
+      setSettings(false);
+      setRules((v) => !v);
+      return true;
+    }
+    return false;
+  }, []);
   const [name1, setName1] = useState(() => load('rf-name1', t('player.1')));
   const [name2, setName2] = useState(() => load('rf-name2', t('player.2')));
-  // untouched default names follow the language ("Гравець 1" <-> "Player 1")
-  useEffect(() => {
-    const swap = (key: 'player.1' | 'player.2') => (n: string) =>
-      LANGS.some((l) => l !== lang && n === tIn(l, key)) ? t(key) : n;
-    setName1(swap('player.1'));
-    setName2(swap('player.2'));
-  }, [lang]);
   const [joinCode, setJoinCode] = useState(() => normalizeCode(new URLSearchParams(location.search).get('join') ?? ''));
 
   useEffect(() => save('rf-name1', name1), [name1]);
@@ -168,8 +197,34 @@ export default function App() {
     return BOT_LEVELS.includes(v) ? v : 'normal';
   });
   useEffect(() => save('rf-bot', botLevel), [botLevel]);
+  const [variant, setVariantState] = useState<Variant>(getVariant);
+  const pickVariant = (v: Variant) => {
+    setVariantState(v);
+    saveVariant(v);
+  };
+
+  // ---------- online quick reactions ----------
+  // the opponent's latest reaction (shown by Board); at most one per EMOTE_GAP gets through
+  const [emoteIn, setEmoteIn] = useState<{ e: number; id: number } | null>(null);
+  const emoteGate = useRef(rateGate(EMOTE_GAP - 300));
+  const onEmote = (m: NetMsg) => {
+    if (m.k !== 'emote' || !getShowEmotes() || !emoteGate.current.pass(performance.now())) return;
+    setEmoteIn((cur) => ({ e: m.e, id: (cur?.id ?? 0) + 1 }));
+  };
+  /** The online opponent forfeited on purpose: say so instead of "connection lost". */
+  const resigned = useRef(false);
+  const onResign = () => {
+    if (resigned.current) return;
+    resigned.current = true;
+    opponentGone.current = true;
+    recordResignWin(gameRef.current, mode, mode === 'guest' ? 1 : 0);
+    sfx.leave();
+    setNet(t('net.oppResigned'));
+  };
+  const sendEmote = useCallback((e: number) => link.current?.send({ k: 'emote', e }), []);
 
   const commit = useCallback((n: GameState) => {
+    if (n.phase !== 'coin') tossed.current = false;
     gameRef.current = n;
     setGame(n);
     if (link.current && modeRef.current === 'host') link.current.send({ k: 'state', state: redactFor(n, 1) });
@@ -192,10 +247,13 @@ export default function App() {
   );
 
   const leave = () => {
-    // leaving a running game against someone counts as a loss (no-op outside one)
+    // a decided game keeps its real result; leaving an undecided one against someone is a loss
+    settle();
     forfeit();
     forfeited.current = false;
+    tossed.current = false;
     opponentGone.current = false;
+    resigned.current = false;
     session.current += 1;
     guestHere.current = false;
     setAsk(null);
@@ -206,18 +264,19 @@ export default function App() {
     setNet('');
     setError('');
     setCode('');
+    setEmoteIn(null);
     setMode('menu');
     history.replaceState(null, '', location.pathname);
   };
 
   const startLocal = () => {
     setMode('local');
-    commit(newGame([name1 || t('player.1'), name2 || t('player.2')]));
+    commit(newGame([name1 || t('player.1'), name2 || t('player.2')], variantOptions(variant)));
   };
 
   const startBot = () => {
     setMode('bot');
-    commit(newGame([name1 || t('player.1'), botInfo(botLevel).name]));
+    commit(newGame([name1 || t('player.1'), botInfo(botLevel).name], variantOptions(variant)));
   };
 
   // ---------- Saga (campaign) ----------
@@ -243,21 +302,27 @@ export default function App() {
     setGame(null);
     setMode('saga');
   };
-  // record each finished campaign game once (a rematch is a new game)
+  // record each finished campaign game once (a rematch is a new game). Reset only while the game
+  // is undecided: a game settled on leaving (settle) must not be booked again when it reaches 'over'.
   const sagaRecorded = useRef(false);
+  const recordSaga = (f: Foe, g: GameState) => {
+    if (sagaRecorded.current) return;
+    sagaRecorded.current = true;
+    const won = g.winner === 0;
+    setSagaResult({ won, ...recordOutcome(f, won) });
+    // a saga win may open a table or dice skin; announce it (listeners live in AchievementToasts)
+    checkCosmeticUnlocks();
+    // a saved table or dice look that was locked may be open again
+    revalidateLooks();
+  };
   useEffect(() => {
     if (mode !== 'campaign' || !foe || !game) return;
-    if (game.phase !== 'over') {
+    if (game.winner === null) {
       sagaRecorded.current = false;
       setSagaResult(null);
       return;
     }
-    if (sagaRecorded.current) return;
-    sagaRecorded.current = true;
-    const won = game.winner === 0;
-    setSagaResult({ won, ...recordOutcome(foe, won) });
-    // a saga win may open a table or dice skin; announce it (listeners live in AchievementToasts)
-    checkCosmeticUnlocks();
+    if (game.phase === 'over') recordSaga(foe, game);
   }, [mode, foe, game]);
 
   // the bot picks its runes as soon as the draft opens (again after a rematch)
@@ -287,12 +352,17 @@ export default function App() {
         if (!guestHere.current) sfx.join();
         guestHere.current = true;
         opponentGone.current = false;
+        resigned.current = false;
         const g = gameRef.current;
-        if (!g) commit(newGame([name1 || t('player.1'), guestName || t('player.2')]));
+        if (!g) commit(newGame([name1 || t('player.1'), guestName || t('player.2')], variantOptions(variant)));
         else {
           let n = g;
           try {
-            n = apply(g, { type: 'rename', by: 1, name: String(guestName).slice(0, 18) });
+            n = apply(g, {
+              type: 'rename',
+              by: 1,
+              name: String(guestName).slice(0, 18),
+            });
           } catch {
             /* keep the old name */
           }
@@ -301,7 +371,10 @@ export default function App() {
         setNet('');
       },
       onMsg: (m: NetMsg) => {
-        if (!live() || m.k !== 'action') return;
+        if (!live()) return;
+        if (m.k === 'emote') return onEmote(m);
+        if (m.k === 'resign') return onResign();
+        if (m.k !== 'action') return;
         const g = gameRef.current;
         if (!g) return;
         let n = g;
@@ -314,7 +387,7 @@ export default function App() {
         else link.current?.send({ k: 'state', state: redactFor(g, 1) });
       },
       onGuestLeft: () => {
-        if (!live()) return;
+        if (!live() || resigned.current) return;
         if (guestHere.current) sfx.leave();
         guestHere.current = false;
         opponentGone.current = true;
@@ -341,13 +414,17 @@ export default function App() {
       },
       onStatus: (s) => live() && setNet(s),
       onMsg: (m) => {
-        if (!live() || m.k !== 'state') return;
+        if (!live()) return;
+        if (m.k === 'emote') return onEmote(m);
+        if (m.k === 'resign') return onResign();
+        if (m.k !== 'state') return;
         const cur = gameRef.current;
         const s = m.state;
         // the host is clearly there: drop any stale "connection lost" note
         if (lost) sfx.join();
         lost = false;
         opponentGone.current = false;
+        resigned.current = false;
         setNet('');
         // relay messages can arrive twice or out of order: only ever step forward. A rematch
         // continues the old game's seq (engine 'rematch'), so a new game is always newer too.
@@ -356,7 +433,7 @@ export default function App() {
         setGame(s);
       },
       onClose: () => {
-        if (!live()) return;
+        if (!live() || resigned.current) return;
         if (!lost) sfx.leave();
         lost = true;
         opponentGone.current = true;
@@ -368,40 +445,75 @@ export default function App() {
 
   const seat: Seat = mode === 'guest' ? 1 : 0;
   const local = mode === 'local';
+  /** Bot and campaign games: the player picks a coin side, and the toss itself is the point of no return. */
+  const pickSide = mode === 'bot' || mode === 'campaign';
+  /** Options for engine gameStage, shared by leaveCost and the forfeit record (local and online: the coin stays 'setup'). */
+  const stageOpts = () => ({ tossed: pickSide && tossed.current });
   const canAct = useCallback((s: Seat) => (local ? true : s === seat), [local, seat]);
 
   /**
-   * What leaving the running game right now costs, as the line for the confirmation; null when
-   * it costs nothing (hotseat, no game yet, game over, online opponent already gone).
+   * What leaving the current game does: `forfeit` when it is booked as a loss, and the line for
+   * the confirmation. Null when there is nothing to confirm: no game, or it is decided (leaving
+   * then keeps the real result, see settle). One rule for every mode (engine gameStage): before
+   * the first roll nothing is at stake, so the foe, the daily slot or the trial stays as it was.
    */
-  const forfeitCost = (): string | null => {
+  const leaveCost = (): { forfeit: boolean; note: string } | null => {
     const g = gameRef.current;
-    if (!g || g.phase === 'over' || forfeited.current) return null;
-    if (mode === 'campaign') {
-      if (!foe) return null;
-      const p = loadProgress();
-      if (foe.kind === 'daily') return t('forfeit.daily');
-      const streak = foe.kind === 'trial' && foe.index === p.streak ? p.streak : 0;
-      return streak > 0 ? t('forfeit.streak', { n: streak }) : t('forfeit.loss');
+    if (!g || forfeited.current) return null;
+    const stage = gameStage(g, stageOpts());
+    if (stage === 'decided') return null;
+    const free = (note: string) => ({ forfeit: false, note });
+    if (mode === 'local') return free(t('confirm.default'));
+    if (stage === 'setup') {
+      // bot and campaign: the side is picked but the coin is not up yet
+      if (g.phase === 'coin' && pickSide) return free(mode === 'campaign' ? t('forfeit.untossedFoe') : t('forfeit.untossed'));
+      return free(mode === 'campaign' ? t('forfeit.setupFoe') : t('forfeit.setup'));
     }
-    if (mode === 'bot' || ((mode === 'host' || mode === 'guest') && !opponentGone.current)) return t('forfeit.stats');
+    // the coin is already in the air: leaving now is a loss like any running game
+    const lost = (note: string) => ({
+      forfeit: true,
+      note: g.phase === 'coin' ? `${t('forfeit.tossed')} ${note}` : note,
+    });
+    if (mode === 'campaign') {
+      if (!foe) return free(t('confirm.default'));
+      const p = loadProgress();
+      if (foe.kind === 'daily') return lost(t('forfeit.daily'));
+      const streak = foe.kind === 'trial' && foe.index === p.streak ? p.streak : 0;
+      return lost(streak > 0 ? t('forfeit.streak', { n: streak }) : t('forfeit.loss'));
+    }
+    if (mode === 'host' || mode === 'guest') return opponentGone.current ? free(t('forfeit.oppGone')) : lost(t('forfeit.stats'));
+    if (mode === 'bot') return lost(t('forfeit.stats'));
     return null;
   };
   /** Counts leaving a running game as a loss: in stats and, in the campaign, against the foe (ends a trial streak). */
   const forfeit = () => {
-    if (!forfeitCost()) return;
+    if (!leaveCost()?.forfeit) return;
     forfeited.current = true;
-    recordForfeit(gameRef.current, mode, seat, mode === 'bot' ? botLevel : undefined);
+    // tell the online opponent it was a forfeit, not a dropped connection
+    if (mode === 'host' || mode === 'guest') link.current?.send({ k: 'resign' });
+    recordForfeit(gameRef.current, mode, seat, mode === 'bot' ? botLevel : undefined, stageOpts());
     if (mode === 'campaign' && foe) recordForfeitFor(foe);
+  };
+  /**
+   * Leaving a decided game whose last round is still playing back (phase 'resolve', winner set):
+   * book the real result now, exactly as reaching 'over' would. Repeats are harmless.
+   */
+  const settle = () => {
+    const g = gameRef.current;
+    if (!g || g.winner === null || g.phase === 'over') return;
+    watchGame({ ...g, phase: 'over' }, mode, seat, botLevel);
+    if (mode === 'campaign' && foe) recordSaga(foe, g);
   };
   // closing or reloading the tab mid-game is leaving too (best effort: pagehide is the last
   // reliable moment, and localStorage writes are synchronous). An automatic reload after a
   // deploy is not the player's choice and does not count.
-  const latest = useRef({ forfeit, leave });
-  latest.current = { forfeit, leave };
+  const latest = useRef({ forfeit, settle, leave });
+  latest.current = { forfeit, settle, leave };
   useEffect(() => {
     const onHide = () => {
-      if (!isAppReloading()) latest.current.forfeit();
+      if (isAppReloading()) return;
+      latest.current.settle();
+      latest.current.forfeit();
     };
     // back from the browser's page cache after a forfeit: that game is over, return to the menu
     const onShow = (e: PageTransitionEvent) => {
@@ -447,9 +559,9 @@ export default function App() {
       )}
     </div>
   );
-  /** Runs `then` right away outside a game, otherwise after the player confirms in a modal. */
+  /** Runs `then` right away when leaving changes nothing (see leaveCost), otherwise after the player confirms. */
   const confirmLeave = (then: () => void) => {
-    if (!game || game.phase === 'over') then();
+    if (!leaveCost()) then();
     else setAsk(() => then);
   };
 
@@ -468,15 +580,10 @@ export default function App() {
         </div>
         <div className="menu-cols">
           <section className="menu-card">
-            <h3>{t('menu.local.title')}</h3>
-            <label>
-              {t('player.1')} <input value={name1} maxLength={18} onChange={(e) => setName1(e.target.value)} />
-            </label>
-            <label>
-              {t('player.2')} <input value={name2} maxLength={18} onChange={(e) => setName2(e.target.value)} />
-            </label>
-            <button className="btn primary big" onClick={startLocal}>
-              {t('menu.local.play')}
+            <h3>{t('menu.saga.title')}</h3>
+            <p className="level-hint">{t('menu.saga.hint')}</p>
+            <button className="btn primary big" onClick={nav(() => setMode('saga'))}>
+              {t('menu.saga.open')}
             </button>
           </section>
           <section className="menu-card">
@@ -501,15 +608,22 @@ export default function App() {
               ))}
             </div>
             <p className="level-hint">{botInfo(botLevel).hint}</p>
-            <button className="btn primary big" onClick={startBot}>
+            <VariantPick value={variant} onPick={pickVariant} />
+            <button className="btn primary big" onClick={nav(startBot)}>
               {t('menu.bot.play')}
             </button>
           </section>
           <section className="menu-card">
-            <h3>{t('menu.saga.title')}</h3>
-            <p className="level-hint">{t('menu.saga.hint')}</p>
-            <button className="btn primary big" onClick={() => setMode('saga')}>
-              {t('menu.saga.open')}
+            <h3>{t('menu.local.title')}</h3>
+            <label>
+              {t('player.1')} <input value={name1} maxLength={18} onChange={(e) => setName1(e.target.value)} />
+            </label>
+            <label>
+              {t('player.2')} <input value={name2} maxLength={18} onChange={(e) => setName2(e.target.value)} />
+            </label>
+            <VariantPick value={variant} onPick={pickVariant} />
+            <button className="btn primary big" onClick={nav(startLocal)}>
+              {t('menu.local.play')}
             </button>
           </section>
           <section className="menu-card">
@@ -517,7 +631,8 @@ export default function App() {
             <label>
               {t('menu.yourName')} <input value={name1} maxLength={18} onChange={(e) => setName1(e.target.value)} />
             </label>
-            <button className="btn primary" onClick={startHost}>
+            <VariantPick value={variant} onPick={pickVariant} />
+            <button className="btn primary" onClick={nav(startHost)}>
               {t('menu.net.host')}
             </button>
             <div className="or">{t('menu.or')}</div>
@@ -532,7 +647,7 @@ export default function App() {
                 onChange={(e) => setJoinCode(normalizeCode(e.target.value).slice(0, CODE_LEN))}
                 onKeyDown={(e) => e.key === 'Enter' && startJoin()}
               />
-              <button className="btn" onClick={() => startJoin()} disabled={normalizeCode(joinCode).length < CODE_LEN}>
+              <button className="btn" onClick={nav(() => startJoin())} disabled={normalizeCode(joinCode).length < CODE_LEN}>
                 {t('menu.join')}
               </button>
             </div>
@@ -551,9 +666,9 @@ export default function App() {
       </div>
     );
   } else if (mode === 'saga') {
-    body = <Campaign onFight={showIntro} onBack={leave} />;
+    body = <Campaign onFight={nav(showIntro)} onBack={nav(leave)} />;
   } else if (mode === 'intro' && foe) {
-    body = <FoeIntro key={foe.id} foe={foe} kicker={foeKicker(foe)} reward={foeRewardLine(foe)} onFight={() => startFoe(foe)} onBack={backToSaga} />;
+    body = <FoeIntro key={foe.id} foe={foe} kicker={foeKicker(foe)} reward={foeRewardLine(foe)} onFight={nav(() => startFoe(foe))} onBack={nav(backToSaga)} />;
   } else if (!game) {
     const url = `${location.origin}${location.pathname}?join=${code}`;
     body = (
@@ -579,7 +694,18 @@ export default function App() {
                       {copied ? t('lobby.copied') : t('lobby.copy')}
                     </button>
                     {'share' in navigator && (
-                      <button className="btn small" onClick={() => void navigator.share({ title: 'Runefall', text: t('lobby.shareText'), url }).catch(() => undefined)}>
+                      <button
+                        className="btn small"
+                        onClick={() =>
+                          void navigator
+                            .share({
+                              title: 'Runefall',
+                              text: t('lobby.shareText'),
+                              url,
+                            })
+                            .catch(() => undefined)
+                        }
+                      >
                         {t('lobby.send')}
                       </button>
                     )}
@@ -595,22 +721,26 @@ export default function App() {
           !error && <p className="waiting">{net || t('lobby.waitHost')}</p>
         )}
         {error && <p className="error">{error}</p>}
-        <button className="btn ghost" onClick={leave}>
+        <button className="btn ghost" onClick={nav(leave)}>
           {t('common.back')}
         </button>
       </div>
     );
   } else if (game.phase === 'draft') {
-    const draftSeat: Seat | null = local
-      ? game.players[0].draftDone
-        ? 1
-        : 0
-      : game.players[seat].draftDone
-        ? null
-        : seat;
+    const draftSeat: Seat | null = local ? (game.players[0].draftDone ? 1 : 0) : game.players[seat].draftDone ? null : seat;
     body = <Draft state={game} seat={draftSeat} local={local} onDone={(s, powers) => dispatch({ type: 'draft', by: s, powers })} />;
   } else if (game.phase === 'coin') {
-    body = <Coin key={game.seq} state={game} onDone={mode === 'guest' ? undefined : () => dispatch({ type: 'coinDone', by: 0 })} />;
+    body = (
+      <Coin
+        key={game.seq}
+        state={game}
+        pickSide={pickSide}
+        onToss={() => {
+          tossed.current = true;
+        }}
+        onDone={mode === 'guest' ? undefined : () => dispatch({ type: 'coinDone', by: 0 })}
+      />
+    );
   } else if (game.phase === 'over') {
     const rematch = () => dispatch({ type: 'rematch', by: seat });
     if (mode === 'campaign' && foe) {
@@ -687,8 +817,15 @@ export default function App() {
         const counted = !!r && foe.index === r.before.streak;
         let note: string | undefined;
         if (counted && won)
-          note = t('over.trialStreak', { n: after.streak, rec: after.streak > r.before.bestStreak ? t('over.trialNewRecord') : '' });
-        else if (counted && r.before.streak > 0) note = t('over.trialBroken', { n: r.before.streak, best: after.bestStreak });
+          note = t('over.trialStreak', {
+            n: after.streak,
+            rec: after.streak > r.before.bestStreak ? t('over.trialNewRecord') : '',
+          });
+        else if (counted && r.before.streak > 0)
+          note = t('over.trialBroken', {
+            n: r.before.streak,
+            best: after.bestStreak,
+          });
         else if (counted) note = t('over.trialRecord', { best: after.bestStreak });
         body = (
           <GameOver
@@ -705,8 +842,7 @@ export default function App() {
           />
         );
       }
-    } else
-      body = <GameOver state={game} bottom={seat} local={local} onRematch={rematch} onMenu={leave} />;
+    } else body = <GameOver state={game} bottom={seat} local={local} onRematch={rematch} onMenu={leave} />;
   } else {
     body = (
       <Board
@@ -716,13 +852,8 @@ export default function App() {
         dispatch={dispatch}
         local={local}
         netNote={net || error}
-        bot={
-          mode === 'bot'
-            ? { seat: BOT_SEAT, profile: BOT_PROFILES[botLevel] }
-            : mode === 'campaign' && foe
-              ? { seat: BOT_SEAT, profile: foe.profile }
-              : undefined
-        }
+        emotes={mode === 'host' || mode === 'guest' ? { send: sendEmote, incoming: emoteIn } : undefined}
+        bot={mode === 'bot' ? { seat: BOT_SEAT, profile: BOT_PROFILES[botLevel] } : mode === 'campaign' && foe ? { seat: BOT_SEAT, profile: foe.profile } : undefined}
       />
     );
   }
@@ -736,13 +867,14 @@ export default function App() {
           <Suspense fallback={<p className="waiting">{t('common.loading')}</p>}>{body}</Suspense>
         </ErrorBoundary>
         {toolbar}
-        {rules && <Rules onClose={() => setRules(false)} />}
-        {progress && <Progress onClose={() => setProgress(false)} />}
-        <AchievementToasts />
+        {rules && <Rules onClose={nav(() => setRules(false))} />}
+        {progress && <Progress onClose={nav(() => setProgress(false))} />}
+        {/* notices wait while a round plays back, so they never give its outcome away */}
+        <AchievementToasts hold={phase === 'resolve'} />
         <ImportFromLink />
         {settings && (
           <Settings
-            onClose={() => setSettings(false)}
+            onClose={nav(() => setSettings(false))}
             onLeave={
               mode === 'menu'
                 ? undefined
@@ -756,7 +888,7 @@ export default function App() {
         )}
         {ask && (
           <ConfirmLeave
-            warning={forfeitCost() ?? t('confirm.default')}
+            warning={leaveCost()?.note ?? t('confirm.default')}
             onYes={() => {
               const f = ask;
               setAsk(null);

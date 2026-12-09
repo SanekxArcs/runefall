@@ -22,7 +22,6 @@ import {
   freshProgress,
   loadDaily,
   loadProgress,
-  recordAndSave,
   recordDaily,
   recordForfeitFor,
   recordOutcome,
@@ -192,7 +191,7 @@ describe('campaign', () => {
     expect(loadProgress().streak).toBe(0);
     // a saga forfeit changes nothing but is harmless
     expect(recordForfeitFor(SAGA[0]).after.unlocked).toBe(0);
-    expect(recordAndSave(SAGA[0], true).unlocked).toBe(1);
+    expect(recordOutcome(SAGA[0], true).after.unlocked).toBe(1);
     expect(mem.has(STORAGE_KEY)).toBe(true);
     resetCampaignProgress();
     expect(mem.has(STORAGE_KEY)).toBe(false);
@@ -334,5 +333,20 @@ describe('daily challenge', () => {
     const stale = recordOutcome(dailyFoe(day, 0), true, tomorrow.date);
     expect(stale.daily?.after).toBe(stale.daily?.before);
     expect(loadDaily(tomorrow.date).streak).toBe(2);
+  });
+
+  it('a clock set back neither rewinds the streak nor overwrites a newer day', () => {
+    // the last win is on a later day than the fight being recorded
+    const ahead = { ...freshDaily('2026-12-09'), streak: 3, bestStreak: 3, lastWin: '2026-12-10' };
+    const p = recordDaily(ahead, dailyFoe('2026-12-09', 0), true);
+    expect(p.results).toEqual([true]);
+    expect(p.streak).toBe(3);
+    expect(p.lastWin).toBe('2026-12-10');
+    // the saved record is from tomorrow by the (wrong) clock: nothing is written
+    const saved = { ...freshDaily('2026-12-10'), results: [true], streak: 3, bestStreak: 3, lastWin: '2026-12-10' };
+    saveDaily(saved);
+    const r = recordOutcome(dailyFoe('2026-12-09', 0), false, '2026-12-09');
+    expect(r.daily?.after).toBe(r.daily?.before);
+    expect(JSON.parse(mem.get(DAILY_KEY)!)).toEqual(saved);
   });
 });

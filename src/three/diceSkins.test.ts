@@ -25,5 +25,17 @@ describe('dice skins', () => {
     it(`${id}: gilded border stands out from the face`, () => {
       expect(contrast(s.gild[1], s.base[1])).toBeGreaterThanOrEqual(1.4);
     });
+    it(`${id}: gilded border is outlined clearly`, () => {
+      // the outline must cut the band out of the gold itself...
+      for (const g of s.gild.slice(0, 3)) expect(contrast(s.gildEdge, g)).toBeGreaterThanOrEqual(3);
+      expect(contrast(s.gildEdge, s.gild[3])).toBeGreaterThanOrEqual(1.8);
+      // ...and the band (or its outline) must separate from every part of the face gradient
+      for (const b of s.base) expect(Math.max(contrast(s.gildEdge, b), contrast(s.gild[1], b))).toBeGreaterThanOrEqual(2.5);
+    });
   }
+  it('amber: the rim is bright gold, lighter than the amber body everywhere', () => {
+    const a = DICE_SKINS.amber;
+    for (const g of a.gild) expect(lum(g)).toBeGreaterThan(lum(a.base[1]));
+    expect(contrast(a.gild[1], a.base[1])).toBeGreaterThanOrEqual(1.8);
+  });
 });

@@ -346,13 +346,7 @@
   width: min(440px, 100%);
   align-items: stretch;
   gap: 12px;
-  animation: intro-in 0.35s ease-out;
-}
-@keyframes intro-in {
-  from {
-    opacity: 0;
-    transform: translateY(14px) scale(0.98);
-  }
+  /* enters with its screen, or morphs in from the tapped card (view transition, styles.css) */
 }
 .intro-kicker {
   text-align: center;
@@ -435,11 +429,6 @@
   flex-direction: column;
   gap: 8px;
 }
-@media (prefers-reduced-motion: reduce) {
-  .menu-card.intro-card {
-    animation: none;
-  }
-}
 @media (max-width: 720px) {
   .menu-card.daily-card {
     width: 100%;
@@ -461,4 +450,135 @@
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
+}
+
+/* ---------- mobile pass: no overflow, names wrap, compact daily and intro ---------- */
+/* the detail card is a .menu-card (fixed 340px): let it follow its column instead */
+.menu-card.saga-detail {
+  width: auto;
+  min-width: 0;
+}
+.saga-path {
+  width: auto;
+  flex: 0 1 400px;
+  min-width: 0;
+}
+/* long names and rewards wrap to two lines instead of "Рагна Дубовий …" */
+.saga-who b,
+.saga-who .saga-prize {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+}
+.saga-detail h3 {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 720px) {
+  .saga-path {
+    flex: none;
+    width: 100%;
+  }
+}
+@media (max-width: 720px), (max-height: 500px) {
+  /* daily card: the three foes as one row of small tiles, details only on the next one */
+  .menu-card.daily-card {
+    gap: 8px;
+    padding: 12px;
+  }
+  .daily-top h3 {
+    font-size: 19px;
+  }
+  .daily-top {
+    row-gap: 0;
+  }
+  .daily-streak {
+    font-size: 14px;
+  }
+  .daily-foes {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .daily-foe {
+    flex-direction: column;
+    justify-content: flex-start;
+    gap: 4px;
+    min-height: 0;
+    padding: 6px 2px;
+    text-align: center;
+  }
+  .daily-foe .saga-num {
+    width: 26px;
+    height: 26px;
+    font-size: 13px;
+  }
+  .daily-foe .saga-who {
+    align-items: center;
+  }
+  .daily-foe .saga-who b {
+    font-size: 12px;
+    line-height: 1.2;
+    -webkit-line-clamp: 3;
+    overflow-wrap: break-word;
+    hyphens: auto;
+  }
+  .daily-foe .saga-who small,
+  .daily-foe .saga-runes {
+    display: none;
+  }
+}
+/* foe intro on short screens (phones in landscape): two columns, runes in a row */
+@media (max-height: 500px) {
+  .screen.foe-intro {
+    justify-content: flex-start;
+    padding-top: calc(60px + env(safe-area-inset-top));
+  }
+  .menu-card.intro-card {
+    width: min(720px, 100%);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-auto-flow: row dense;
+    align-content: start;
+    column-gap: 18px;
+    row-gap: 6px;
+    padding: 14px 18px;
+  }
+  .intro-card > * {
+    grid-column: 1;
+  }
+  .intro-card > .intro-runes,
+  .intro-card > .intro-hp,
+  .intro-card > .intro-note,
+  .intro-card > .intro-reward,
+  .intro-card > .intro-btns {
+    grid-column: 2;
+  }
+  .intro-card > .intro-runes {
+    grid-row: 1 / span 2;
+  }
+  .intro-name {
+    font-size: 24px;
+  }
+  .intro-taunt {
+    margin: 0;
+    padding: 6px 10px;
+    font-size: 14px;
+    line-height: 1.35;
+  }
+  .intro-runes .saga-rune.big {
+    width: 36px;
+    height: 36px;
+    font-size: 21px;
+  }
+  .intro-runes li {
+    font-size: 12px;
+  }
+  .intro-btns {
+    flex-direction: row;
+  }
+  .intro-btns .btn.primary {
+    flex: 1;
+  }
 }

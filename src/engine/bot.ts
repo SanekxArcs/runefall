@@ -327,6 +327,8 @@ function playRound(s: GameState, seat: Seat, mine: number[], theirs: number[], p
 // ---------- Runes ----------
 
 const SACRIFICES = [1, 2, 3, 4, 5, 6];
+/** Runes whose worth depends on the opponent's call: they cut it, punish it or starve it of tokens. */
+const REACTIVE: PowerId[] = ['thief', 'vengeance', 'doom', 'bloodpledge'];
 
 /** Every pick a player could make this round (null = skip), limited to what they could afford. */
 function options(s: GameState, seat: Seat): (Pick | null)[] {
@@ -356,7 +358,13 @@ function score(r: GameState, seat: Seat): number {
   const me = r.players[seat];
   const them = r.players[o];
   const hpW = (hp: number) => (hp <= 5 ? 1.5 : 1);
-  return me.hp * hpW(me.hp) - them.hp * hpW(them.hp) + (me.tokens - them.tokens) * 0.3;
+  return me.hp * hpW(me.hp) - them.hp * hpW(them.hp) + (tokenWorth(me) - tokenWorth(them)) * 0.3;
+}
+
+/** Tokens count in full up to the dearest rune level the player could buy, little beyond that. */
+function tokenWorth(p: { tokens: number; powers: PowerId[] }): number {
+  const cap = Math.max(0, ...p.powers.map((id) => POWERS[id].costs[2]));
+  return Math.min(p.tokens, cap) + Math.max(0, p.tokens - cap) * 0.2;
 }
 
 interface Sim {
@@ -388,7 +396,8 @@ export function botPick(s: GameState, seat: Seat, who: BotLevel | BotProfile, rn
   if (prof.skipChance > 0 && rng() < prof.skipChance) return null;
   const mine = options(s, seat);
   // what the opponent might do: only their runes and tokens are known, not their pick
-  const theirs = prof.lookOpponent ? options(s, other(seat)) : [null];
+  const theirOptions = options(s, other(seat));
+  const theirs = prof.lookOpponent ? theirOptions : [null];
   const powers = s.players[seat].powers;
   let best: Pick | null = null;
   let bestV = -Infinity;
@@ -398,6 +407,12 @@ export function botPick(s: GameState, seat: Seat, who: BotLevel | BotProfile, rn
     if (m && alone.failed) continue;
     const sims = theirs.map((t) => (t === null ? alone : simulate(s, seat, m, t)));
     const vals = sims.map((x) => x.v);
+    if (!prof.lookOpponent && m && REACTIVE.includes(m.power)) {
+      // a rune that answers the opponent's rune is worth what it changes against their likely
+      // calls, even for a bot that otherwise ignores the opponent (or it would never be worth a token)
+      const gain = theirOptions.reduce((a, t) => a + simulate(s, seat, m, t).v - simulate(s, seat, null, t).v, 0);
+      vals[0] = simulate(s, seat, null, null).v + gain / theirOptions.length;
+    }
     const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
     const worst = Math.min(...vals);
     let v = prof.lookOpponent ? avg * 0.6 + worst * 0.4 : avg;

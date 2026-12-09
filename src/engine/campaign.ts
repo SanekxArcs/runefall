@@ -52,21 +52,22 @@ interface SagaDef {
   foeHp: number;
 }
 
-// Order and strengths come from simulation (a normal-preset bot playing the player's side):
-// the chance to win falls from ~95% against the first foe to ~30% against the last.
+// Order and strengths come from simulation (a bot preset playing the player's side): for the
+// normal preset the chance to win falls from ~98% against the first foe to ~33% against the last;
+// for the easy preset (a beginner) it is ~90%, ~65% at the 4th foe, ~47% at the 6th.
 // Strength alone is not the difficulty: the runes matter as much, hence the uneven numbers.
 const SAGA_DEFS: SagaDef[] = [
   { id: 'gunnvald', strength: 0, foeHp: 10, runes: ['aim', 'apple', 'plenty'] },
-  { id: 'solvi', strength: 0.2, foeHp: 11, runes: ['wisdom', 'watch', 'apple'] },
+  { id: 'solvi', strength: 0.1, foeHp: 10, runes: ['wisdom', 'watch', 'apple'] },
   { id: 'eyolf', strength: 0.35, foeHp: 12, runes: ['fury', 'grip', 'might'] },
-  { id: 'ragna', strength: 0.5, foeHp: 13, runes: ['unbroken', 'watch', 'thunder'] },
-  { id: 'viglaf', strength: 0.55, foeHp: 15, runes: ['trick', 'thief', 'doom'] },
-  { id: 'hallvard', strength: 0.4, foeHp: 14, runes: ['skald', 'wisdom', 'thunder'] },
+  { id: 'ragna', strength: 0.2, foeHp: 13, runes: ['unbroken', 'watch', 'thunder'] },
+  { id: 'viglaf', strength: 0.7, foeHp: 14, runes: ['trick', 'thief', 'doom'] },
+  { id: 'hallvard', strength: 0.25, foeHp: 13, runes: ['skald', 'wisdom', 'thunder'] },
   { id: 'ingvild', strength: 0.45, foeHp: 15, runes: ['hunt', 'aim', 'apple'] },
   { id: 'groa', strength: 1.2, foeHp: 15, runes: ['doom', 'trick', 'wisdom'] },
   { id: 'ulfrik', strength: 1.2, foeHp: 15, runes: ['fury', 'hunt', 'thief'] },
-  { id: 'sveinn', strength: 0.6, foeHp: 15, runes: ['offering', 'bloodpledge', 'thunder'] },
-  { id: 'harek', strength: 1.25, foeHp: 15, runes: ['might', 'fury', 'apple'] },
+  { id: 'sveinn', strength: 0.7, foeHp: 14, runes: ['offering', 'bloodpledge', 'thunder'] },
+  { id: 'harek', strength: 1.45, foeHp: 15, runes: ['might', 'fury', 'apple'] },
   { id: 'sigrun', strength: 1.6, foeHp: 15, runes: ['thunder', 'plenty', 'watch'] },
   { id: 'hrimgar', strength: 1.5, foeHp: 15, runes: ['thunder', 'fury', 'thief'] },
 ];
@@ -300,7 +301,8 @@ export function recordDaily(p: DailyProgress, foe: Foe, won: boolean): DailyProg
   if (foe.kind !== 'daily' || !foe.day || p.date !== foe.day) return p;
   if (foe.index !== p.results.length || p.results.length >= DAILY_FIGHTS) return p;
   const n: DailyProgress = { ...p, results: [...p.results, won] };
-  if (won && n.lastWin !== foe.day) {
+  // only a day after the last daily win extends the streak (a clock set back must not rewind it)
+  if (won && foe.day > n.lastWin) {
     n.streak = n.lastWin && n.lastWin === shiftDateKey(foe.day, -1) ? n.streak + 1 : 1;
     n.lastWin = foe.day;
     n.bestStreak = Math.max(n.bestStreak, n.streak);
@@ -462,14 +464,17 @@ export function recordOutcome(foe: Foe, won: boolean, today: string = dateKey())
   const after = recordResult(before, foe, won);
   saveProgress(after);
   if (foe.kind !== 'daily') return { before, after };
+  // the saved daily record is from a later day than the clock says (clock set back): leave it be
+  const saved = storedDailyDate();
+  if (saved && saved > today) {
+    const kept = loadDaily(saved);
+    return { before, after, daily: { before: kept, after: kept } };
+  }
   const stored = loadDaily(dailyBookDay(foe, today));
   const dAfter = recordDaily(stored, foe, won);
   if (dAfter !== stored) saveDaily(dAfter);
   return { before, after, daily: { before: stored, after: dAfter } };
 }
-
-/** Load, record and save in one go. Returns the new progress. */
-export const recordAndSave = (foe: Foe, won: boolean): CampaignProgress => recordOutcome(foe, won).after;
 
 /**
  * The player walked away from a running fight with `foe`: it counts as a loss (a trial streak

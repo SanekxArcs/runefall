@@ -1,15 +1,18 @@
 import { ReactNode, useEffect, useMemo, useRef, useState } from 'react';
-import { FaceKind, MAX_HP, POWERS, PowerId, ROLLS_PER_ROUND } from '../engine/data';
+import { FaceKind, POWERS, PowerId, ROLLS_PER_ROUND } from '../engine/data';
 import { BotProfile, botKeep, botPick } from '../engine/bot';
-import { Action, Die, GameState, Pick, ResolveEvent, Seat, face, other } from '../engine/engine';
-import { Focus, Insets, Mark, Scene3D, SyncInfo, sceneLandMs } from '../three/Scene3D';
+import { Action, Die, GameState, Pick, ResolveEvent, Seat, face, maxHpOf, other } from '../engine/engine';
+import { Focus, Insets, Mark, Scene3D, SyncInfo, sceneEndMs, sceneLandMs } from '../three/Scene3D';
 import { simulateRoll } from '../three/physics';
 import { Hint, PadBtn, usePad, usePadHandler, usePadHints } from './gamepad';
-import { FaceGlyph, Icon, TokenGlyph } from './icons';
+import { FaceGlyph, Icon, SpeechIcon, TokenGlyph } from './icons';
 import { Modal, isModalOpen } from './Modal';
 import { FavorCard } from './parts';
-import { getBattleSpeed, nextSpeed, onBattleSpeed, setBattleSpeed } from './prefs';
+import { getBattleSpeed, getShowTally, nextSpeed, onBattleSpeed, onShowTally, setBattleSpeed } from './prefs';
 import { duckMusic, sfx } from './sound';
+import { haptic } from './haptics';
+import { Morph, useFlip } from './transitions';
+import { EMOTES, EMOTE_GAP, EMOTE_SHOW, emoteText } from './emotes';
 import { fmtDec, tn } from '../i18n';
 import { t, tx } from '../i18n/react';
 import { faceName, powerName } from '../i18n/game';
@@ -24,12 +27,21 @@ interface Props {
   netNote?: string;
   /** Seat played by the computer, if any. */
   bot?: { seat: Seat; profile: BotProfile };
+  /** Online quick reactions: send one, and the opponent's latest (a new `id` shows it again). */
+  emotes?: { send: (e: number) => void; incoming: { e: number; id: number } | null };
 }
 
 const STAGGER = 280;
 const EXTRA_STAGGER = 110;
 /** When the event's numbers should land on the board, and when the next event starts (at 1x). */
 function timing(e: ResolveEvent): { land: number; total: number } {
+  const base = baseTiming(e);
+  // long volleys (gold/steal with many dice) must finish before the next beat starts
+  const end = sceneEndMs(e);
+  return end === null ? base : { land: base.land, total: Math.max(base.total, end + 300) };
+}
+
+function baseTiming(e: ResolveEvent): { land: number; total: number } {
   // numbers land together with the scene's projectile when it has one
   const scene = sceneLandMs(e);
   if (scene !== null && e.t !== 'gold') return { land: scene, total: scene + 650 };
@@ -70,6 +82,11 @@ function toBeats(events: ResolveEvent[]): Beat[] {
     } else out.push({ events: [e], last: i });
   });
   return out;
+}
+/** An online quick reaction on show over a plate. */
+interface Bubble {
+  e: number;
+  id: number;
 }
 /** However fast the battle plays, each caption stays up at least this long (ms). */
 const MIN_BEAT = 650;
@@ -342,8 +359,9 @@ function Tally({ state, seats, names }: { state: GameState; seats: Seat[]; names
   );
 }
 
-export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: Props) {
+export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, emotes }: Props) {
   const names: [string, string] = [state.players[0].name, state.players[1].name];
+  const maxHp = maxHpOf(state);
   const hostEl = useRef<HTMLDivElement>(null);
   const scene = useRef<Scene3D | null>(null);
 
@@ -352,6 +370,9 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
   const [battleSpeed, setBS] = useState(getBattleSpeed());
   useEffect(() => onBattleSpeed(setBS), []);
   const speed = bot ? battleSpeed : Math.min(battleSpeed, 2);
+  // the dice tally / forecast panel is opt-in (Settings)
+  const [showTally, setShowTallyState] = useState(getShowTally());
+  useEffect(() => onShowTally(setShowTallyState), []);
   useEffect(() => {
     scene.current?.setSpeed(speed);
   }, [speed]);
@@ -456,6 +477,20 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
   };
   const tokens = (s: Seat) => (shown ? shown.tokens[s] : state.players[s].tokens);
 
+  // a short buzz each time the player at this screen loses health during the battle (both in hotseat)
+  const hp0 = hp(0);
+  const hp1 = hp(1);
+  const lastHp = useRef<[number, number]>([hp0, hp1]);
+  useEffect(() => {
+    const prev = lastHp.current;
+    lastHp.current = [hp0, hp1];
+    if (!playing) return;
+    const me: Seat | null = bot ? other(bot.seat) : local ? null : bottom;
+    const seats: Seat[] = me === null ? [0, 1] : [me];
+    if (seats.some((x) => [hp0, hp1][x] < prev[x])) haptic.hit();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hp0, hp1]);
+
   const banEvent = state.events.findIndex((e) => e.t === 'power' && e.power === 'trick' && e.ok);
   const banAt = banEvent < 0 ? -1 : beats.findIndex((b) => b.last >= banEvent);
   const isBanned = (s: Seat, i: number) => {
@@ -488,6 +523,9 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
     stingRound.current = state.round;
     if (human === null || state.winner === human) sfx.win();
     else sfx.lose();
+    if (human === null || state.winner === 'draw') haptic.ko();
+    else if (state.winner === human) haptic.win();
+    else haptic.lose();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [decided, state.round]);
 
@@ -568,13 +606,31 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
 
   const doRoll = () => {
     if (rollBusy) return;
+    if (human === null || state.turn === human) haptic.roll();
     const free = turnP.dice.map((d, i) => (d.kept ? -1 : i)).filter((i) => i >= 0);
     const out = simulateRoll(state.turn, free);
     dispatch({ type: 'roll', by: state.turn, result: { faces: out.faces, poses: out.poses }, anim: out.anim });
   };
+  /**
+   * What the end-of-throw button does, in words. It never rolls on the spot: the picked dice stay
+   * for the round and the rest go back in the bowl for your next throw (after the opponent's).
+   */
+  const endLabel = (dice: Die[]): { main: string; sub?: string } => {
+    if (lastRoll) return { main: t('common.done') };
+    const free = dice.filter((d) => !d.kept).length;
+    const keep = dice.filter((d) => !d.kept && d.selected).length;
+    if (!keep) return { main: t('hint.rerollAll') };
+    if (keep === free) return { main: tn('dock.keepAllN', keep) };
+    return { main: tn('dock.keepN', keep), sub: t('dock.rerollRest') };
+  };
+  const endText = (dice: Die[]) => {
+    const l = endLabel(dice);
+    return l.sub ? `${l.main} · ${l.sub}` : l.main;
+  };
   const doEnd = () => {
     if (rollBusy) return;
     sfx.clack();
+    if (human === null || state.turn === human) haptic.tap();
     dispatch({ type: 'endTurn', by: state.turn });
   };
   /** Keep or return one die (always with an explicit `on`, so repeats are harmless). */
@@ -645,7 +701,10 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
   useEffect(() => {
     const sc = new Scene3D(hostEl.current!, {
       isDieClickable: (s, i) => latest.current.clickable(s, i),
-      onDieClick: (s, i) => latest.current.toggleDie(s, i),
+      onDieClick: (s, i) => {
+        haptic.tap();
+        latest.current.toggleDie(s, i);
+      },
       onTabletClick: (s, id) => {
         sfx.page();
         latest.current.setViewCard({ seat: s, id });
@@ -676,6 +735,26 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
   useEffect(() => {
     scene.current?.setView(view);
   }, [view]);
+
+  // Player camera: drag to look around on your own turn (rolling or picking a rune), tap
+  // close-ups whenever the battle isn't playing. Any change of turn, phase or round eases back.
+  const lookOn = !playing && ((state.phase === 'roll' && myTurn) || (state.phase === 'favor' && pickerSeat !== null));
+  const closeOn = !playing && state.phase !== 'over';
+  useEffect(() => {
+    scene.current?.setLookEnabled(lookOn);
+    scene.current?.setCloseupEnabled(closeOn);
+  }, [lookOn, closeOn]);
+  const camKey = `${state.phase}|${state.turn}|${state.round}|${playing}|${pickerSeat}|${state.winner}`;
+  useEffect(() => {
+    scene.current?.resetCamera();
+  }, [camKey]);
+  /** Tap a plate: your own shows your stones (or tokens, on the counter), the opponent's their side. */
+  const plateTap = (e: { target: EventTarget }, pos: 'top' | 'bottom') => {
+    const el = e.target as HTMLElement;
+    if (el.closest('button')) return;
+    if (pos === 'top') scene.current?.toggleCloseup('foe');
+    else scene.current?.toggleCloseup(el.closest('.st.tk') ? 'tokens' : 'hp');
+  };
 
   // Camera framing: zoom in on the bowl while someone is rolling, on the kept dice while a rune
   // is being chosen and during the battle, and show the whole table otherwise. The HUD panels
@@ -877,7 +956,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
       hints = [
         [['left', 'right'], t('hint.die')],
         ['a', turnP.dice[cur ?? -1]?.selected ? t('hint.return') : t('hint.keep')],
-        ['y', turnP.dice.some((d) => !d.kept && d.selected) ? t('hint.keepReroll') : t('hint.rerollAll')],
+        ['y', endText(turnP.dice)],
       ];
   } else if (state.phase === 'favor' && pickerSeat !== null) {
     hints = pickerOpen
@@ -896,6 +975,37 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
     ];
   usePadHints(hints);
 
+  // ---------- Online quick reactions ----------
+  // A speech bubble over the sender's plate for a moment; sending is allowed once per EMOTE_GAP.
+  const [bubbles, setBubbles] = useState<[Bubble | null, Bubble | null]>([null, null]);
+  const bubbleId = useRef(0);
+  const showBubble = (seat: Seat, e: number) => {
+    const b = { e, id: ++bubbleId.current };
+    setBubbles((cur) => (seat === 0 ? [b, cur[1]] : [cur[0], b]));
+    sfx.emote();
+    setTimeout(() => setBubbles((cur) => (cur[seat]?.id === b.id ? (seat === 0 ? [null, cur[1]] : [cur[0], null]) : cur)), EMOTE_SHOW);
+  };
+  const incomingId = emotes?.incoming?.id;
+  // one that came in before this board mounted (e.g. during the draft) is not shown late
+  const seenEmote = useRef(incomingId);
+  useEffect(() => {
+    const m = emotes?.incoming;
+    if (!m || m.id === seenEmote.current) return;
+    seenEmote.current = m.id;
+    showBubble(other(bottom), m.e);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [incomingId]);
+  const [emoteMenu, setEmoteMenu] = useState(false);
+  const [emoteCool, setEmoteCool] = useState(false);
+  const sendEmote = (e: number) => {
+    if (!emotes || emoteCool) return;
+    setEmoteMenu(false);
+    setEmoteCool(true);
+    setTimeout(() => setEmoteCool(false), EMOTE_GAP);
+    showBubble(bottom, e);
+    emotes.send(e);
+  };
+
   // ---------- HUD ----------
   const renderPlate = (s: Seat, pos: 'top' | 'bottom') => {
     const p = state.players[s];
@@ -907,8 +1017,15 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
     const pk = revealed ? p.pick : null;
     const h = hp(s);
     const mine = !local && s === bottom;
+    const bubble = emotes ? bubbles[s] : null;
     return (
-      <div className={`plate ${pos} ${active ? 'active' : ''} ${h <= 5 ? 'low' : ''}`}>
+      <div className={`plate ${pos} ${active ? 'active' : ''} ${h <= 5 ? 'low' : ''}`} onClick={(e) => plateTap(e, pos)}>
+        {bubble && (
+          <div key={bubble.id} className={`emote-bubble ${pos}`} role="status">
+            <span className="sr-only">{t('emote.from', { name: p.name, text: '' })}</span>
+            {emoteText(bubble.e)}
+          </div>
+        )}
         <div className="plate-sigil" aria-hidden>
           {/* default names all start with the same letter, so those show the seat number */}
           {/\d$/.test(p.name.trim()) || !p.name.trim() ? s + 1 : p.name.trim().charAt(0).toUpperCase()}
@@ -923,8 +1040,8 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
               </span>
             )}
           </div>
-          <div className="plate-hp" title={t('plate.hpTitle', { h, max: MAX_HP })}>
-            <i style={{ width: `${(Math.max(0, h) / MAX_HP) * 100}%` }} />
+          <div className="plate-hp" title={t('plate.hpTitle', { h, max: maxHp })}>
+            <i style={{ width: `${(Math.max(0, Math.min(h, maxHp)) / maxHp) * 100}%` }} />
           </div>
           <div className="plate-stats">
             <span className="st hp" title={t('plate.hp')}>
@@ -1017,6 +1134,9 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
     </button>
   );
 
+  // dock items glide to their new spot when the panel changes shape (a hint comes or goes, the title wraps)
+  useFlip(dockEl);
+
   const renderDock = () => {
     if (state.phase === 'roll') {
       const n = turnP.name;
@@ -1026,38 +1146,67 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
       return (
         <>
           <div className="phase-tag">
-            {t('dock.round', { r: state.round })}
-            <span className="roll-steps" aria-label={t('dock.rollAria', { n: roll, max: ROLLS_PER_ROUND })}>
-              {Array.from({ length: ROLLS_PER_ROUND }, (_, k) => (
-                <i key={k} className={`${k < turnP.rolls ? 'done' : ''} ${k === roll - 1 ? 'now' : ''}`} />
-              ))}
-            </span>
-            {t('dock.rollN', { n: roll, max: ROLLS_PER_ROUND })}
+            <Morph k="roll">
+              {t('dock.round', { r: state.round })}
+              <span className="roll-steps" aria-label={t('dock.rollAria', { n: roll, max: ROLLS_PER_ROUND })}>
+                {Array.from({ length: ROLLS_PER_ROUND }, (_, k) => (
+                  <i key={k} className={`${k < turnP.rolls ? 'done' : ''} ${k === roll - 1 ? 'now' : ''}`} />
+                ))}
+              </span>
+              {t('dock.rollN', { n: roll, max: ROLLS_PER_ROUND })}
+            </Morph>
           </div>
           {myTurn ? (
             !turnP.hasRolled ? (
               <>
-                <div className="dock-title">{local ? t('banner.turn', { name: n }) : t('dock.yourTurn')}</div>
+                {(() => {
+                  const title = local ? t('banner.turn', { name: n }) : t('dock.yourTurn');
+                  return (
+                    <div className="dock-title">
+                      <Morph k={title}>{title}</Morph>
+                    </div>
+                  );
+                })()}
                 <button className="btn primary big go" onClick={doRoll} disabled={rollBusy}>
-                  <Icon name="dice" className="btn-ico" /> {t('hint.roll')}
+                  <Icon name="dice" className="btn-ico" />
+                  <Morph k={t('hint.roll')}>{t('hint.roll')}</Morph>
                 </button>
                 {keyHint(t('key.space'), t('key.roll'))}
               </>
             ) : (
               <>
-                <div className="dock-title">
-                  {rollBusy
+                {(() => {
+                  const title = rollBusy
                     ? t('dock.rolling')
                     : lastRoll
                       ? t('dock.lastRoll')
                       : keep
                         ? t('dock.keeping', { k: keep, r: free - keep })
-                        : t('dock.choose')}
-                </div>
-                <button className="btn primary big go" onClick={doEnd} disabled={rollBusy}>
-                  {!lastRoll && <Icon name="dice" className="btn-ico" />}
-                  {lastRoll ? t('common.done') : keep === free ? t('dock.keepAll') : keep ? t('hint.keepReroll') : t('hint.rerollAll')}
-                </button>
+                        : t('dock.choose');
+                  return (
+                    <div className="dock-title">
+                      <Morph k={title}>{title}</Morph>
+                    </div>
+                  );
+                })()}
+                {(() => {
+                  const l = endLabel(turnP.dice);
+                  return (
+                    <button className={`btn primary big go ${l.sub ? 'two-line' : ''}`} onClick={doEnd} disabled={rollBusy} aria-label={endText(turnP.dice)}>
+                      {!lastRoll && <Icon name="dice" className="btn-ico" />}
+                      <Morph k={endText(turnP.dice)}>
+                        {l.sub ? (
+                          <span className="go-text">
+                            {l.main}
+                            <small>{l.sub}</small>
+                          </span>
+                        ) : (
+                          l.main
+                        )}
+                      </Morph>
+                    </button>
+                  );
+                })()}
                 {!rollBusy && !lastRoll && <div className="hint">{pad ? t('dock.padHint') : t('dock.tapHint')}</div>}
                 {!rollBusy && !lastRoll && !pad && (
                   <span className="key-hint">
@@ -1070,7 +1219,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
           ) : (
             <div className="waiting">{t('dock.otherRolling', { name: n })}</div>
           )}
-          {!rollBusy && <Tally state={state} seats={[top, view]} names={names} />}
+          {showTally && !rollBusy && <Tally state={state} seats={[top, view]} names={names} />}
         </>
       );
     }
@@ -1079,7 +1228,9 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
       if (pickerSeat !== null && pickerOpen) return null;
       return (
         <>
-          <div className="phase-tag">{t('dock.runesTag', { r: state.round })}</div>
+          <div className="phase-tag">
+            <Morph k="favor">{t('dock.runesTag', { r: state.round })}</Morph>
+          </div>
           {pickerSeat === null ? (
             <div className="waiting">{t('dock.oppPicking')}</div>
           ) : (
@@ -1098,11 +1249,13 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
       const w = state.winner;
       return (
         <>
-          <div className="phase-tag">{tx('dock.battleTag', { r: state.round, chip: speedChip })}</div>
+          <div className="phase-tag">
+            <Morph k="battle">{tx('dock.battleTag', { r: state.round, chip: speedChip })}</Morph>
+          </div>
           <div className="caption-live" aria-live="polite" aria-atomic="true">
             <div className="caption" key={step}>
               {step < 0 && t('cap.revealed')}
-              {curBeat && caption(curBeat, names, prevSnap ?? state.before ?? { hp: [MAX_HP, MAX_HP] })}
+              {curBeat && caption(curBeat, names, prevSnap ?? state.before ?? { hp: [maxHp, maxHp] })}
               {done && (w === null ? t('cap.roundDone') : w === 'draw' ? t('cap.bothFall') : t('over.wins', { name: names[w] }))}
             </div>
           </div>
@@ -1148,10 +1301,36 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
         )}
       </div>
       {netNote && <div className="net-note">{netNote}</div>}
+      {emotes && (
+        <div className={`emote-dock ${emoteMenu ? 'open' : ''}`}>
+          {emoteMenu && (
+            <div className="emote-menu" role="menu" aria-label={t('emote.open')}>
+              {EMOTES.map((e) => (
+                <button key={e} role="menuitem" className="emote-pick" disabled={emoteCool} onClick={() => sendEmote(e)}>
+                  {emoteText(e)}
+                </button>
+              ))}
+            </div>
+          )}
+          <button
+            className={`icon-btn emote-btn ${emoteCool ? 'cool' : ''}`}
+            aria-expanded={emoteMenu}
+            aria-label={emoteMenu ? t('emote.close') : t('emote.open')}
+            title={t('emote.open')}
+            onClick={() => {
+              sfx.ui();
+              setEmoteMenu((v) => !v);
+            }}
+          >
+            <SpeechIcon />
+          </button>
+        </div>
+      )}
       <div className="sr-only" aria-live="polite">
         {banner?.text}
       </div>
-      {banner && (
+      {/* the open rune picker already says what to do, and the banner would sit right over it */}
+      {banner && !pickerShown && (
         <div key={banner.key} className="turn-banner" aria-hidden>
           {banner.text}
         </div>
@@ -1184,7 +1363,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
           </button>
           <h2>{local ? t('picker.titleNamed', { name: names[pickerSeat] }) : t('picker.title')}</h2>
           <p className="muted">{tx('picker.projected', { n: <b>{projected}</b> })}</p>
-          <Tally state={state} seats={[other(pickerSeat), pickerSeat]} names={names} />
+          {showTally && <Tally state={state} seats={[other(pickerSeat), pickerSeat]} names={names} />}
           <div className="picker-cards">
             {pickerP.powers.map((id) => (
               <FavorCard
@@ -1213,14 +1392,20 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
               <input
                 type="range"
                 min={0}
-                max={Math.max(0, Math.min(MAX_HP, pickerP.hp - 1))}
+                max={Math.max(0, Math.min(maxHp, pickerP.hp - 1))}
                 value={sel.x ?? 0}
                 onChange={(e) => setSel({ ...sel, x: Number(e.target.value) })}
               />
             </label>
           )}
           <div className="picker-actions">
-            <button className="btn ghost" onClick={() => dispatch({ type: 'pick', by: pickerSeat, pick: null })}>
+            <button
+              className="btn ghost"
+              onClick={() => {
+                haptic.tap();
+                dispatch({ type: 'pick', by: pickerSeat, pick: null });
+              }}
+            >
               {t('hint.noRune')}
             </button>
             <button
@@ -1228,6 +1413,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot }: 
               disabled={!sel}
               onClick={() => {
                 sfx.power();
+                haptic.tap();
                 dispatch({ type: 'pick', by: pickerSeat, pick: sel });
               }}
             >

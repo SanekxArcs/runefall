@@ -49,7 +49,7 @@ describe('cosmetics catalogue', () => {
 
 describe('unlocking', () => {
   it('starters are open, the rest locked on a fresh device', () => {
-    expect(C.unlockedCosmetics().map((c) => c.id).sort()).toEqual(['bone', 'cloth', 'oak']);
+    expect(C.COSMETICS.filter((c) => C.isUnlocked(c.id)).map((c) => c.id).sort()).toEqual(['bone', 'cloth', 'oak']);
     expect(C.isUnlocked('nope')).toBe(false);
   });
 

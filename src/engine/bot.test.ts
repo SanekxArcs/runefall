@@ -100,4 +100,25 @@ describe('bot', () => {
     }
     expect(wins).toBeGreaterThanOrEqual(n * 0.75);
   }, 60000);
+  it('a bot that ignores the opponent still calls runes that answer theirs', () => {
+    // seat 0 holds only runes that need the opponent's call; seat 1 is rich, at full health, with big runes to call
+    const prof: BotProfile = { ...BOT_PROFILES.normal, pickNoise: 0, draft: ['thief', 'vengeance', 'doom'] };
+    let calls = 0;
+    for (let seed = 1; seed <= 20; seed++) {
+      const rng = seeded(seed);
+      let s = newGame(['A', 'B'], { hp: [9, 15], tokens: [12, 14] });
+      s = apply(s, { type: 'draft', by: 0, powers: ['thief', 'vengeance', 'doom'] }, rng);
+      s = apply(s, { type: 'draft', by: 1, powers: ['thunder', 'fury', 'apple'] }, rng);
+      s = apply(s, { type: 'coinDone', by: 0 }, rng);
+      for (let guard = 0; guard < 20 && s.phase === 'roll'; guard++) {
+        const t = s.turn as Seat;
+        s = apply(s, { type: 'roll', by: t }, rng);
+        s = apply(s, { type: 'endTurn', by: t });
+      }
+      expect(s.phase).toBe('favor');
+      const pk = botPick(s, 0, prof, rng);
+      if (pk && (pk.power === 'thief' || pk.power === 'vengeance')) calls++;
+    }
+    expect(calls).toBeGreaterThan(10);
+  });
 });

@@ -51,3 +51,15 @@ export function StarIcon({ className }: { className?: string }) {
     </svg>
   );
 }
+
+/** Speech bubble, filled with currentColor (online quick reactions). */
+export function SpeechIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden className={className}>
+      <path d="M4 4.5h16a1.5 1.5 0 0 1 1.5 1.5v9.5A1.5 1.5 0 0 1 20 17h-9.2L6 20.8V17H4a1.5 1.5 0 0 1-1.5-1.5V6A1.5 1.5 0 0 1 4 4.5z" fill="currentColor" />
+      <circle cx="8" cy="10.8" r="1.3" fill="#1a0f07" />
+      <circle cx="12" cy="10.8" r="1.3" fill="#1a0f07" />
+      <circle cx="16" cy="10.8" r="1.3" fill="#1a0f07" />
+    </svg>
+  );
+}

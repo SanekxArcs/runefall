@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { DICE, FaceKind, MAX_HP, POWERS, PowerId } from '../engine/data';
 import { t as tr } from '../i18n';
-import type { GameState, ResolveEvent, RollAnim, Seat } from '../engine/engine';
+import { HP_LIMIT, maxHpOf, type GameState, type ResolveEvent, type RollAnim, type Seat } from '../engine/engine';
 import { clearFloats, floatText } from '../ui/fx';
 import { cancelSfx, sfx, withoutSfx } from '../ui/sound';
 import { BOWL_INNER_R, DIE, FACE_NORMALS, FLOOR_Y } from './physics';
@@ -24,6 +24,23 @@ import {
   woodTexture,
 } from './textures';
 import { Tweens, ease } from './tween';
+import {
+  type Closeup,
+  type Look,
+  type TapMark,
+  ZERO_LOOK,
+  classifyGesture,
+  dragLook,
+  easeInOutCubic,
+  easeMs,
+  isDoubleTap,
+  lookPan,
+  lookPitch,
+  lookSettled,
+  stepLook,
+  tapCloseup,
+  toggleCloseup,
+} from './cameraCtl';
 import { getDice, getTable, onDice, onTable } from '../ui/prefs';
 
 // ---------- Layout ----------
@@ -155,12 +172,19 @@ const dieMats = (i: number, skin: DiceSkinId) => GROUP_TO_FACE.map((f) => faceMa
 const GROUP_TO_FACE = [2, 3, 4, 5, 0, 1];
 
 // Battle timings (ms at 1x speed) shared by playEvent and sceneLandMs().
-const GOLD_COIN = { delay: 200, dur: 560 };
-const STEAL = { lunge: 1200, contactAt: 0.4, back: 600, dur: 520 };
+const GOLD_COIN = { delay: 200, dur: 560, step: 150 };
+const STEAL = { lunge: 1200, contactAt: 0.4, back: 600, dur: 520, step: 160 };
 const EFFECT_GO = 800;
 const POWER_GO = 900;
 const HEAL_DUR = 520;
 const COIN_DUR = 480;
+/** Gap between the coins of one effect / power payout, and the most coins that fly. */
+const EFFECT_COIN_STEP = 90;
+const POWER_COIN_STEP = 100;
+const DRAIN = { step: 90, dur: 420 };
+const BOLT = { step: 90, dur: 360 };
+const TRICK = { step: 160, dur: 420 };
+const MAX_COINS = 8;
 
 /**
  * When (ms after playEvent, at 1x) the first projectile of an event reaches the gems/tokens it
@@ -181,6 +205,60 @@ export function sceneLandMs(e: ResolveEvent): number | null {
       if (e.power === 'apple') return POWER_GO + HEAL_DUR; // 1420
       if (e.power === 'skald' || e.power === 'offering') return POWER_GO + COIN_DUR; // 1380
       return null;
+    default:
+      return null;
+  }
+}
+
+/**
+ * When (ms after playEvent, at 1x) the LAST projectile of an event lands, counting every die /
+ * coin in it (gold and steal with 5-6 dice run well past their first landing). Board should not
+ * start the next beat before this (plus a short tail for the landing sound), or the last coins
+ * clink during the next beat. Divide by speed like sceneLandMs(). null: no projectile.
+ */
+export function sceneEndMs(e: ResolveEvent): number | null {
+  const last = (n: number, step: number) => Math.max(0, n - 1) * step;
+  switch (e.t) {
+    case 'gold':
+      return e.dice.length ? GOLD_COIN.delay + last(e.dice.length, GOLD_COIN.step) + GOLD_COIN.dur : null;
+    case 'steal': {
+      const n = e.dice.length;
+      if (!n) return null;
+      const contact = STEAL.lunge * STEAL.contactAt;
+      const coins = Math.min(n, e.amount);
+      // no coins to take: the last die still lunges and hits (grab sound at contact)
+      if (!coins) return last(n, STEAL.step) + contact;
+      return last(coins, STEAL.step) + contact + STEAL.back + STEAL.dur;
+    }
+    case 'effect':
+      return e.kind === 'heal'
+        ? EFFECT_GO + HEAL_DUR
+        : EFFECT_GO + last(Math.min(MAX_COINS, e.amount), EFFECT_COIN_STEP) + COIN_DUR;
+    case 'power': {
+      if (!e.ok) return null;
+      const amt = e.amount ?? 0;
+      switch (e.power) {
+        case 'apple':
+          return POWER_GO + HEAL_DUR;
+        case 'skald':
+        case 'offering':
+          return amt ? POWER_GO + last(Math.min(MAX_COINS, amt), POWER_COIN_STEP) + COIN_DUR : null;
+        case 'doom':
+        case 'bloodpledge':
+          return amt ? POWER_GO + last(Math.min(MAX_COINS, amt), DRAIN.step) + DRAIN.dur : null;
+        case 'thunder':
+          return amt ? POWER_GO + last(amt, BOLT.step) + BOLT.dur : null;
+        case 'trick': {
+          const n = e.targets?.length ?? 0;
+          return n ? POWER_GO + last(n, TRICK.step) + TRICK.dur : null;
+        }
+        case 'thief':
+        case 'might':
+          return POWER_GO + 420;
+        default:
+          return null;
+      }
+    }
     default:
       return null;
   }
@@ -274,6 +352,8 @@ export class Scene3D {
   private dice: DieObj[][] = [[], []];
   private gems: THREE.Mesh[][] = [[], []];
   private gemShown: [number, number] = [MAX_HP, MAX_HP];
+  /** Full health of the current game: how many gem places the pile has (up to HP_LIMIT gems exist). */
+  private gemCap = MAX_HP;
   private tokens: THREE.Mesh[][] = [[], []];
   private tokenShown: [number, number] = [0, 0];
   private tablets: Map<string, THREE.Mesh> = new Map();
@@ -365,8 +445,11 @@ export class Scene3D {
     this.resizeObs = new ResizeObserver(() => this.resize());
     this.resizeObs.observe(host);
     this.resize();
+    this.renderer.domElement.style.touchAction = 'none';
     this.renderer.domElement.addEventListener('pointerdown', this.onPointer);
     this.renderer.domElement.addEventListener('pointermove', this.onHover);
+    this.renderer.domElement.addEventListener('pointerup', this.onUp);
+    this.renderer.domElement.addEventListener('pointercancel', this.onCancel);
     document.addEventListener('visibilitychange', this.onVisibility);
     this.last = performance.now();
     this.raf = requestAnimationFrame(this.loop);
@@ -383,6 +466,8 @@ export class Scene3D {
     document.removeEventListener('visibilitychange', this.onVisibility);
     this.renderer.domElement.removeEventListener('pointerdown', this.onPointer);
     this.renderer.domElement.removeEventListener('pointermove', this.onHover);
+    this.renderer.domElement.removeEventListener('pointerup', this.onUp);
+    this.renderer.domElement.removeEventListener('pointercancel', this.onCancel);
     this.tweens.clear();
     this.rollPlays = [];
     this.particles = [];
@@ -585,7 +670,7 @@ export class Scene3D {
       geo.scale(1, 0.62, 0.82);
       return geo;
     });
-    for (let j = 0; j < MAX_HP; j++) {
+    for (let j = 0; j < HP_LIMIT; j++) {
       const mat = this.mat.gem.clone();
       mat.color.offsetHSL((Math.random() - 0.5) * 0.04, (Math.random() - 0.5) * 0.15, (Math.random() - 0.5) * 0.12);
       const m = new THREE.Mesh(shapes[j % shapes.length], mat);
@@ -680,13 +765,23 @@ export class Scene3D {
     // put the glyph upright for the owner
     return this.yaw(seat).multiply(q);
   }
+  /**
+   * Rows of the gem pile: `base` is the usual pile (MAX_HP gems), `extra` how many more (or, for a
+   * smaller game, fewer: negative) rows this game's full health needs. Extra rows grow toward the
+   * middle of the table, so the far edge (which the camera framing uses) stays where it was.
+   */
+  private gemRows() {
+    const cols = this.layout.gems.cols;
+    const base = Math.ceil(MAX_HP / cols);
+    return { base, extra: Math.ceil(this.gemCap / cols) - base };
+  }
   private gemPos(seat: Seat, j: number) {
     const g = this.layout.gems;
-    const rows = Math.ceil(MAX_HP / g.cols);
+    const { base, extra } = this.gemRows();
     const col = j % g.cols;
-    const row = Math.floor(j / g.cols);
+    const row = Math.floor(j / g.cols) - extra;
     const m = this.gems[seat][j].userData;
-    return this.P(seat, g.x + (col - (g.cols - 1) / 2) * g.d + (row % 2 ? g.d * 0.25 : 0) + m.jx, 0.08, g.z + (row - (rows - 1) / 2) * g.d + m.jz);
+    return this.P(seat, g.x + (col - (g.cols - 1) / 2) * g.d + (row % 2 ? g.d * 0.25 : 0) + m.jx, 0.08, g.z + (row - (base - 1) / 2) * g.d + m.jz);
   }
   private tokenPos(seat: Seat, k: number) {
     const t = this.layout.tokens;
@@ -739,6 +834,7 @@ export class Scene3D {
   setView(seat: Seat, animate = true) {
     if (seat === this.viewSeat && animate) return;
     this.viewSeat = seat;
+    this.resetCamera(!animate);
     this.paintSideMarks();
     const target = seat === 0 ? 0 : Math.PI;
     if (!animate) {
@@ -772,6 +868,8 @@ export class Scene3D {
     this.camera.updateProjectionMatrix();
     this.fitCache.clear();
     this.placeStatics();
+    // a new screen shape: drop any look-around or close-up instead of keeping a stale angle
+    this.resetCamera(true);
     this.dirty = true;
   }
 
@@ -813,7 +911,22 @@ export class Scene3D {
     const r = l.row;
     const rowX0 = r.x0 - 0.3;
     const rowX1 = r.x0 + 5 * r.step + 0.3;
-    if (this.focus.kind === 'bowl') {
+    if (this.closeup) {
+      const own = this.viewSeat;
+      const foe: Seat = own === 0 ? 1 : 0;
+      if (this.closeup === 'foe') {
+        const e = extent(l);
+        box(foe, e.x0, e.x1, r.z - 0.45, e.z1, 0.62);
+      } else {
+        const b = this.closeup === 'hp' ? this.gemArea(own) : this.tokenArea(own);
+        // padded, and never smaller than ~3.4 x 3.4 so the close-up keeps some table round it
+        const c = b.getCenter(new THREE.Vector3());
+        const hx = Math.max(1.7, (b.max.x - b.min.x) / 2 + 0.6);
+        const hz = Math.max(1.7, (b.max.z - b.min.z) / 2 + 0.6);
+        for (const x of [c.x - hx, c.x + hx])
+          for (const z of [c.z - hz, c.z + hz]) for (const y of [0, b.max.y + 0.2]) pts.push(new THREE.Vector3(x, y, z));
+      }
+    } else if (this.focus.kind === 'bowl') {
       const [bx, bz] = l.bowl;
       box(this.focus.seat, Math.min(bx - R, rowX0), Math.max(bx + R, rowX1), r.z - 0.3, bz + R, 0.62);
     } else if (this.focus.kind === 'rows') {
@@ -841,7 +954,7 @@ export class Scene3D {
     const c = this.layout.cam;
     const dir = new THREE.Vector3(0, c.y, c.z).normalize().applyAxisAngle(UP, this.azimuth);
     // desktop overview: the hand-tuned camera
-    if (this.layout === WIDE && this.focus.kind === 'all') {
+    if (this.layout === WIDE && this.focus.kind === 'all' && !this.closeup) {
       const zoom = Math.max(1, 16 / 9 / (w / h));
       return {
         look: new THREE.Vector3(0, 0, c.look).applyAxisAngle(UP, this.azimuth),
@@ -851,7 +964,7 @@ export class Scene3D {
       };
     }
     const ins = this.insets();
-    const key = `${JSON.stringify(this.focus)}|${JSON.stringify(ins)}|${this.azimuth.toFixed(3)}|${w}x${h}`;
+    const key = `${JSON.stringify(this.focus)}|${this.closeup ?? ''}${this.closeup ? `${this.viewSeat}${this.gemCap}` : ''}|${JSON.stringify(ins)}|${this.azimuth.toFixed(3)}|${w}x${h}`;
     const hit = this.fitCache.get(key);
     if (hit) return hit;
 
@@ -890,7 +1003,7 @@ export class Scene3D {
       else lo = mid;
     }
     // big screens: a gentle zoom is enough, the dice are already large there
-    if (this.layout === WIDE) hi = Math.max(hi, Math.hypot(c.y, c.z) * Math.max(1, 16 / 9 / (w / h)) * 0.68);
+    if (this.layout === WIDE && !this.closeup) hi = Math.max(hi, Math.hypot(c.y, c.z) * Math.max(1, 16 / 9 / (w / h)) * 0.68);
     const s = span(hi);
     // shift the picture so the framed box sits in the middle of the free area
     const cx = (ins.left + w - ins.right) / 2;
@@ -907,25 +1020,49 @@ export class Scene3D {
   }
 
   /** Glides the camera toward its framing; returns true while it is still visibly moving. */
-  private updateCamera(dt: number, snap = false) {
+  private updateCamera(dt: number, realDt: number, snap = false) {
     const t = this.frame();
+    // look-around offset: follows the finger closely while dragging, eases home otherwise
+    const lookMoving = !lookSettled(this.look, this.lookTarget);
+    if (lookMoving) {
+      if (this.gest?.drag) this.look = stepLook(this.look, this.lookTarget, realDt, 20);
+      else if (snap || this.reducedMotion) this.look = { ...this.lookTarget };
+      else this.look = stepLook(this.look, this.lookTarget, dt, 9);
+    }
+    const tr = this.trans;
     const moving =
       this.cam.look.distanceToSquared(t.look) > 1e-6 ||
       Math.abs(t.dist - this.cam.dist) > 1e-3 ||
       Math.abs(t.offX - this.cam.offX) > 0.05 ||
       Math.abs(t.offY - this.cam.offY) > 0.05;
-    if (!moving && !snap && this.camAz === this.azimuth && !this.dirty) return false;
+    if (!moving && !lookMoving && !tr && !snap && this.camAz === this.azimuth && !this.dirty) return false;
     this.camAz = this.azimuth;
-    const k = snap || this.cam.dist === 0 ? 1 : 1 - Math.exp(-dt * (this.reducedMotion ? 9 : 3.2));
-    this.cam.look.lerp(t.look, k);
-    this.cam.dist += (t.dist - this.cam.dist) * k;
-    this.cam.offX += (t.offX - this.cam.offX) * k;
-    this.cam.offY += (t.offY - this.cam.offY) * k;
+    if (tr && !snap && this.cam.dist !== 0) {
+      // close-up ease: a fixed-length glide (scene clock, so it follows the speed setting)
+      tr.t += dt * 1000;
+      const p = tr.dur > 0 ? tr.t / tr.dur : 1;
+      const e = easeInOutCubic(p);
+      this.cam.look.lerpVectors(tr.from.look, t.look, e);
+      this.cam.dist = tr.from.dist + (t.dist - tr.from.dist) * e;
+      this.cam.offX = tr.from.offX + (t.offX - tr.from.offX) * e;
+      this.cam.offY = tr.from.offY + (t.offY - tr.from.offY) * e;
+      if (p >= 1) this.trans = null;
+    } else {
+      this.trans = null;
+      const k = snap || this.cam.dist === 0 ? 1 : 1 - Math.exp(-dt * (this.reducedMotion ? 9 : 3.2));
+      this.cam.look.lerp(t.look, k);
+      this.cam.dist += (t.dist - this.cam.dist) * k;
+      this.cam.offX += (t.offX - this.cam.offX) * k;
+      this.cam.offY += (t.offY - this.cam.offY) * k;
+    }
 
     const c = this.layout.cam;
-    const dir = new THREE.Vector3(0, c.y, c.z).normalize().applyAxisAngle(UP, this.azimuth);
-    this.camera.position.copy(this.cam.look).addScaledVector(dir, this.cam.dist);
-    this.camera.lookAt(this.cam.look);
+    const elev = Math.max(0.17, Math.min(1.48, Math.atan2(c.y, c.z) - lookPitch(this.look)));
+    const dir = new THREE.Vector3(0, Math.sin(elev), Math.cos(elev)).applyAxisAngle(UP, this.azimuth + this.look.yaw);
+    // a little slide toward the opponent's side when tilting that way
+    const at = new THREE.Vector3(0, 0, -1).applyAxisAngle(UP, this.azimuth).multiplyScalar(lookPan(this.look) * this.cam.dist).add(this.cam.look);
+    this.camera.position.copy(at).addScaledVector(dir, this.cam.dist);
+    this.camera.lookAt(at);
     const w = this.host.clientWidth || 1;
     const h = this.host.clientHeight || 1;
     if (Math.abs(this.cam.offX) > 0.5 || Math.abs(this.cam.offY) > 0.5) this.camera.setViewOffset(w, h, this.cam.offX, this.cam.offY, w, h);
@@ -938,7 +1075,7 @@ export class Scene3D {
     this.key.position.copy(KEY_POS).applyAxisAngle(UP, this.azimuth);
     this.fill.position.copy(FILL_POS).applyAxisAngle(UP, this.azimuth);
     this.fire.position.copy(FIRE_POS).applyAxisAngle(UP, this.azimuth);
-    return moving;
+    return moving || lookMoving || !!tr;
   }
   private camAz = NaN;
 
@@ -953,16 +1090,179 @@ export class Scene3D {
     return hit?.object.userData as { kind: 'die' | 'tablet'; seat: Seat; i?: number; id?: PowerId } | undefined;
   }
   private onPointer = (ev: PointerEvent) => {
+    if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+    if (this.gest) return; // a second finger: ignore it
     const u = this.pick(ev);
-    if (!u) return;
-    if (u.kind === 'die' && this.handlers.isDieClickable(u.seat, u.i!)) this.handlers.onDieClick(u.seat, u.i!);
-    if (u.kind === 'tablet') this.handlers.onTabletClick(u.seat, u.id!);
+    if (u?.kind === 'die' && this.handlers.isDieClickable(u.seat, u.i!)) return this.handlers.onDieClick(u.seat, u.i!);
+    if (u?.kind === 'tablet') return this.handlers.onTabletClick(u.seat, u.id!);
+    // empty table (or a die that can't be taken): a tap or a look-around drag
+    this.gest = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, start: { ...this.lookTarget }, drag: false, onDie: !!u };
   };
   private onHover = (ev: PointerEvent) => {
+    const g = this.gest;
+    if (g && g.id === ev.pointerId) {
+      const dx = ev.clientX - g.x;
+      const dy = ev.clientY - g.y;
+      if (!g.drag && this.lookOn && classifyGesture(dx, dy) === 'drag') {
+        g.drag = true;
+        // pick up from wherever the view is now, without a jump
+        g.start = { ...this.look };
+        g.x = ev.clientX;
+        g.y = ev.clientY;
+        this.setCloseup(null);
+        try {
+          this.renderer.domElement.setPointerCapture(ev.pointerId);
+        } catch {
+          /* pointer already gone */
+        }
+      }
+      if (g.drag) {
+        const r = this.renderer.domElement.getBoundingClientRect();
+        this.lookTarget = dragLook(g.start, ev.clientX - g.x, ev.clientY - g.y, r.width, r.height);
+        this.renderer.domElement.style.cursor = 'grabbing';
+        this.dirty = true;
+        return;
+      }
+    }
+    if (ev.pointerType !== 'mouse') return;
     const u = this.pick(ev);
     const can = !!u && (u.kind === 'tablet' || (u.kind === 'die' && this.handlers.isDieClickable(u.seat, u.i!)));
-    this.renderer.domElement.style.cursor = can ? 'pointer' : '';
+    this.renderer.domElement.style.cursor = can ? 'pointer' : this.lookOn ? 'grab' : '';
   };
+  private onUp = (ev: PointerEvent) => {
+    const g = this.gest;
+    if (!g || g.id !== ev.pointerId) return;
+    this.gest = null;
+    if (g.drag) {
+      this.renderer.domElement.style.cursor = this.lookOn ? 'grab' : '';
+      try {
+        this.renderer.domElement.releasePointerCapture(ev.pointerId);
+      } catch {
+        /* not captured */
+      }
+      return;
+    }
+    if (classifyGesture(ev.clientX - g.x, ev.clientY - g.y) === 'tap') this.onTap(ev, g.onDie);
+  };
+  private onCancel = (ev: PointerEvent) => {
+    if (this.gest?.id === ev.pointerId) this.gest = null;
+  };
+  private onTap(ev: PointerEvent, onDie: boolean) {
+    const mark: TapMark = { t: performance.now(), x: ev.clientX, y: ev.clientY };
+    if (isDoubleTap(this.lastTap, mark)) {
+      this.lastTap = null;
+      this.resetCamera();
+      return;
+    }
+    this.lastTap = mark;
+    if (!this.closeupOn) return;
+    const want = tapCloseup({ die: onDie, ...this.tableTap(ev) });
+    if (want !== undefined) this.setCloseup(toggleCloseup(this.closeup, want));
+  }
+  /** What lies under a tap on the table: a gem or token pile (generously), and which half. */
+  private tableTap(ev: PointerEvent) {
+    const r = this.renderer.domElement.getBoundingClientRect();
+    this.pointer.set(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    const p = this.raycaster.ray.intersectPlane(new THREE.Plane(UP, 0), new THREE.Vector3());
+    if (!p) return { piece: null, half: null };
+    const zView = this.viewSeat === 0 ? p.z : -p.z;
+    const half: 'own' | 'foe' = zView >= 0 ? 'own' : 'foe';
+    const own = this.viewSeat;
+    const foe: Seat = own === 0 ? 1 : 0;
+    const near = (b: THREE.Box3) => b.expandByScalar(0.3).containsPoint(p.clone().setY(Math.min(b.max.y, Math.max(b.min.y, 0))));
+    for (const s of [own, foe]) {
+      if (near(this.gemArea(s))) return { piece: { own: s === own, kind: 'hp' as const }, half };
+      if (near(this.tokenArea(s))) return { piece: { own: s === own, kind: 'tokens' as const }, half };
+    }
+    return { piece: null, half };
+  }
+  /** World box round a seat's gem pile (all of this game's health places). */
+  private gemArea(seat: Seat) {
+    const b = new THREE.Box3();
+    const n = Math.min(this.gemCap, this.gems[seat].length);
+    for (let j = 0; j < n; j++) b.expandByPoint(this.gemPos(seat, j));
+    return b;
+  }
+  /** World box round where a seat's tokens stack (the first two rows of stacks, or more if used). */
+  private tokenArea(seat: Seat) {
+    const b = new THREE.Box3();
+    const cols = this.layout.tokens.cols;
+    const n = Math.max(cols * STACK * 2, this.tokenShown[seat]);
+    for (let k = 0; k < Math.min(n, MAX_TOKENS); k += STACK) b.expandByPoint(this.tokenPos(seat, k));
+    b.max.y = TOKEN_H * STACK;
+    const half = this.layout.tokens.d / 2;
+    b.min.x -= half;
+    b.max.x += half;
+    b.min.z -= half;
+    b.max.z += half;
+    return b;
+  }
+
+  // ---------- player camera: look-around and close-ups ----------
+
+  private gest: { id: number; x: number; y: number; start: Look; drag: boolean; onDie: boolean } | null = null;
+  private lastTap: TapMark | null = null;
+  private look: Look = { ...ZERO_LOOK };
+  private lookTarget: Look = { ...ZERO_LOOK };
+  private lookOn = false;
+  private closeupOn = false;
+  private closeup: Closeup | null = null;
+  private trans: { from: { look: THREE.Vector3; dist: number; offX: number; offY: number }; t: number; dur: number } | null = null;
+
+  /** Drag-to-look is allowed (the player's own turn). Turning it off eases the view back. */
+  setLookEnabled(on: boolean) {
+    if (on === this.lookOn) return;
+    this.lookOn = on;
+    if (!on) {
+      if (this.gest?.drag) this.gest = null;
+      this.lookTarget = { ...ZERO_LOOK };
+      if (this.renderer.domElement.style.cursor === 'grab' || this.renderer.domElement.style.cursor === 'grabbing')
+        this.renderer.domElement.style.cursor = '';
+    }
+    this.dirty = true;
+  }
+  /** Tap close-ups are allowed (not during battle playback). Turning it off goes back to the framing. */
+  setCloseupEnabled(on: boolean) {
+    this.closeupOn = on;
+    if (!on) this.setCloseup(null);
+  }
+  /** HUD taps: own HP plate, own token counter, opponent's plate. Same target again goes back. */
+  toggleCloseup(which: Closeup) {
+    if (!this.closeupOn) return;
+    this.setCloseup(toggleCloseup(this.closeup, which));
+  }
+  private setCloseup(c: Closeup | null) {
+    if (c === this.closeup) return;
+    this.closeup = c;
+    // the look-around is relative to the framing; a close-up starts straight on
+    this.lookTarget = { ...ZERO_LOOK };
+    this.startTrans();
+  }
+  private startTrans() {
+    if (this.cam.dist === 0) return;
+    this.trans = {
+      from: { look: this.cam.look.clone(), dist: this.cam.dist, offX: this.cam.offX, offY: this.cam.offY },
+      t: 0,
+      dur: easeMs(this.reducedMotion),
+    };
+    this.dirty = true;
+  }
+  /** Back to the automatic framing: no close-up, no look-around. `snap` skips the ease. */
+  resetCamera(snap = false) {
+    this.gest = null;
+    this.lookTarget = { ...ZERO_LOOK };
+    if (snap) {
+      this.look = { ...ZERO_LOOK };
+      this.closeup = null;
+      this.trans = null;
+    } else this.setCloseup(null);
+    this.dirty = true;
+  }
+  /** Camera state (for tests and tooling). */
+  cameraState() {
+    return { look: { ...this.look }, lookTarget: { ...this.lookTarget }, closeup: this.closeup, dragging: !!this.gest?.drag, lookOn: this.lookOn, closeupOn: this.closeupOn, easing: !!this.trans };
+  }
 
   // ---------- state sync ----------
 
@@ -970,6 +1270,12 @@ export class Scene3D {
 
   sync(state: GameState, info: SyncInfo, force = false) {
     this.state = state;
+    const cap = maxHpOf(state);
+    if (cap !== this.gemCap) {
+      // another game length: lay the pile out again (setGems below snaps the gems into place)
+      this.gemCap = cap;
+      force = true;
+    }
     this.lastInfo = info;
     this.dirty = true;
     for (const s of [0, 1] as Seat[]) {
@@ -1338,7 +1644,7 @@ export class Scene3D {
       p.sprite.material.rotation += p.spin * dt;
       return true;
     });
-    if (this.updateCamera(dt)) busy = true;
+    if (this.updateCamera(dt, Math.min(0.05, realMs / 1000))) busy = true;
     // Render on demand: every frame while something moves; when idle only ~20 fps for the
     // firelight flicker, and not at all with reduced motion (the light is steady then).
     const flicker = !this.reducedMotion;
@@ -1572,8 +1878,8 @@ export class Scene3D {
   /** Where damage/heal numbers go: just past the gem pile, toward the middle of the table (not on the gems). */
   private gemLabel(seat: Seat) {
     const g = this.layout.gems;
-    const rows = Math.ceil(MAX_HP / g.cols);
-    return this.P(seat, g.x, 0.5, g.z - (rows / 2) * g.d - 0.25);
+    const { base, extra } = this.gemRows();
+    return this.P(seat, g.x, 0.5, g.z - (base / 2 + Math.max(0, extra)) * g.d - 0.25);
   }
   /** Over the middle of a seat's blocking dice (or its kept row when none are given). */
   private rowLabel(seat: Seat, dice: number[]) {
@@ -1654,10 +1960,10 @@ export class Scene3D {
       case 'gold':
         e.dice.forEach((d, k) => {
           const die = dieOf(e.p, d);
-          this.hop(die, k * 150, 0.45);
-          this.tweens.after(k * 150 + 150, () => this.flash(die.targetPos.clone().add(new THREE.Vector3(0, 0.3, 0)), 'gold', 0.9, 0.4));
+          this.hop(die, k * GOLD_COIN.step, 0.45);
+          this.tweens.after(k * GOLD_COIN.step + 150, () => this.flash(die.targetPos.clone().add(new THREE.Vector3(0, 0.3, 0)), 'gold', 0.9, 0.4));
           this.projectile('coin', die.targetPos.clone().add(new THREE.Vector3(0, 0.4, 0)), this.tokensTop(e.p, this.tokenShown[e.p] + k + 1), {
-            delay: GOLD_COIN.delay + k * 150,
+            delay: GOLD_COIN.delay + k * GOLD_COIN.step,
             dur: GOLD_COIN.dur,
             arc: 1.1,
             onLand: () => this.sound(`coin${e.p}`, 60, () => sfx.coin()),
@@ -1672,7 +1978,7 @@ export class Scene3D {
           const die = dieOf(e.p, d);
           const target = this.tokensTop(o);
           this.lunge(die, target, {
-            delay: k * 160,
+            delay: k * STEAL.step,
             dur: STEAL.lunge,
             contactAt: STEAL.contactAt,
             stopShort: 0.25,
@@ -1804,8 +2110,8 @@ export class Scene3D {
           this.float(this.gemLabel(e.p), `+${e.amount}`, 'heal', EFFECT_GO + HEAL_DUR);
         } else {
           this.quiet('token', e.p);
-          for (let k = 0; k < Math.min(8, e.amount); k++)
-            this.projectile('coin', this.centre(), this.tokensTop(e.p), { delay: EFFECT_GO + k * 90, dur: COIN_DUR, onLand: () => this.sound(`coin${e.p}`, 80, () => sfx.coin()) });
+          for (let k = 0; k < Math.min(MAX_COINS, e.amount); k++)
+            this.projectile('coin', this.centre(), this.tokensTop(e.p), { delay: EFFECT_GO + k * EFFECT_COIN_STEP, dur: COIN_DUR, onLand: () => this.sound(`coin${e.p}`, 80, () => sfx.coin()) });
           this.float(this.tokensTop(e.p), `+${e.amount}`, 'gain', EFFECT_GO + COIN_DUR);
         }
         break;
@@ -1827,8 +2133,8 @@ export class Scene3D {
           case 'thunder':
             for (let k = 0; k < amt; k++)
               this.projectile('bolt', c, this.gemsCenter(o), {
-                delay: go + k * 90,
-                dur: 360,
+                delay: go + k * BOLT.step,
+                dur: BOLT.dur,
                 arc: 0.2,
                 onLand: () => {
                   this.sound('thunder', 60, () => sfx.hit('bolt'));
@@ -1847,23 +2153,23 @@ export class Scene3D {
           case 'offering':
             if (e.sacrificed) this.float(this.gemLabel(e.p), `-${e.sacrificed}`, 'loss', 300);
             if (amt) this.quiet('token', e.p);
-            for (let k = 0; k < Math.min(8, amt); k++)
-              this.projectile('coin', c, this.tokensTop(e.p), { delay: go + k * 100, dur: COIN_DUR, onLand: () => this.sound(`coin${e.p}`, 80, () => sfx.coin()) });
+            for (let k = 0; k < Math.min(MAX_COINS, amt); k++)
+              this.projectile('coin', c, this.tokensTop(e.p), { delay: go + k * POWER_COIN_STEP, dur: COIN_DUR, onLand: () => this.sound(`coin${e.p}`, 80, () => sfx.coin()) });
             if (amt) this.float(this.tokensTop(e.p), `+${amt}`, 'gain', go + 500);
             break;
           case 'doom':
           case 'bloodpledge':
             if (e.sacrificed) this.float(this.gemLabel(e.p), `-${e.sacrificed}`, 'loss', 300);
             if (amt) this.tweens.after(go, () => sfx.steal());
-            for (let k = 0; k < Math.min(8, amt); k++)
-              this.projectile('coin', this.tokensTop(o), c, { delay: go + k * 90, dur: 420, arc: 0.5, onLand: () => this.sound('coinc', 80, () => sfx.coin()) });
+            for (let k = 0; k < Math.min(MAX_COINS, amt); k++)
+              this.projectile('coin', this.tokensTop(o), c, { delay: go + k * DRAIN.step, dur: DRAIN.dur, arc: 0.5, onLand: () => this.sound('coinc', 80, () => sfx.coin()) });
             if (amt) this.float(this.tokensTop(o), `-${amt}`, 'loss', go + 200);
             this.tweens.after(go + 500, () => this.burst(c, 'blood', 16, 0.5));
             break;
           case 'trick':
             (e.targets ?? []).forEach((d, k) => {
               const t = dieOf(o, d).targetPos.clone().add(new THREE.Vector3(0, 0.2, 0));
-              this.projectile('bolt', c, t, { delay: go + k * 160, dur: 420, arc: 0.3, onLand: () => (sfx.hit('bolt'), this.burst(t, 'steal', 10, 0.35)) });
+              this.projectile('bolt', c, t, { delay: go + k * TRICK.step, dur: TRICK.dur, arc: 0.3, onLand: () => (sfx.hit('bolt'), this.burst(t, 'steal', 10, 0.35)) });
             });
             break;
           case 'thief': {
