@@ -1040,12 +1040,8 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
             {emoteText(bubble.e)}
           </div>
         )}
-        <div className="plate-sigil" aria-hidden>
-          {/* default names all start with the same letter, so those show the seat number */}
-          {/\d$/.test(p.name.trim()) || !p.name.trim() ? s + 1 : p.name.trim().charAt(0).toUpperCase()}
-        </div>
-        <div className="plate-body">
-          <div className="plate-name">
+        <div className="pl-body">
+          <div className="pl-head">
             <span className="plate-title">{p.name}</span>
             {mine && <span className="plate-you">{t('plate.you')}</span>}
             {state.first === s && (
@@ -1053,15 +1049,22 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
                 ᛟ
               </span>
             )}
+            {pk ? (
+              <button className="pl-status link" onClick={() => setViewCard({ seat: s, id: pk.power })}>
+                {t('plate.pick', { rune: POWERS[pk.power].rune, name: powerName(pk.power), lvl: pk.level + 1 })}
+              </button>
+            ) : (
+              <span className="pl-status">{sub}</span>
+            )}
           </div>
-          <div className="plate-hp" title={t('plate.hpTitle', { h, max: maxHp })}>
-            <i style={{ width: `${(Math.max(0, Math.min(h, maxHp)) / maxHp) * 100}%` }} />
-          </div>
-          <div className="plate-stats">
+          <div className="pl-stats">
             <span className="st hp" title={t('plate.hp')}>
               <i className="gem-ico" />
               {h}
             </span>
+            <div className="pl-track" title={t('plate.hpTitle', { h, max: maxHp })}>
+              <i style={{ width: `${(Math.max(0, Math.min(h, maxHp)) / maxHp) * 100}%` }} />
+            </div>
             <span className="st tk" title={t('plate.tokens')}>
               <TokenGlyph />
               {tokens(s)}
@@ -1074,14 +1077,6 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
               </span>
             )}
           </div>
-          {pk ? (
-            <button className="plate-sub link" onClick={() => setViewCard({ seat: s, id: pk.power })}>
-              {t('plate.pick', { rune: POWERS[pk.power].rune, name: powerName(pk.power), lvl: pk.level + 1 })}
-            </button>
-          ) : (
-            // always present, so the plate keeps its height between phases
-            <div className="plate-sub">{sub || ' '}</div>
-          )}
           {p.powers.length > 0 && (
             <div className="plate-runes" aria-label={s === bottom && !local ? t('plate.yourRunes') : t('plate.runesOf', { name: p.name })}>
               {p.powers.map((id) => (

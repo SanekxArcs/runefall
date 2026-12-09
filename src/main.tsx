@@ -4,6 +4,7 @@ import { watchChunkErrors } from './reload';
 import './styles.css';
 import './hud.css';
 import './nav.css';
+import './plate.css';
 
 watchChunkErrors();
 

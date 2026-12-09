@@ -1,0 +1,138 @@
+/* ==========================================================================
+   Player plates, one layout for both players: name and status on the first row,
+   health (number and bar), tokens and rolls on the second, the opponent's runes
+   under them. No avatar: there are none, a letter in a circle only took room.
+   Loaded last.
+   ========================================================================== */
+
+.board3d .plate {
+  display: block;
+  padding: 10px 14px 11px;
+}
+.pl-body {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+
+/* row 1: name, badges, status on the right */
+.pl-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  font-weight: 800;
+  font-size: 16px;
+  line-height: 1.2;
+}
+.pl-head .plate-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pl-head .first-mark {
+  margin-left: 0;
+  flex: none;
+}
+.pl-status {
+  margin-left: auto;
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--parch-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: right;
+}
+button.pl-status.link {
+  background: none;
+  border: 0;
+  /* a 44px-tall hit area without changing the line's look */
+  padding: 13px 0;
+  margin-top: -13px;
+  margin-bottom: -13px;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--gold);
+  cursor: pointer;
+}
+
+/* row 2: health number, bar, tokens, rolls */
+.pl-stats {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 800;
+  font-size: 15px;
+}
+.pl-stats .st {
+  flex: none;
+  gap: 5px;
+}
+.pl-stats .st.hp {
+  min-width: 42px;
+}
+.pl-track {
+  flex: 1;
+  min-width: 40px;
+  height: 8px;
+  border-radius: 4px;
+  background: #0009;
+  box-shadow: inset 0 0 0 1px #ffffff14;
+  overflow: hidden;
+}
+.pl-track i {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: linear-gradient(90deg, #0f8f5a, #3fe0a0);
+  box-shadow: 0 0 8px #2fd08f88;
+  transition: width 0.45s cubic-bezier(0.3, 0.8, 0.3, 1), background 0.3s;
+}
+.plate.low .pl-track i {
+  background: linear-gradient(90deg, #a3221a, #ff6a55);
+  box-shadow: 0 0 8px #ff6a5588;
+}
+.pl-stats .pips {
+  margin-left: 2px;
+}
+.board3d .plate .plate-runes {
+  margin-top: 1px;
+}
+
+@media (max-width: 720px), (max-height: 500px) {
+  .board3d .plate {
+    padding: 8px 12px 9px;
+  }
+  .pl-body {
+    gap: 6px;
+  }
+  .pl-head {
+    font-size: 15px;
+  }
+  .pl-head .plate-title {
+    display: block;
+    -webkit-line-clamp: unset;
+  }
+  .pl-stats {
+    font-size: 14px;
+    gap: 9px;
+  }
+  .pl-track {
+    height: 6px;
+  }
+}
+
+/* phones: both plates span the width, the same size */
+@media (max-width: 720px) {
+  .hud-foot .plate.bottom {
+    align-self: stretch;
+  }
+}

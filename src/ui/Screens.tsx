@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { POWERS_PER_PLAYER, POWER_IDS, PowerId } from '../engine/data';
+import { POWERS, POWERS_PER_PLAYER, POWER_IDS, PowerId } from '../engine/data';
+import { powerName } from '../i18n/game';
+import { MAX_SETS, addSet, loadSets, removeSet, sameSet } from './runeSets';
 import type { GameState, Seat } from '../engine/engine';
 import { usePadHandler, usePadHints } from './gamepad';
 import { FaceGlyph, TokenGlyph } from './icons';
@@ -10,6 +12,59 @@ import { sfx } from './sound';
 import { nav } from './transitions';
 import { haptic } from './haptics';
 import { rich, t, tx } from '../i18n/react';
+
+const setNames = (set: PowerId[]) => set.map(powerName).join(', ');
+
+/** Saved favourite picks: tap one to take it, save the current full pick as a new one. */
+function RuneSets({
+  sets,
+  chosen,
+  onUse,
+  onSave,
+  onRemove,
+}: {
+  sets: PowerId[][];
+  chosen: PowerId[];
+  onUse: (set: PowerId[]) => void;
+  onSave: () => void;
+  onRemove: (set: PowerId[]) => void;
+}) {
+  const full = chosen.length === POWERS_PER_PLAYER;
+  const saved = full && sets.some((s) => sameSet(s, chosen));
+  const canSave = full && !saved && sets.length < MAX_SETS;
+  if (!sets.length && !full) return <p className="sets-hint muted small">{t('draft.setsHint')}</p>;
+  return (
+    <div className="rune-sets" role="group" aria-label={t('draft.sets')}>
+      {sets.length > 0 && (
+        <span className="rune-sets-label" aria-hidden>
+          {t('draft.sets')}
+        </span>
+      )}
+      {sets.map((set) => {
+        const on = sameSet(set, chosen);
+        return (
+          <span key={set.join()} className={`rune-set ${on ? 'on' : ''}`}>
+            <button className="rune-set-use" aria-pressed={on} aria-label={t('draft.useSet', { names: setNames(set) })} title={setNames(set)} onClick={() => onUse(set)}>
+              {set.map((id) => (
+                <span key={id} className="saga-rune" style={{ ['--hue' as string]: POWERS[id].hue }}>
+                  {POWERS[id].rune}
+                </span>
+              ))}
+            </button>
+            <button className="rune-set-del" aria-label={t('draft.delSet', { names: setNames(set) })} onClick={() => onRemove(set)}>
+              ×
+            </button>
+          </span>
+        );
+      })}
+      {full && !saved && (
+        <button className="btn small rune-set-save" disabled={!canSave} title={canSave ? undefined : t('draft.setsFull', { n: MAX_SETS })} onClick={onSave}>
+          ☆ {canSave ? t('draft.saveSet') : t('draft.setsFull', { n: MAX_SETS })}
+        </button>
+      )}
+    </div>
+  );
+}
 
 export function Draft({
   state,
@@ -23,6 +78,7 @@ export function Draft({
   local: boolean;
 }) {
   const [chosen, setChosen] = useState<PowerId[]>([]);
+  const [sets, setSets] = useState<PowerId[][]>(loadSets);
   useEffect(() => {
     setChosen([]);
     // the next player starts from the first card, not wherever the last one left the focus
@@ -60,6 +116,19 @@ export function Draft({
         {local ? t('draft.pickNamed', { name: state.players[seat].name, n: POWERS_PER_PLAYER }) : t('draft.pick', { n: POWERS_PER_PLAYER })}
       </h1>
       <p className="muted">{t('draft.text')}</p>
+      <RuneSets
+        sets={sets}
+        chosen={chosen}
+        onUse={(set) => {
+          sfx.card();
+          setChosen([...set]);
+        }}
+        onSave={() => {
+          sfx.select();
+          setSets((v) => addSet(v, chosen));
+        }}
+        onRemove={(set) => setSets((v) => removeSet(v, set))}
+      />
       <div className={`draft-grid ${chosen.length >= POWERS_PER_PLAYER ? 'full' : ''}`}>
         {POWER_IDS.map((id) => {
           const n = chosen.indexOf(id);

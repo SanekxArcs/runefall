@@ -132,6 +132,12 @@ export const uk = {
   'err.reload': 'Перезавантажити',
 
   // ---------- draft, coin, game over ----------
+  'draft.sets': 'Мої сети рун',
+  'draft.setsHint': 'Обери 3 руни, і їх можна зберегти як сет на наступні бої',
+  'draft.saveSet': 'Зберегти сет',
+  'draft.useSet': 'Взяти сет: {names}',
+  'draft.delSet': 'Видалити сет: {names}',
+  'draft.setsFull': 'Максимум {n} сетів',
   'draft.padRune': 'Руна',
   'draft.padToggle': 'Взяти / прибрати',
   'draft.padConfirm': 'Підтвердити вибір',

@@ -1684,15 +1684,6 @@ body.pad-mode .card:has(.card-main:focus) {
   background: radial-gradient(circle at 35% 30%, #fff1c2, #e0ac3e 60%, #8a5a12);
   box-shadow: 0 0 0 2px #1a0f07, 0 2px 8px #000a;
 }
-.card-badge::before {
-  content: '✓';
-  position: absolute;
-  left: -9px;
-  bottom: -4px;
-  font-size: 12px;
-  color: #3fe0a0;
-  text-shadow: 0 1px 0 #000;
-}
 .card.dim {
   opacity: 0.45;
   filter: saturate(0.5);
@@ -2382,4 +2373,66 @@ body.pad-mode .card:has(.card-main:focus) {
   ::view-transition-new(*) {
     animation: none !important;
   }
+}
+
+/* ---------- draft: saved rune sets ---------- */
+.rune-sets {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  max-width: 900px;
+}
+.rune-set {
+  display: inline-flex;
+  align-items: stretch;
+  border-radius: 10px;
+  border: 2px solid #6e4f2b;
+  background: linear-gradient(#3a2413, #2a190c);
+  overflow: hidden;
+}
+.rune-set.on {
+  border-color: var(--gold);
+  box-shadow: 0 0 0 1px var(--gold), 0 0 12px #f0a83c55;
+}
+.rune-set-use,
+.rune-set-del {
+  appearance: none;
+  border: 0;
+  background: none;
+  color: var(--parch-dim);
+  cursor: pointer;
+  min-height: 44px;
+  font: inherit;
+}
+.rune-set-use {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px 0 10px;
+}
+.rune-set-del {
+  min-width: 34px;
+  font-size: 20px;
+  border-left: 1px solid #6e4f2b;
+}
+.rune-set-use:hover,
+.rune-set-del:hover {
+  background: #ffffff10;
+  color: var(--parch);
+}
+.rune-set-save {
+  min-height: 44px;
+}
+.sets-hint {
+  margin: 0;
+}
+.rune-sets-label {
+  flex-basis: 100%;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--parch-dim);
 }
