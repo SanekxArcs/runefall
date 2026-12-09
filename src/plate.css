@@ -592,3 +592,47 @@ button.pl-status.link {
 .card.dim {
   filter: grayscale(0.55) brightness(0.9);
 }
+
+/* ---------- round 6 ---------- */
+/* one frame per panel at every size */
+.dock::before {
+  display: none;
+}
+/* game over: both rows framed the same, the badge marks yours */
+.over-score > span.won,
+.over-score > span.own {
+  border-color: #6e5536;
+}
+/* battle tools: a matched pair of pills */
+.dock-tools .speed-chip {
+  min-width: 64px;
+  padding: 0 14px;
+  white-space: nowrap;
+}
+@media (max-width: 720px) {
+  /* the pill keeps one width across phases, so its edge doesn't jump */
+  .round-pill {
+    min-width: 236px;
+    justify-content: center;
+  }
+  /* the top row gets a backdrop only when content scrolls under it */
+  .stage:not(:has(.board3d)):not(.scrolled) > .toolbar::before {
+    display: none;
+  }
+  .stage.scrolled:not(:has(.board3d)) > .toolbar::before {
+    height: calc(88px + env(safe-area-inset-top));
+    background: linear-gradient(#0d0906 0 calc(100% - 28px), #0d090600);
+  }
+  /* roll zoom: a wider, softer edge fade */
+  .board3d.zoom::after {
+    background: linear-gradient(
+      90deg,
+      #0b0704 0,
+      #0b0704b3 20px,
+      #0b070400 48px,
+      #0b070400 calc(100% - 48px),
+      #0b0704b3 calc(100% - 20px),
+      #0b0704 100%
+    );
+  }
+}

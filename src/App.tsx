@@ -108,11 +108,14 @@ const BOT_SEAT: Seat = 1;
  */
 function Stage({ screen, children }: { screen: string; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
+  // the top row gets its backdrop only once content scrolls under it
+  const [scrolled, setScrolled] = useState(false);
   useLayoutEffect(() => {
     if (ref.current) ref.current.scrollTop = 0;
+    setScrolled(false);
   }, [screen]);
   return (
-    <div className="stage" ref={ref}>
+    <div className={`stage ${scrolled ? 'scrolled' : ''}`} ref={ref} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 4)}>
       {children}
     </div>
   );
