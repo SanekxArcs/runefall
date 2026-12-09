@@ -516,3 +516,79 @@ button.pl-status.link {
 .over-score small {
   margin-top: -2px;
 }
+
+/* ---------- round 5 ---------- */
+/* the panel's main line: one face for titles and battle captions, at every size */
+.dock .dock-title,
+.dock .caption {
+  font-family: 'Cormorant SC', 'Cinzel', serif;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--parch);
+}
+.dock .dock-title {
+  font-size: 19px;
+  line-height: 1.15;
+}
+.dock .caption {
+  font-size: 19px;
+  line-height: 1.25;
+}
+@media (max-width: 720px) {
+  .dock .caption {
+    font-size: 19px;
+  }
+  /* reveal: a calm stage of its own, names over their cards, the table steps back */
+  .reveal {
+    background: #0a0603e0;
+    gap: 22px;
+  }
+  .reveal-side {
+    gap: 8px;
+  }
+  .reveal-name {
+    font-family: 'Cormorant SC', 'Cinzel', serif;
+    font-size: 18px;
+    font-weight: 700;
+    color: var(--parch-dim);
+  }
+  /* roll zoom: objects cut by the screen edges fade out instead of ending in a hard line */
+  .board3d.zoom::after {
+    content: '';
+    position: absolute;
+    z-index: 3;
+    inset: 0;
+    background: linear-gradient(90deg, #0b0704 0, #0b070400 32px, #0b070400 calc(100% - 32px), #0b0704 100%);
+    pointer-events: none;
+  }
+  /* other screens: solid to the row's edge, a short fade */
+  .stage:not(:has(.board3d)) > .toolbar::before {
+    height: calc(70px + env(safe-area-inset-top));
+    background: linear-gradient(#0d0906 0 calc(100% - 8px), #0d090600);
+  }
+}
+@media (min-width: 721px) and (max-height: 500px) {
+  .dock .dock-title,
+  .dock .caption {
+    font-size: 17px;
+  }
+}
+/* picker: cast without a pick still reads as the main button, only muted */
+.picker-actions .btn.primary:disabled {
+  opacity: 1;
+  background: #8d641659;
+  border-color: #8d6416;
+  color: var(--parch-dim);
+  box-shadow: none;
+}
+/* picker cards: no corner ornaments, border and fill carry the state */
+.picker-cards .card .corner {
+  display: none;
+}
+.picker-cards .card-lvl .eff {
+  text-wrap: balance;
+}
+/* draft: dimmed cards keep small labels >= 4.5:1 */
+.card.dim {
+  filter: grayscale(0.55) brightness(0.9);
+}

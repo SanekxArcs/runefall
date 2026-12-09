@@ -1305,7 +1305,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
   const pickerShown = pickerSeat !== null && !!pickerP && pickerOpen;
 
   return (
-    <div className={`board3d ${pad ? 'has-pad' : ''} ${pickerShown ? 'picker-open' : ''}`} tabIndex={-1} data-focus-home>
+    <div className={`board3d ${pad ? 'has-pad' : ''} ${pickerShown ? 'picker-open' : ''} ${focusKind === 'bowl' ? 'zoom' : ''}`} tabIndex={-1} data-focus-home>
       <div className="scene-host" ref={hostEl} />
       {roundPill()}
       {renderPlate(top, 'top')}
