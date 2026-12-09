@@ -230,15 +230,11 @@
   }
 }
 
-/* ---------- in a game on phones: the foe's plate spans the width, settings under it ---------- */
+/* ---------- in a game on phones: the foe's plate spans the width under the top row ---------- */
 @media (max-width: 720px) {
   .plate.top {
     right: calc(8px + env(safe-area-inset-right));
     max-width: none;
-  }
-  .stage:has(.board3d) > .toolbar {
-    top: calc(var(--plate-top-h, 64px) + 14px + env(safe-area-inset-top));
-    left: auto;
   }
 }
 .saga-head {
@@ -247,11 +243,5 @@
 @media (max-width: 720px) {
   .saga-head {
     font-size: 32px;
-  }
-}
-@media (max-width: 720px) {
-  /* online reactions: under the settings button */
-  .emote-dock {
-    top: calc(var(--plate-top-h, 64px) + 66px + env(safe-area-inset-top));
   }
 }

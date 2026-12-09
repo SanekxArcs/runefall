@@ -136,3 +136,156 @@ button.pl-status.link {
     align-self: stretch;
   }
 }
+
+/* ==========================================================================
+   Round pill: round and phase in one place, top of the screen
+   ========================================================================== */
+.round-pill {
+  position: absolute;
+  z-index: 8;
+  top: calc(12px + env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  padding: 0 18px;
+  border-radius: 999px;
+  background: linear-gradient(#26180cf2, #140c06f2);
+  border: 1px solid #8a6a3a;
+  box-shadow: 0 8px 20px #0009, inset 0 1px 0 #ffffff14;
+  color: var(--gold);
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  pointer-events: none;
+}
+@media (max-width: 720px) {
+  /* top row: the pill on the left, settings on the right; the foe's plate under them */
+  .round-pill {
+    top: calc(6px + env(safe-area-inset-top));
+    left: calc(8px + env(safe-area-inset-left));
+    transform: none;
+    min-height: 44px;
+    padding: 0 16px;
+  }
+  .plate.top {
+    top: calc(58px + env(safe-area-inset-top));
+  }
+  .emote-dock {
+    top: calc(var(--plate-top-h, 64px) + 66px + env(safe-area-inset-top));
+  }
+}
+/* landscape phones: the pill sits between the plate and the action panel */
+@media (min-width: 721px) and (max-height: 500px) {
+  .round-pill {
+    top: calc(8px + env(safe-area-inset-top));
+    min-height: 36px;
+    font-size: 12px;
+  }
+  /* the plate is narrow here: the pill and the panel already say what is happening */
+  .pl-status {
+    display: none;
+  }
+}
+
+/* battle: speed and skip side by side under the caption */
+.dock-tools {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+}
+.dock-tools .speed-chip {
+  margin-left: 0;
+}
+
+/* ---------- reveal: a side without a rune is a slim chip, not a blank card ---------- */
+.reveal-none {
+  padding: 8px 16px;
+  border-radius: 999px;
+  border: 1px solid #8a6a3a;
+  background: #1a0f07e6;
+  color: var(--parch-dim);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+/* ---------- rune picker: unaffordable cards stay readable ---------- */
+.card.short:not(.selected) {
+  filter: saturate(0.6) brightness(0.9);
+}
+.card-lvl.too {
+  opacity: 1;
+  color: #5a4630;
+}
+.picker-actions .btn:only-child {
+  flex: 1;
+}
+
+/* ---------- draft: an opaque bar under the confirm button ---------- */
+.draft-footer {
+  padding-top: 22px;
+  background: linear-gradient(#0d090600, #0d0906f2 40%);
+}
+
+/* ---------- game over: score per player, buttons stacked ---------- */
+.over-score {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  width: min(300px, 100%);
+}
+.over-score > span {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 14px;
+  border-radius: 10px;
+  background: #0006;
+  border: 1px solid #6e553666;
+  font-size: 16px;
+}
+.over-score > span.won {
+  border-color: var(--gold);
+}
+.over-score b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.over-hp {
+  flex: none;
+  font-weight: 800;
+  color: #ff8a7a;
+}
+.over-score small {
+  color: var(--parch-dim);
+  font-size: 13px;
+}
+@media (max-width: 720px) {
+  .over-card .row {
+    flex-direction: column;
+    align-items: stretch;
+    width: 100%;
+  }
+  .over-card .row .btn {
+    width: 100%;
+  }
+}
+@media (max-width: 720px) {
+  .picker-actions .btn:only-child {
+    max-width: none;
+  }
+  .over-card {
+    width: min(360px, 100%);
+    padding: 24px 20px;
+  }
+  .over-score {
+    width: 100%;
+  }
+}

@@ -367,9 +367,15 @@ export function GameOver({
       <div className="over-card">
         <div className="over-rune">{w === 'draw' ? 'ᛞ' : 'ᛏ'}</div>
         <h1 className="title-sm">{title}</h1>
-        <p className="muted">
-          {t('over.score', { n1: state.players[0].name, h1: state.players[0].hp, n2: state.players[1].name, h2: state.players[1].hp, r: state.round })}
-        </p>
+        <div className="over-score" aria-label={t('over.score', { n1: state.players[0].name, h1: state.players[0].hp, n2: state.players[1].name, h2: state.players[1].hp, r: state.round })}>
+          {state.players.map((p, i) => (
+            <span key={i} className={w === i ? 'won' : ''} aria-hidden>
+              <b>{p.name}</b>
+              <span className="over-hp">{p.hp} ♥</span>
+            </span>
+          ))}
+          <small aria-hidden>{t('over.rounds', { r: state.round })}</small>
+        </div>
         {note && <p className="over-note">{note}</p>}
         <div className="row">
           {!sagaMain && rematch}

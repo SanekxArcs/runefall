@@ -575,7 +575,8 @@ export class Scene3D {
       const rm = ring.material as THREE.MeshBasicMaterial;
       const sm = strip.material as THREE.MeshBasicMaterial;
       rm.color.copy(tint).multiplyScalar(own ? 0.42 : 0.22);
-      sm.color.copy(tint).multiplyScalar(own ? 0.3 : 0.16);
+      // the strip under the kept row is only a hint: bright, it read as a stray light bar
+      sm.color.copy(tint).multiplyScalar(own ? 0.12 : 0.06);
     }
     this.dirty = true;
   }
@@ -895,7 +896,8 @@ export class Scene3D {
     const w = this.host.clientWidth || 1;
     const base: Insets =
       this.layout === TALL
-        ? { top: 64, right: 6, bottom: 212, left: 6 }
+        ? // phones: the top row (round pill, settings) and the foe's plate take ~166px
+          { top: 166, right: 6, bottom: 212, left: 6 }
         : { top: 20, right: Math.round(w * 0.4), bottom: 20, left: Math.round(w * 0.04) };
     return { ...base, ...this.hud };
   }

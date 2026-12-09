@@ -544,18 +544,21 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
   }, [decided, state.round]);
 
   // ---------- Turn / phase banner ----------
-  const [banner, setBanner] = useState<{ key: string; text: string } | null>(null);
+  const [banner, setBanner] = useState<{ key: string; text: string; show: boolean } | null>(null);
   useEffect(() => {
     let text = '';
+    // the round pill and the action panel already say whose turn and what phase it is
+    let show = false;
     if (state.phase === 'roll') {
       const fresh = state.players.every((p) => p.rolls === 0) && !state.players[state.turn].hasRolled;
       const name = state.players[state.turn].name;
       text = fresh ? t('banner.roundStart', { r: state.round, name }) : t('banner.turn', { name });
+      show = fresh || local;
       if (human !== null && state.turn === human) sfx.turn();
     } else if (state.phase === 'favor') text = t('banner.runes');
     else if (state.phase === 'resolve') text = t('banner.battle');
     else return;
-    setBanner({ key: `${state.phase}-${state.round}-${state.turn}-${Date.now()}`, text });
+    setBanner({ key: `${state.phase}-${state.round}-${state.turn}-${Date.now()}`, text, show });
     const timer = setTimeout(() => setBanner(null), 1700);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1069,13 +1072,6 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
               <TokenGlyph />
               {tokens(s)}
             </span>
-            {state.phase === 'roll' && (
-              <span className="pips" title={t('plate.rolls', { n: p.rolls, max: ROLLS_PER_ROUND })}>
-                {Array.from({ length: ROLLS_PER_ROUND }, (_, k) => (
-                  <i key={k} className={k < p.rolls ? 'used' : ''} />
-                ))}
-              </span>
-            )}
           </div>
           {p.powers.length > 0 && (
             <div className="plate-runes" aria-label={s === bottom && !local ? t('plate.yourRunes') : t('plate.runesOf', { name: p.name })}>
@@ -1146,6 +1142,24 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
   // dock items glide to their new spot when the panel changes shape (a hint comes or goes, the title wraps)
   useFlip(dockEl);
 
+  const noRunes = !state.players[0].pick && !state.players[1].pick;
+
+  /** Round and phase in one place, at the top of the screen. */
+  const roundPill = () => {
+    let text = '';
+    if (state.phase === 'roll') {
+      const roll = Math.min(turnP.rolls + (turnP.hasRolled ? 0 : 1), ROLLS_PER_ROUND);
+      text = t('hud.roll', { r: state.round, n: roll, max: ROLLS_PER_ROUND });
+    } else if (state.phase === 'favor') text = t('hud.runes', { r: state.round });
+    else if (resolving) text = t('hud.battle', { r: state.round });
+    if (!text) return null;
+    return (
+      <div className="round-pill" role="status">
+        <Morph k={text}>{text}</Morph>
+      </div>
+    );
+  };
+
   const renderDock = () => {
     if (state.phase === 'roll') {
       const n = turnP.name;
@@ -1154,17 +1168,6 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
       const roll = Math.min(turnP.rolls + (turnP.hasRolled ? 0 : 1), ROLLS_PER_ROUND);
       return (
         <>
-          <div className="phase-tag">
-            <Morph k="roll">
-              {t('dock.round', { r: state.round })}
-              <span className="roll-steps" aria-label={t('dock.rollAria', { n: roll, max: ROLLS_PER_ROUND })}>
-                {Array.from({ length: ROLLS_PER_ROUND }, (_, k) => (
-                  <i key={k} className={`${k < turnP.rolls ? 'done' : ''} ${k === roll - 1 ? 'now' : ''}`} />
-                ))}
-              </span>
-              {t('dock.rollN', { n: roll, max: ROLLS_PER_ROUND })}
-            </Morph>
-          </div>
           {myTurn ? (
             !turnP.hasRolled ? (
               <>
@@ -1237,9 +1240,6 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
       if (pickerSeat !== null && pickerOpen) return null;
       return (
         <>
-          <div className="phase-tag">
-            <Morph k="favor">{t('dock.runesTag', { r: state.round })}</Morph>
-          </div>
           {pickerSeat === null ? (
             <div className="waiting">{t('dock.oppPicking')}</div>
           ) : (
@@ -1258,12 +1258,9 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
       const w = state.winner;
       return (
         <>
-          <div className="phase-tag">
-            <Morph k="battle">{tx('dock.battleTag', { r: state.round, chip: speedChip })}</Morph>
-          </div>
           <div className="caption-live" aria-live="polite" aria-atomic="true">
             <div className="caption" key={step}>
-              {step < 0 && t('cap.revealed')}
+              {step < 0 && (noRunes ? t('cap.noRunes') : t('cap.revealed'))}
               {curBeat && caption(curBeat, names, prevSnap ?? state.before ?? { hp: [maxHp, maxHp] })}
               {done && (w === null ? t('cap.roundDone') : w === 'draw' ? t('cap.bothFall') : t('over.wins', { name: names[w] }))}
             </div>
@@ -1278,9 +1275,12 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
               </button>
             ))}
           {playing && (
-            <button className="btn ghost small skip" onClick={skipBattle}>
-              {t('hint.skip')}
-            </button>
+            <div className="dock-tools">
+              {speedChip}
+              <button className="btn ghost small skip" onClick={skipBattle}>
+                {t('hint.skip')}
+              </button>
+            </div>
           )}
         </>
       );
@@ -1289,10 +1289,12 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
   };
 
   const dock = renderDock();
-  const reveal = resolving && step < 0;
+  const reveal = resolving && step < 0 && !noRunes;
   const pickerP = pickerSeat !== null ? state.players[pickerSeat] : null;
   const projected = pickerP ? pickerP.tokens + pickerP.dice.reduce((n, d, i) => n + (face(i, d)?.gold ? 1 : 0), 0) : 0;
   const selDef = sel ? POWERS[sel.power] : null;
+  /** No rune of the picker's is affordable: skipping is the only real choice. */
+  const broke = !!pickerP && pickerP.powers.every((id) => POWERS[id].costs[0] > projected);
   const vcPick = viewCard ? state.players[viewCard.seat].pick : null;
   const vcLevel = viewCard && revealed && vcPick?.power === viewCard.id ? vcPick.level : viewCard && sel?.power === viewCard.id && viewCard.seat === pickerSeat ? sel.level : null;
   const pickerShown = pickerSeat !== null && !!pickerP && pickerOpen;
@@ -1300,6 +1302,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
   return (
     <div className={`board3d ${pad ? 'has-pad' : ''} ${pickerShown ? 'picker-open' : ''}`} tabIndex={-1} data-focus-home>
       <div className="scene-host" ref={hostEl} />
+      {roundPill()}
       {renderPlate(top, 'top')}
       <div className="hud-foot" ref={footEl}>
         {renderPlate(view, 'bottom')}
@@ -1339,7 +1342,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
         {banner?.text}
       </div>
       {/* the open rune picker already says what to do, and the banner would sit right over it */}
-      {banner && !pickerShown && (
+      {banner?.show && !pickerShown && (
         <div key={banner.key} className="turn-banner" aria-hidden>
           {banner.text}
         </div>
@@ -1355,9 +1358,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
                 {pk ? (
                   <FavorCard id={pk.power} level={pk.level} compact />
                 ) : (
-                  <div className="card compact none">
-                    <h4>{t('plate.noRune')}</h4>
-                  </div>
+                  <div className="reveal-none">{t('plate.noRune')}</div>
                 )}
               </div>
             );
@@ -1409,7 +1410,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
           )}
           <div className="picker-actions">
             <button
-              className="btn ghost"
+              className={`btn ${broke ? 'primary' : 'ghost'}`}
               onClick={() => {
                 haptic.tap();
                 dispatch({ type: 'pick', by: pickerSeat, pick: null });
@@ -1417,17 +1418,19 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
             >
               {t('hint.noRune')}
             </button>
-            <button
-              className="btn primary"
-              disabled={!sel}
-              onClick={() => {
-                sfx.power();
-                haptic.tap();
-                dispatch({ type: 'pick', by: pickerSeat, pick: sel });
-              }}
-            >
-              {t('hint.cast')}
-            </button>
+            {!broke && (
+              <button
+                className="btn primary"
+                disabled={!sel}
+                onClick={() => {
+                  sfx.power();
+                  haptic.tap();
+                  dispatch({ type: 'pick', by: pickerSeat, pick: sel });
+                }}
+              >
+                {t('hint.cast')}
+              </button>
+            )}
           </div>
         </div>
       )}
