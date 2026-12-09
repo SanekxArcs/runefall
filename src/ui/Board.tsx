@@ -795,6 +795,8 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
       const f = footEl.current?.getBoundingClientRect();
       if (f && f.height > 0) {
         hud.bottom = Math.max(0, host.bottom - f.top) + 14;
+        // the rune reveal ends above the footer, so the battle tools stay live
+        hostEl.current?.parentElement?.style.setProperty('--foot-h', `${Math.max(0, host.bottom - f.top)}px`);
         // and the top row plus the foe's plate cover the top
         const tp = hostEl.current?.parentElement?.querySelector('.plate.top')?.getBoundingClientRect();
         if (tp && tp.height > 0) hud.top = Math.max(0, tp.bottom - host.top) + 6;
@@ -1380,7 +1382,6 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
           <h2>{broke ? t('picker.broke') : local ? t('picker.titleNamed', { name: names[pickerSeat] }) : t('picker.title')}</h2>
           <p className="muted picker-budget">
             {tx(goldFaces ? 'picker.projectedGold' : 'picker.projected', {
-              have: pickerP.tokens,
               gold: goldFaces,
               n: (
                 <b>

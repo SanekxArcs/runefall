@@ -636,3 +636,49 @@ button.pl-status.link {
     );
   }
 }
+
+/* ---------- round 7 ---------- */
+/* the rune reveal dims the table only: round pill and battle tools stay live above it */
+.board3d .round-pill,
+.board3d .dock,
+.board3d .hud-foot {
+  z-index: 21;
+}
+/* revealed runes: the same card face as the picker */
+.reveal .card .corner {
+  display: none;
+}
+/* a side without a rune is a quiet line, nothing that looks tappable */
+.reveal-none {
+  padding: 4px 0;
+  border: 0;
+  background: none;
+}
+@media (max-width: 720px) {
+  .reveal {
+    background: #0a0603f0;
+    backdrop-filter: blur(4px);
+  }
+}
+/* draft: picked cards keep the row line; ring and badge carry the state */
+.draft-grid .card.selected {
+  transform: none;
+}
+@media (max-width: 720px) {
+  /* phones: the two runes side by side between the round pill and your footer */
+  .reveal {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 172px));
+    justify-content: center;
+    align-content: center;
+    align-items: start;
+    gap: 12px;
+    padding: calc(56px + env(safe-area-inset-top)) 10px var(--foot-h, 0px);
+  }
+  .reveal-side {
+    min-width: 0;
+  }
+  .reveal .card {
+    width: 100%;
+  }
+}
