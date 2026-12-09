@@ -1142,7 +1142,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
 
   const speedChip = (
     <button className="speed-chip" onClick={cycleSpeed} aria-label={t('speed.aria', { s: speed })} title={bot ? t('speed.titleBot') : t('speed.titlePvp')}>
-      ▸ {speed}×
+      {speed}×
     </button>
   );
 

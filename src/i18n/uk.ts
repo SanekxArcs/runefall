@@ -379,7 +379,7 @@ export const uk = {
   'picker.titleNamed': '{name}, обери руну на раунд',
   'picker.title': 'Обери руну на раунд',
   'picker.projected': 'Жетонів на руну: {n}',
-  'picker.projectedGold': 'Жетонів на руну: {n} (+{gold} за золоті грані)',
+  'picker.projectedGold': 'Жетонів на руну: {n} (з них {gold} за золоті грані)',
   'picker.broke': 'Не вистачає жетонів',
   'picker.sacrifice': 'Пожертвувати здоровʼя: {n} ♥',
   'float.empty': 'порожньо',

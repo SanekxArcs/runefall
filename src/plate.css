@@ -682,3 +682,25 @@ button.pl-status.link {
     width: 100%;
   }
 }
+
+/* ---------- round 8 ---------- */
+/* battle tools: one type size and weight for the pair */
+.dock-tools .speed-chip,
+.dock-tools .skip {
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+}
+@media (max-width: 720px) {
+  /* the reveal owns the table: no ghost of the foe's plate under it */
+  .board3d:has(.reveal) .plate.top {
+    visibility: hidden;
+  }
+  /* a side without a rune: its line sits in the middle of the card's height */
+  .reveal-side {
+    align-self: stretch;
+  }
+  .reveal-none {
+    margin-block: auto;
+  }
+}
