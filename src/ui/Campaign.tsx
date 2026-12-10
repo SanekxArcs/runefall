@@ -118,7 +118,7 @@ function DailyCard({ daily, today, onFight }: { daily: DailyProgress; today: str
       </ol>
       {next ? (
         <button className="btn daily-go" onClick={() => onFight(next)}>
-          {t('daily.fight', { i: next.index + 1, n: DAILY_FIGHTS })}
+          {t('daily.fight')}
         </button>
       ) : (
         <p className="daily-done">{t('daily.done', { w: wins, n: DAILY_FIGHTS })}</p>

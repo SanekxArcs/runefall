@@ -70,6 +70,7 @@ function NameChip({ name, onChange }: { name: string; onChange: (v: string) => v
           value={name}
           maxLength={18}
           autoFocus
+          onFocus={(e) => e.currentTarget.select()}
           enterKeyHint="done"
           style={{ width: `${Math.max(6, name.length + 2)}ch` }}
           aria-label={t('menu.yourName')}

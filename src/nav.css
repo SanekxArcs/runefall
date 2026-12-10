@@ -655,3 +655,74 @@
   font: inherit;
   font-weight: 700;
 }
+
+/* ==========================================================================
+   Menu council, round 4
+   ========================================================================== */
+/* name chip in edit mode: a visible field (underline + caret) */
+.name-chip.editing .name-chip-input {
+  box-shadow: inset 0 -1px 0 var(--gold-deep);
+  caret-color: var(--gold);
+}
+/* settings: one grid per sound row, ink label (off is shown by the struck icon and the
+   dimmed slider, never by a low-contrast label) */
+.modal-card .set-row {
+  display: grid;
+  grid-template-columns: 116px minmax(0, 1fr);
+  align-items: center;
+  column-gap: 12px;
+  margin-bottom: 4px;
+}
+.modal-card .set-row .toggle,
+.modal-card .set-row .toggle.on {
+  width: auto;
+  justify-content: flex-start;
+  color: #3a2a1a;
+}
+.modal-card .set-row:not(.on) .toggle {
+  color: #6a5432;
+}
+/* settings: dice / table names wrap instead of being cut off */
+.modal-card .look-name {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  display: block;
+  -webkit-line-clamp: unset;
+  line-height: 1.2;
+}
+/* Saga: rune notes use the full card width */
+.saga-rune-list li > span:last-child {
+  flex: 1;
+  min-width: 0;
+}
+.saga-rune-list small {
+  max-width: none;
+  text-wrap: wrap;
+}
+/* Saga facts: room between a key and its value */
+.saga-facts {
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: 16px;
+}
+/* daily tiles: names balanced over their lines */
+.daily-card .daily-foe .saga-who b {
+  text-wrap: balance;
+}
+/* one frame per card: no inner hairline on phones, tiles inside a card are a fill, not a stroke */
+@media (max-width: 720px) {
+  .menu-card::before {
+    display: none;
+  }
+  .daily-card .daily-foe {
+    border-color: transparent;
+    background: #00000030;
+  }
+  .daily-card .daily-foe.next {
+    border-color: var(--gold);
+  }
+  /* step screens: centred a little below the middle, closer to the thumb */
+  .screen.pick {
+    padding-top: 12vh;
+  }
+}
