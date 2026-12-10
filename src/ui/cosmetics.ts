@@ -42,7 +42,7 @@ interface Def {
 
 const DEFS: Def[] = [
   // ---- tables ----
-  { id: 'cloth', kind: 'table', by: null, swatch: 'linear-gradient(135deg,#6c7b72,#4b5a53)' },
+  { id: 'cloth', kind: 'table', by: null, swatch: 'repeating-linear-gradient(0deg,#0000 0 2px,#3a280f22 2px 3px),repeating-linear-gradient(90deg,#0000 0 2px,#3a280f22 2px 3px),linear-gradient(135deg,#a8916a,#7d6a4c)' },
   { id: 'oak', kind: 'table', by: null, swatch: 'repeating-linear-gradient(0deg,#5b3a22 0 14px,#4a2e1a 14px 16px)' },
   {
     id: 'wool',

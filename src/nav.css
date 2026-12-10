@@ -358,3 +358,158 @@
 .modal-card .table-pick.look.locked .look-name {
   color: #5a4630;
 }
+
+/* ==========================================================================
+   Menu council, round 2
+   ========================================================================== */
+/* Saga accordion: the open row and its card are one unit */
+.saga-path > li {
+  gap: 0;
+}
+.saga-path .saga-step.on {
+  border-radius: 8px 8px 0 0;
+  box-shadow: none;
+}
+.saga-path .saga-step.on + .menu-card.saga-detail,
+.saga-path .saga-step.on + .saga-detail-wrap .menu-card.saga-detail {
+  border: 2px solid var(--gold);
+  border-top: 0;
+  border-radius: 0 0 12px 12px;
+}
+.saga-path .saga-step.on + .saga-detail-wrap {
+  border: 2px solid var(--gold);
+  border-top: 0;
+  border-radius: 0 0 12px 12px;
+}
+.saga-path .saga-step.on + .saga-detail-wrap .menu-card.saga-detail {
+  border: 0;
+}
+.saga-path .menu-card.saga-detail::before {
+  display: none;
+}
+/* facts as a small key / value list */
+.saga-facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 12px;
+  row-gap: 4px;
+  margin: 0;
+  font-size: 13px;
+  text-align: left;
+}
+.saga-facts dt {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--parch-dim);
+}
+.saga-facts dd {
+  margin: 0;
+  color: var(--parch);
+}
+.saga-facts dd.got {
+  color: var(--gold);
+}
+.saga-note {
+  margin: 0;
+  font-size: 13px;
+  color: var(--parch-dim);
+}
+/* the Saga progress line is a section caption, like the step screens' captions */
+.screen.saga .saga-sub {
+  align-self: flex-start;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--parch-dim);
+}
+.screen.saga > .saga-progress {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+/* daily: title and date on one line; the next fight is marked by its medallion, not a ring */
+@media (max-width: 720px) {
+  .daily-top {
+    flex-wrap: nowrap;
+  }
+  .daily-date {
+    font-size: 12px;
+    white-space: nowrap;
+  }
+}
+.daily-card .daily-foe.next {
+  border-color: #6e4f2b;
+}
+.daily-card .daily-foe.next .saga-num {
+  background: linear-gradient(#d59633, #8a5314);
+  border-color: var(--gold);
+  color: #1d1006;
+}
+/* settings: sound switches are quiet ghost toggles; on = gold edge, off = dimmed */
+.modal-card .set-row .toggle {
+  width: 150px;
+  min-height: 44px;
+  background: transparent;
+  border: 2px solid #8a6a3a;
+  color: #6a5432;
+}
+.modal-card .set-row .toggle.on {
+  background: #d5963322;
+  border-color: #a8691d;
+  color: #3a2410;
+}
+.modal-card .set-row .toggle svg {
+  width: 18px;
+  height: 18px;
+}
+.modal-card .table-pick.look.locked .look-name {
+  opacity: 1;
+  filter: none;
+  color: #5a4630;
+}
+@media (max-width: 720px) {
+  /* the sheet starts under the top bar instead of cutting through it */
+  .modal-card.settings {
+    margin-top: calc(56px + env(safe-area-inset-top));
+    max-height: calc(100dvh - 72px - env(safe-area-inset-top));
+  }
+}
+.modal-card,
+.stage {
+  scrollbar-width: thin;
+  scrollbar-color: var(--gold-deep) transparent;
+}
+/* keyboard focus on the menu entries and the name chip */
+.menu-entry:focus-visible,
+.name-chip:focus-visible {
+  outline: 3px solid var(--gold);
+  outline-offset: 3px;
+}
+/* online: a calm input placeholder and a scan icon that sits on the text line */
+.code-input::placeholder {
+  opacity: 0.8;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: none;
+}
+.scan-btn .btn-ico {
+  width: 18px;
+  height: 18px;
+  vertical-align: -3px;
+}
+/* bot step: the strength hint lines up with the captions */
+.screen.pick .level-hint {
+  text-align: left;
+  color: var(--parch-dim);
+}
+@media (max-width: 720px) {
+  .daily-top h3 {
+    flex: 0 1 auto;
+    min-width: 0;
+    white-space: nowrap;
+    font-size: 18px;
+  }
+}

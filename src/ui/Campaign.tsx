@@ -90,9 +90,11 @@ function DailyCard({ daily, today, onFight }: { daily: DailyProgress; today: str
         <h3 id="daily-head">{t('daily.title')}</h3>
         <span className="daily-date">{dayLabel(today)}</span>
       </div>
-      <p className="daily-streak">
-        <span title={t('daily.rule')}>{tx('daily.streak', { s: <b>{streak}</b>, b: <b>{daily.bestStreak}</b> })}</span>
-      </p>
+      {(streak > 0 || daily.bestStreak > 0) && (
+        <p className="daily-streak">
+          <span title={t('daily.rule')}>{tx('daily.streak', { s: <b>{streak}</b>, b: <b>{daily.bestStreak}</b> })}</span>
+        </p>
+      )}
       <ol className="daily-foes">
         {foes.map((f, i) => {
           const r = daily.results[i];
@@ -140,6 +142,7 @@ function FoeDetail({
   head?: boolean;
 }) {
   const ft = foeText(foe);
+  const cosmetic = foe.kind === 'saga' ? rewardFor(foe.id) : undefined;
   return (
     <section className={`menu-card saga-detail ${head ? '' : 'no-head'}`} aria-live="polite">
       {head && (
@@ -162,13 +165,31 @@ function FoeDetail({
           </li>
         ))}
       </ul>
-      <div className="saga-facts">
-        <span>{t('saga.strength', { s: strengthLabel(foe.strength) })}</span>
-        <span>{t('saga.hp', { a: foe.hp[0], b: foe.hp[1] })}</span>
-        {ft.note && <span>{ft.note}</span>}
-        {foe.kind === 'saga' && <span>{t('over.trophy', { name: ft.reward })}</span>}
-        {wins > 0 && <span>{t('saga.wins', { n: wins })}</span>}
-      </div>
+      {ft.note && <p className="saga-note">{ft.note}</p>}
+      <dl className="saga-facts">
+        <dt>{t('saga.k.strength')}</dt>
+        <dd>{strengthLabel(foe.strength)}</dd>
+        <dt>{t('saga.k.hp')}</dt>
+        <dd>{t('saga.hpVal', { a: foe.hp[0], b: foe.hp[1] })}</dd>
+        {cosmetic && (
+          <>
+            <dt>{t('saga.k.prize')}</dt>
+            <dd className={wins > 0 ? 'got' : ''}>{t(wins > 0 ? 'saga.prizeValGot' : 'saga.prizeVal', { name: cosmetic.name })}</dd>
+          </>
+        )}
+        {foe.kind === 'saga' && (
+          <>
+            <dt>{t('saga.k.trophy')}</dt>
+            <dd>{ft.reward}</dd>
+          </>
+        )}
+        {wins > 0 && (
+          <>
+            <dt>{t('saga.k.wins')}</dt>
+            <dd>{wins}</dd>
+          </>
+        )}
+      </dl>
       <button className="btn primary big" disabled={locked} onClick={onFight}>
         {locked ? t('saga.locked') : t('saga.fight')}
       </button>
@@ -210,7 +231,6 @@ export function Campaign({ onFight }: { onFight: (foe: Foe) => void }) {
         {SAGA.map((f, i) => {
           const locked = i > progress.unlocked;
           const won = (progress.wins[f.id] ?? 0) > 0;
-          const prize = rewardFor(f.id);
           return (
             <li key={f.id}>
               <button
@@ -227,17 +247,12 @@ export function Campaign({ onFight }: { onFight: (foe: Foe) => void }) {
                 <span className="saga-who">
                   <b>{locked ? '???' : foeName(f)}</b>
                   <small>{foeText(f).title}</small>
-                  {prize && !locked && (
-                    <small className={`saga-prize ${won ? 'got' : ''}`}>
-                      {t('over.reward', { name: prize.name })}
-                    </small>
-                  )}
                 </span>
                 {locked ? (
                   <span className="saga-lock" role="img" aria-label={t('saga.lockAria')}>
                     <LockIcon />
                   </span>
-                ) : (
+                ) : sel === i ? null : (
                   <RuneChips runes={f.runes} />
                 )}
               </button>
