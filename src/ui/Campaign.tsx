@@ -211,7 +211,8 @@ export function Campaign({ onFight }: { onFight: (foe: Foe) => void }) {
   return (
     <div className="screen saga">
       <h2 className="title-sm saga-head">{t('saga.title')}</h2>
-      <DailyCard daily={daily} today={today} onFight={onFight} />
+      {/* a new player starts on the Saga's first foe; the daily card waits below the path */}
+      {beaten > 0 && <DailyCard daily={daily} today={today} onFight={onFight} />}
       <div className="saga-progress">
         <p className="muted saga-sub">
           {sagaDone(progress) ? t('saga.done') : t('saga.beaten', { n: beaten, total: SAGA.length })}
@@ -306,6 +307,7 @@ export function Campaign({ onFight }: { onFight: (foe: Foe) => void }) {
             ))}
         </li>
       </ol>
+      {beaten === 0 && <DailyCard daily={daily} today={today} onFight={onFight} />}
     </div>
   );
 }

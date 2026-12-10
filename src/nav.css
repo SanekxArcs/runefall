@@ -840,3 +840,45 @@
     display: none;
   }
 }
+
+/* ==========================================================================
+   Menu council, round 7
+   ========================================================================== */
+/* daily tiles on phones: the strength words share one bottom line */
+@media (max-width: 720px) {
+  .daily-card .daily-foe .saga-who {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+  }
+  .daily-card .daily-foe .saga-who small {
+    margin-top: auto;
+    padding-top: 2px;
+  }
+}
+/* join row: the field is at least as wide as the button; quiet placeholder, ghost border */
+.join-row .code-input {
+  flex: 1 1 0;
+  min-width: 132px;
+  border-color: #6e5536;
+}
+.join-row .code-input::placeholder {
+  font-size: 14px;
+  letter-spacing: 0.06em;
+  color: var(--parch-dim);
+}
+.join-row .btn:not(.scan-btn) {
+  flex: 0 1 auto;
+  padding-inline: 12px;
+  letter-spacing: 0.04em;
+}
+/* phones: the main menu sits on the same optical line as the step screens */
+@media (max-width: 720px) {
+  .screen.menu {
+    padding-top: 8vh;
+  }
+}
+.join-row .btn:not(.scan-btn) {
+  flex: 0 0 auto;
+  padding-inline: 16px;
+}

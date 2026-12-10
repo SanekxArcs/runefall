@@ -58,7 +58,7 @@ export const uk = {
   'menu.net.host': 'Створити кімнату',
   'menu.or': 'або',
   'menu.codePlaceholder': 'Код',
-  'menu.join': 'Приєднатися',
+  'menu.join': 'Увійти',
   'menu.scan': 'Сканувати QR-код',
   'menu.rules': 'Правила гри',
   'menu.progress': 'Досягнення і статистика',

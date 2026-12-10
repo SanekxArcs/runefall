@@ -78,6 +78,8 @@ function NameChip({ name, onChange }: { name: string; onChange: (v: string) => v
           onBlur={() => setEdit(false)}
           onKeyDown={(e) => (e.key === 'Enter' || e.key === 'Escape') && setEdit(false)}
         />
+        {/* the pencil's slot stays, so the chip keeps its width while editing */}
+        <svg viewBox="0 0 24 24" aria-hidden className="name-chip-pen" style={{ visibility: 'hidden' }} />
       </span>
     );
   return (
