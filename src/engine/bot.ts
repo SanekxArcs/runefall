@@ -289,8 +289,8 @@ function runePlans(s: GameState, seat: Seat): (Pick | null)[] {
   const out: (Pick | null)[] = [null];
   for (const power of p.powers) {
     const def = POWERS[power];
-    // assume a couple of gold faces will come
-    const budget = p.tokens + 2;
+    // runes are bought with the tokens held at the start of the round
+    const budget = p.tokens;
     for (const level of [2, 1, 0] as const) {
       if (def.costs[level] > budget) continue;
       if (def.sacrifice && p.hp - 2 < 9) continue;
@@ -333,8 +333,8 @@ const REACTIVE: PowerId[] = ['thief', 'vengeance', 'doom', 'bloodpledge'];
 /** Every pick a player could make this round (null = skip), limited to what they could afford. */
 function options(s: GameState, seat: Seat): (Pick | null)[] {
   const p = s.players[seat];
-  const gold = p.dice.reduce((n, d, i) => n + (face(i, d)?.gold ? 1 : 0), 0);
-  const budget = p.tokens + gold;
+  // only the tokens held at the start of the round can buy a rune
+  const budget = p.tokens;
   const out: (Pick | null)[] = [null];
   for (const power of p.powers) {
     const def = POWERS[power];

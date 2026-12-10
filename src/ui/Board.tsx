@@ -1305,8 +1305,8 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
   const dock = renderDock();
   const reveal = resolving && step < 0 && !noRunes;
   const pickerP = pickerSeat !== null ? state.players[pickerSeat] : null;
-  const goldFaces = pickerP ? pickerP.dice.reduce((n, d, i) => n + (face(i, d)?.gold ? 1 : 0), 0) : 0;
-  const projected = pickerP ? pickerP.tokens + goldFaces : 0;
+  // runes are bought with the tokens held at the start of the round
+  const projected = pickerP ? pickerP.tokens : 0;
   const selDef = sel ? POWERS[sel.power] : null;
   /** No rune of the picker's is affordable: skipping is the only real choice. */
   const broke = !!pickerP && pickerP.powers.every((id) => POWERS[id].costs[0] > projected);
@@ -1388,8 +1388,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
           </button>
           <h2>{broke ? t('picker.broke') : local ? t('picker.titleNamed', { name: names[pickerSeat] }) : t('picker.title')}</h2>
           <p className="muted picker-budget">
-            {tx(goldFaces ? 'picker.projectedGold' : 'picker.projected', {
-              gold: goldFaces,
+            {tx('picker.projected', {
               n: (
                 <b>
                   {projected}

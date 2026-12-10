@@ -366,6 +366,9 @@ function applyUnsafe(prev: GameState, action: Action, rng: Rng): GameState {
         if (typeof pk.power !== 'string' || !isPowerId(pk.power)) return prev;
         if (!me.powers.includes(pk.power)) return prev;
         if (!Number.isInteger(pk.level) || ![0, 1, 2].includes(pk.level)) return prev;
+        // a rune is bought with the tokens held when the round started; gold faces rolled this
+        // round only count when the rune is paid in battle (and steals can still make it fail)
+        if (POWERS[pk.power].costs[pk.level] > me.tokens) return prev;
         if (pk.x !== undefined && !isFiniteNum(pk.x)) return prev;
         if (POWERS[pk.power].sacrifice) {
           const x = Math.floor(pk.x ?? 0);

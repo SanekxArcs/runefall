@@ -66,12 +66,22 @@ describe('engine', () => {
     expect(s.players[1].hp).toBe(15);
   });
 
-  it('fails a power without tokens', () => {
+  it('cannot pick a rune the round-start purse does not cover', () => {
     let s = toFavor(seq([0.4]));
+    s.players[0].tokens = POWERS.thunder.costs[2] - 1;
+    const before = s;
     s = apply(s, { type: 'pick', by: 0, pick: { power: 'thunder', level: 2 } });
-    s = apply(s, { type: 'pick', by: 1, pick: null });
-    const e = s.events.find((x) => x.t === 'power');
-    expect(e && e.t === 'power' && e.ok).toBe(false);
+    expect(s).toBe(before);
+    expect(s.players[0].pickDone).toBe(false);
+    // the level it can pay for is fine
+    s = apply(s, { type: 'pick', by: 0, pick: { power: 'thunder', level: 1 } });
+    expect(s.players[0].pickDone).toBe(true);
+  });
+
+  it('in the first round nothing can be bought: gold faces count only from the battle on', () => {
+    let s = toFavor(seq([0.4]));
+    expect(s.players[0].tokens).toBe(0);
+    for (const level of [0, 1, 2] as const) expect(apply(s, { type: 'pick', by: 0, pick: { power: 'apple', level } })).toBe(s);
   });
 
   it('plays until someone wins', () => {
@@ -288,54 +298,33 @@ describe('thief', () => {
     expect(powerEvent(s, 'thief')?.amount).toBe(0);
   });
 
-  it('a pick the opponent cannot afford fails as usual, thief or not', () => {
+  it('a level above the round-start purse cannot be picked, thief or not', () => {
     let s = toFavor(seq([0.7]));
-    // enough for fury level 2, not for level 3
-    const purse = POWERS.fury.costs[2] - 1;
-    expect(purse).toBeGreaterThanOrEqual(POWERS.fury.costs[1]);
-    s.players[0].tokens = purse;
+    s.players[0].tokens = POWERS.fury.costs[2] - 1;
     s.players[1].tokens = 10;
-    s = pick(s, 0, 'fury', 2);
-    s = pick(s, 1, 'thief');
-    expect(powerEvent(s, 'thief')?.amount).toBe(1);
-    const f = powerEvent(s, 'fury');
-    expect(f?.ok).toBe(false);
-    expect(f?.cancelled).toBeUndefined();
-    expect(f?.cost).toBe(POWERS.fury.costs[2]);
-    expect(s.players[0].tokens).toBe(purse);
-    expect(s.players[1].hp).toBe(15 - 6);
-  });
-
-  it('still lowers an affordable pick and charges the lower cost', () => {
-    let s = toFavor(seq([0.7]));
-    s.players[0].tokens = 20;
-    s.players[1].tokens = 10;
-    s = pick(s, 0, 'fury', 2);
-    s = pick(s, 1, 'thief');
-    const f = powerEvent(s, 'fury');
-    expect(f?.ok).toBe(true);
-    expect(f?.level).toBe(1);
-    expect(f?.from).toBe(2);
-    expect(f?.cost).toBe(POWERS.fury.costs[1]);
-    expect(s.players[0].tokens).toBe(20 - POWERS.fury.costs[1]);
+    const before = s;
+    expect(pick(s, 0, 'fury', 2)).toBe(before);
+    s = pick(s, 0, 'fury', 1);
+    expect(s.players[0].pickDone).toBe(true);
   });
 
   describe('judges a post-combat rune when it is paid, after the steals', () => {
-    // seat 0: thunder level 2 (cost 10) with 9 tokens, three hands steal 3 before thunder is paid
+    // seat 0 buys thunder level 2 (cost 10) with exactly 10 tokens at the start of the round
     const gold = (s: GameState, seat: Seat) => s.players[seat].dice.filter((d, i) => DICE[i][d.face].gold).length;
-    const setup = (thief: boolean, purse1 = 10) => {
+    const cost = POWERS.thunder.costs[1];
+    const setup = (thief: boolean) => {
       let s = toFavor(seq([0.7]));
       s.first = 0;
-      setFaces(s, 0, ['hand', 'hand', 'hand', 'helm', 'helm', 'helm']);
-      setFaces(s, 1, ['helm', 'helm', 'shield', 'shield', 'helm', 'arrow']);
-      // gilded faces pay out first: start so that seat 0 holds exactly 9 after them
-      s.players[0].tokens = 9 - gold(s, 0);
-      s.players[1].tokens = purse1 - gold(s, 1);
+      setFaces(s, 0, ['helm', 'helm', 'helm', 'shield', 'shield', 'helm']);
+      setFaces(s, 1, ['helm', 'helm', 'shield', 'shield', 'helm', 'helm']);
+      s.players[0].tokens = cost;
+      s.players[1].tokens = 10;
       s = pick(s, 0, 'thunder', 1);
+      expect(s.players[0].pickDone).toBe(true);
       return pick(s, 1, thief ? 'thief' : null);
     };
 
-    it('fires at full level without a thief', () => {
+    it('fires at full level when the purse still covers it', () => {
       const s = setup(false);
       expect(powerEvent(s, 'thunder')?.ok).toBe(true);
       expect(s.players[1].hp).toBe(15 - POWERS.thunder.values[1]);
@@ -348,16 +337,25 @@ describe('thief', () => {
       expect(t?.level).toBe(0);
       expect(t?.from).toBe(1);
       expect(s.players[1].hp).toBe(15 - POWERS.thunder.values[0]);
-      // 9 + 3 stolen - 6 paid
-      expect(s.players[0].tokens).toBe(9 + 3 - POWERS.thunder.costs[0]);
+      expect(s.players[0].tokens).toBe(cost + gold(s, 0) - POWERS.thunder.costs[0]);
     });
 
-    it('fails as usual when even the steals do not cover the original cost', () => {
-      const s = setup(true, POWERS.thief.costs[0]); // thief's whole cost goes, so nothing is left to steal
+    it('fails without spending anything when steals leave too few tokens; the rest carries over', () => {
+      let s = toFavor(seq([0.7]));
+      s.first = 0;
+      // plain faces only (no gold): three hands take 3 of seat 0's 10 tokens before thunder is paid
+      setFaces(s, 0, ['axe', 'axe', 'axe', 'axe', 'axe', 'axe']);
+      setFaces(s, 1, ['helm', 'helm', 'hand', 'shield', 'hand', 'hand']);
+      expect(gold(s, 0) + gold(s, 1)).toBe(0);
+      s.players[0].tokens = cost;
+      s.players[1].tokens = 0;
+      s = pick(s, 0, 'thunder', 1);
+      s = pick(s, 1, null);
       const t = powerEvent(s, 'thunder');
       expect(t?.ok).toBe(false);
       expect(t?.cancelled).toBeUndefined();
-      expect(t?.cost).toBe(POWERS.thunder.costs[1]);
+      expect(t?.cost).toBe(cost);
+      expect(s.players[0].tokens).toBe(cost - 3);
     });
   });
 });
