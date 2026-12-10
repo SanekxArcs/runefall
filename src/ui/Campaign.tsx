@@ -91,8 +91,7 @@ function DailyCard({ daily, today, onFight }: { daily: DailyProgress; today: str
         <span className="daily-date">{dayLabel(today)}</span>
       </div>
       <p className="daily-streak">
-        <span>{tx('daily.streak', { s: <b>{streak}</b>, b: <b>{daily.bestStreak}</b> })}</span>
-        <small>{t('daily.rule')}</small>
+        <span title={t('daily.rule')}>{tx('daily.streak', { s: <b>{streak}</b>, b: <b>{daily.bestStreak}</b> })}</span>
       </p>
       <ol className="daily-foes">
         {foes.map((f, i) => {
@@ -116,7 +115,7 @@ function DailyCard({ daily, today, onFight }: { daily: DailyProgress; today: str
         })}
       </ol>
       {next ? (
-        <button className="btn primary big" onClick={() => onFight(next)}>
+        <button className="btn daily-go" onClick={() => onFight(next)}>
           {t('daily.fight', { i: next.index + 1, n: DAILY_FIGHTS })}
         </button>
       ) : (
@@ -126,13 +125,29 @@ function DailyCard({ daily, today, onFight }: { daily: DailyProgress; today: str
   );
 }
 
-function FoeDetail({ foe, locked, wins, onFight }: { foe: Foe; locked: boolean; wins: number; onFight: () => void }) {
-  const cosmetic = foe.kind === 'saga' ? rewardFor(foe.id) : undefined;
+function FoeDetail({
+  foe,
+  locked,
+  wins,
+  onFight,
+  head = true,
+}: {
+  foe: Foe;
+  locked: boolean;
+  wins: number;
+  onFight: () => void;
+  /** Name and title on top; off when the row right above already shows them. */
+  head?: boolean;
+}) {
   const ft = foeText(foe);
   return (
-    <section className="menu-card saga-detail" aria-live="polite">
-      <h3>{locked ? '???' : ft.name}</h3>
-      <div className="saga-title">{ft.title}</div>
+    <section className={`menu-card saga-detail ${head ? '' : 'no-head'}`} aria-live="polite">
+      {head && (
+        <>
+          <h3>{locked ? '???' : ft.name}</h3>
+          <div className="saga-title">{ft.title}</div>
+        </>
+      )}
       <p className="saga-blurb">{ft.blurb}</p>
       <ul className="saga-rune-list">
         {foe.runes.map((r) => (
@@ -152,11 +167,6 @@ function FoeDetail({ foe, locked, wins, onFight }: { foe: Foe; locked: boolean; 
         <span>{t('saga.hp', { a: foe.hp[0], b: foe.hp[1] })}</span>
         {ft.note && <span>{ft.note}</span>}
         {foe.kind === 'saga' && <span>{t('over.trophy', { name: ft.reward })}</span>}
-        {cosmetic && (
-          <span className={`saga-prize ${wins > 0 ? 'got' : ''}`}>
-            {t(wins > 0 ? 'saga.prizeGot' : 'saga.prizeFirst', { name: cosmetic.name })}
-          </span>
-        )}
         {wins > 0 && <span>{t('saga.wins', { n: wins })}</span>}
       </div>
       <button className="btn primary big" disabled={locked} onClick={onFight}>
@@ -183,6 +193,7 @@ export function Campaign({ onFight }: { onFight: (foe: Foe) => void }) {
         <p className="muted saga-sub">
           {sagaDone(progress) ? t('saga.done') : t('saga.beaten', { n: beaten, total: SAGA.length })}
         </p>
+        {beaten > 0 && (
         <div
           className="saga-bar"
           role="progressbar"
@@ -193,6 +204,7 @@ export function Campaign({ onFight }: { onFight: (foe: Foe) => void }) {
         >
           <i style={{ width: `${(beaten / SAGA.length) * 100}%` }} />
         </div>
+        )}
       </div>
       <ol className="saga-path">
         {SAGA.map((f, i) => {
@@ -215,9 +227,9 @@ export function Campaign({ onFight }: { onFight: (foe: Foe) => void }) {
                 <span className="saga-who">
                   <b>{locked ? '???' : foeName(f)}</b>
                   <small>{foeText(f).title}</small>
-                  {prize && (
+                  {prize && !locked && (
                     <small className={`saga-prize ${won ? 'got' : ''}`}>
-                      {won ? t('over.reward', { name: prize.name }) : t('saga.prizeLocked')}
+                      {t('over.reward', { name: prize.name })}
                     </small>
                   )}
                 </span>
@@ -230,7 +242,7 @@ export function Campaign({ onFight }: { onFight: (foe: Foe) => void }) {
                 )}
               </button>
               {sel === i && (
-                <FoeDetail key={f.id} foe={f} locked={locked} wins={progress.wins[f.id] ?? 0} onFight={() => onFight(f)} />
+                <FoeDetail key={f.id} foe={f} locked={locked} head={false} wins={progress.wins[f.id] ?? 0} onFight={() => onFight(f)} />
               )}
             </li>
           );

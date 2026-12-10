@@ -137,10 +137,13 @@ const save = (k: string, v: string) => {
 };
 
 /** Match length for quick games: a compact segmented control (shared by the menu cards). */
+/** Match lengths shortest first, so the row reads as a scale. */
+const LENGTH_ORDER: Variant[] = ['short', 'normal', 'long'];
+
 function VariantPick({ value, onPick }: { value: Variant; onPick: (v: Variant) => void }) {
   return (
     <div className="variant-pick" role="radiogroup" aria-label={t('menu.variant')}>
-      {VARIANTS.map((v) => (
+      {LENGTH_ORDER.map((v) => (
         <button
           key={v}
           role="radio"
@@ -681,7 +684,6 @@ export default function App() {
       <div className="screen pick">
         <h2 className="title-sm pick-head">{t('menu.local.title')}</h2>
         <section className="menu-card">
-          <p className="level-hint">{t('menu.local.you', { name: name1 || t('player.1') })}</p>
           <label>
             {t('menu.local.second')} <input value={name2} maxLength={18} onChange={(e) => setName2(e.target.value)} />
           </label>
@@ -724,7 +726,8 @@ export default function App() {
       </div>
     );
   } else if (mode === 'saga') {
-    body = <Campaign onFight={nav(showIntro)} />;
+    // the open foe's card in the Saga is the intro: "До бою" starts the fight right away
+    body = <Campaign onFight={nav(startFoe)} />;
   } else if (mode === 'intro' && foe) {
     body = <FoeIntro key={foe.id} foe={foe} kicker={foeKicker(foe)} reward={foeRewardLine(foe)} onFight={nav(() => startFoe(foe))} onBack={nav(backToSaga)} />;
   } else if (!game) {

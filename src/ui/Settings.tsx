@@ -121,7 +121,7 @@ export function Settings({
 
       <div className="set-links">
         <button className="btn ghost" onClick={onRules}>
-          <Icon name="rules" className="btn-ico" /> {t('menu.rules')}
+          {t('menu.rules')}
         </button>
         <button className="btn ghost" onClick={onProgress}>
           {t('menu.progress')}
