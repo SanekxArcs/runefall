@@ -429,7 +429,7 @@ export const uk = {
   'saga.beaten': 'Переможено {n}/{total}',
   'saga.barAria': 'Прогрес Саги',
   'saga.lockAria': 'закрито',
-  'trials.title': 'Випробування',
+  'trials.title': 'Нескінченні випробування',
   'trials.streak': 'Серія: {s} · рекорд: {b}',
   'trials.after': 'Після {n}-го суперника{rec}',
   'trials.afterRec': ' · рекорд: {b}',

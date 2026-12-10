@@ -288,7 +288,13 @@ export function Campaign({ onFight }: { onFight: (foe: Foe) => void }) {
                     })}
               </small>
             </span>
-            {open && <RuneChips runes={trial.runes} />}
+            {open ? (
+              <RuneChips runes={trial.runes} />
+            ) : (
+              <span className="saga-lock" role="img" aria-label={t('saga.lockAria')}>
+                <LockIcon />
+              </span>
+            )}
           </button>
           {sel === 'trial' &&
             (open ? (

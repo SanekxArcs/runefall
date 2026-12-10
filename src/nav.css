@@ -882,3 +882,24 @@
   flex: 0 0 auto;
   padding-inline: 16px;
 }
+
+/* ==========================================================================
+   Menu council, round 8 (final, applied after the last review)
+   ========================================================================== */
+/* join row: one frame colour for the field, the disabled button and the scan button */
+.join-row .btn.btn:disabled {
+  border-color: #6e5536;
+  background: transparent;
+}
+.join-row .btn.scan-btn {
+  border-color: #6e5536;
+}
+/* code field: left-aligned placeholder like the other name field, the typed code centred */
+.join-row .code-input:placeholder-shown {
+  text-align: left;
+  padding-left: 14px;
+}
+/* the locked endless-trials row speaks the same locked language as the foe rows */
+.saga-path .saga-step.trial.locked .saga-who b {
+  color: var(--parch-dim);
+}
