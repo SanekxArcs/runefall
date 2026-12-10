@@ -66,7 +66,7 @@ export const uk = {
   'menu.navAria': 'Режими гри',
   'menu.editName': 'Твоє імʼя: {name}. Змінити',
   'menu.saga.short': '13 суперників і нескінченні випробування',
-  'menu.bot.short': 'Один на один із ботом',
+  'menu.bot.short': 'Сила й довжина бою на вибір',
   'menu.local.short': 'Удвох на одному пристрої',
   'menu.net.short': 'Кімната з кодом або QR для друга',
   'menu.local.you': 'Гравець 1: {name}',

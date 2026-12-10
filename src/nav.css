@@ -726,3 +726,61 @@
     padding-top: 12vh;
   }
 }
+
+/* ==========================================================================
+   Menu council, round 5
+   ========================================================================== */
+/* name edit: the selection uses the palette, the selection itself is the edit cue */
+.name-chip-input::selection {
+  background: #e0ac3e59;
+  color: var(--parch);
+}
+.name-chip.editing .name-chip-input {
+  box-shadow: none;
+}
+/* one frame per card at every width; tiles inside a card are a fill, not a stroke */
+.menu-card::before {
+  display: none;
+}
+.daily-card .daily-foe,
+.daily-card .daily-foe.next {
+  border-color: transparent;
+  background: #00000030;
+}
+/* the next daily foe is marked by its gold medallion alone; the daily button is a plain wood button */
+.daily-card .btn.daily-go {
+  border-color: #6e5536;
+}
+/* top bar on the same gutter as the content below it */
+@media (max-width: 720px) {
+  .stage > .toolbar {
+    left: calc(14px + env(safe-area-inset-left));
+    right: calc(14px + env(safe-area-inset-right));
+  }
+}
+/* sound rows: icons on one 20px box */
+.modal-card .set-row .toggle svg {
+  width: 20px;
+  height: 20px;
+  flex: none;
+}
+.modal-card .set-row:not(.on) input[type='range'] {
+  opacity: 1;
+}
+/* focus on parchment: the deep gold ring (gold on parchment is under 3:1) */
+.modal-card :is(.btn, .toggle, .table-pick, .close, input):focus-visible {
+  outline-color: var(--gold-deep);
+  box-shadow: 0 0 0 6px #8d641633;
+}
+/* join row: code, join, and the QR scan as a square camera button */
+.join-row .btn.scan-btn {
+  flex: none;
+  width: 48px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+}
+.join-row .btn.scan-btn svg {
+  width: 20px;
+  height: 20px;
+}

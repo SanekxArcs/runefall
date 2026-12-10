@@ -731,10 +731,10 @@ export default function App() {
             <button className="btn" onClick={nav(() => startJoin())} disabled={normalizeCode(joinCode).length < CODE_LEN}>
               {t('menu.join')}
             </button>
+            <button className="btn ghost scan-btn" onClick={() => setScan(true)} aria-label={t('menu.scan')} title={t('menu.scan')}>
+              <Icon name="camera" />
+            </button>
           </div>
-          <button className="btn ghost scan-btn" onClick={() => setScan(true)}>
-            <Icon name="camera" className="btn-ico" /> {t('menu.scan')}
-          </button>
         </section>
       </div>
     );

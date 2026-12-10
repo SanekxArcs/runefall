@@ -132,7 +132,7 @@ export function Settings({
       <section>
         <h4>{t('set.sound')}</h4>
         <div className={`set-row ${snd.sfx ? 'on' : ''}`}>
-          <button className={`toggle ${snd.sfx ? 'on' : ''}`} onClick={() => setSound({ sfx: !snd.sfx })} aria-pressed={snd.sfx}>
+          <button className={`toggle ${snd.sfx ? 'on' : ''}`} onClick={() => setSound(snd.sfx ? { sfx: false } : { sfx: true, sfxVol: snd.sfxVol || 0.8 })} aria-pressed={snd.sfx}>
             <Icon name={snd.sfx ? 'speaker' : 'speakerOff'} />
             {t('set.sfx')}
           </button>
@@ -141,15 +141,18 @@ export function Settings({
             min={0}
             max={1}
             step={0.05}
-            value={snd.sfxVol}
-            disabled={!snd.sfx}
+            value={snd.sfx ? snd.sfxVol : 0}
             aria-label={t('set.sfxVol')}
-            onChange={(e) => setSound({ sfxVol: Number(e.target.value) })}
+            onChange={(e) => {
+              // one decision per channel: moving the slider turns it on, 0 turns it off
+              const v = Number(e.target.value);
+              setSound({ sfxVol: v, sfx: v > 0 });
+            }}
             onPointerUp={() => sfx.select()}
           />
         </div>
         <div className={`set-row ${snd.music ? 'on' : ''}`}>
-          <button className={`toggle ${snd.music ? 'on' : ''}`} onClick={() => setSound({ music: !snd.music })} aria-pressed={snd.music}>
+          <button className={`toggle ${snd.music ? 'on' : ''}`} onClick={() => setSound(snd.music ? { music: false } : { music: true, musicVol: snd.musicVol || 0.6 })} aria-pressed={snd.music}>
             <Icon name="music" />
             {t('set.music')}
           </button>
@@ -158,10 +161,12 @@ export function Settings({
             min={0}
             max={1}
             step={0.05}
-            value={snd.musicVol}
-            disabled={!snd.music}
+            value={snd.music ? snd.musicVol : 0}
             aria-label={t('set.musicVol')}
-            onChange={(e) => setSound({ musicVol: Number(e.target.value) })}
+            onChange={(e) => {
+              const v = Number(e.target.value);
+              setSound({ musicVol: v, music: v > 0 });
+            }}
           />
         </div>
       </section>
