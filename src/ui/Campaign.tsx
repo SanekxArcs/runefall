@@ -107,7 +107,9 @@ function DailyCard({ daily, today, onFight }: { daily: DailyProgress; today: str
               <span className="saga-who">
                 <b>{foeName(f)}</b>
                 <small>
-                  {t(state === 'won' ? 'daily.won' : state === 'lost' ? 'daily.lost' : state === 'next' ? 'daily.next' : 'daily.after')} ·{' '}
+                  <span className="daily-state">
+                    {t(state === 'won' ? 'daily.won' : state === 'lost' ? 'daily.lost' : state === 'next' ? 'daily.next' : 'daily.after')} ·{' '}
+                  </span>
                   {strengthLabel(f.strength)}
                 </small>
               </span>

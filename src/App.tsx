@@ -732,7 +732,7 @@ export default function App() {
               {t('menu.join')}
             </button>
             <button className="btn ghost scan-btn" onClick={() => setScan(true)} aria-label={t('menu.scan')} title={t('menu.scan')}>
-              <Icon name="camera" />
+              <Icon name="qr" />
             </button>
           </div>
         </section>
