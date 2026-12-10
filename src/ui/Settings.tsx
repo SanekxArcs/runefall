@@ -131,7 +131,7 @@ export function Settings({
 
       <section>
         <h4>{t('set.sound')}</h4>
-        <div className="set-row">
+        <div className={`set-row ${snd.sfx ? 'on' : ''}`}>
           <button className={`toggle ${snd.sfx ? 'on' : ''}`} onClick={() => setSound({ sfx: !snd.sfx })} aria-pressed={snd.sfx}>
             <Icon name={snd.sfx ? 'speaker' : 'speakerOff'} />
             {t('set.sfx')}
@@ -148,7 +148,7 @@ export function Settings({
             onPointerUp={() => sfx.select()}
           />
         </div>
-        <div className="set-row">
+        <div className={`set-row ${snd.music ? 'on' : ''}`}>
           <button className={`toggle ${snd.music ? 'on' : ''}`} onClick={() => setSound({ music: !snd.music })} aria-pressed={snd.music}>
             <Icon name="music" />
             {t('set.music')}

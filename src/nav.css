@@ -513,3 +513,145 @@
     font-size: 18px;
   }
 }
+
+/* ==========================================================================
+   Menu council, round 3
+   ========================================================================== */
+/* settings: a sound switch is icon + label, no box (boxes mean "opens a page");
+   off = struck speaker, dimmed label and slider */
+.modal-card .set-row .toggle,
+.modal-card .set-row .toggle.on {
+  width: 128px;
+  min-height: 44px;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--gold-deep);
+}
+.modal-card .set-row:not(.on) .toggle {
+  color: #6a543299;
+}
+.modal-card .set-row:not(.on) .toggle svg {
+  opacity: 0.5;
+}
+.modal-card .set-row:not(.on) input[type='range'] {
+  opacity: 0.4;
+}
+/* the volume sliders: themed track and thumb, a finger-sized hit area */
+.modal-card .set-row input[type='range'] {
+  appearance: none;
+  -webkit-appearance: none;
+  height: 44px;
+  background: transparent;
+  cursor: pointer;
+}
+.modal-card .set-row input[type='range']::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 3px;
+  background: #d9c296;
+  box-shadow: inset 0 0 0 1px #8a6a3a;
+}
+.modal-card .set-row input[type='range']::-moz-range-track {
+  height: 6px;
+  border-radius: 3px;
+  background: #d9c296;
+  box-shadow: inset 0 0 0 1px #8a6a3a;
+}
+.modal-card .set-row input[type='range']::-moz-range-progress {
+  height: 6px;
+  border-radius: 3px;
+  background: #a0661c;
+}
+.modal-card .set-row input[type='range']::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 22px;
+  height: 22px;
+  margin-top: -8px;
+  border-radius: 50%;
+  background: #a0661c;
+  box-shadow: 0 0 0 2px #f1e4c6, 0 1px 3px #0006;
+}
+.modal-card .set-row input[type='range']::-moz-range-thumb {
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 50%;
+  background: #a0661c;
+  box-shadow: 0 0 0 2px #f1e4c6, 0 1px 3px #0006;
+}
+/* step screens on phones: title and card centred, so the main button sits in the thumb zone
+   without leaving the top half empty */
+@media (max-width: 720px) {
+  .screen.pick {
+    justify-content: center;
+    padding-bottom: calc(24px + env(safe-area-inset-bottom));
+  }
+}
+/* one rhythm on every step card: groups 18px apart, caption 6px above its control */
+.screen.pick > .menu-card {
+  gap: 18px;
+}
+.level-pick,
+.variant-pick {
+  row-gap: 6px;
+}
+.screen.pick .level-hint {
+  margin-top: -10px;
+  min-height: 0;
+}
+.screen.pick .menu-card label {
+  gap: 6px;
+}
+/* a disabled button stays legible */
+.join-row .btn:disabled {
+  opacity: 1;
+  color: #bfae8a99;
+  border-color: #6e553688;
+  background: transparent;
+}
+/* Saga: locked rows are drawn dark, not faded (text keeps its contrast) */
+.saga-step.locked {
+  opacity: 1;
+  border-color: #4a3520;
+  background: linear-gradient(#2c1b0e, #22140a);
+}
+.saga-step.locked .saga-num {
+  color: var(--parch-dim);
+  border-color: #5a4630;
+}
+.saga-step.locked .saga-who b {
+  color: var(--parch-dim);
+}
+/* the open card's runes: the same size as the rune tags in a game */
+.saga-rune-list .saga-rune {
+  width: 28px;
+  height: 28px;
+  font-size: 16px;
+  font-weight: 700;
+  color: hsl(var(--hue) 75% 24%);
+}
+.saga-rune-list small {
+  text-wrap: pretty;
+}
+.saga-facts dd {
+  text-wrap: balance;
+}
+.daily-card .daily-foe {
+  padding-inline: 8px;
+}
+/* name chip in edit mode: the same chip, the name is a field */
+.name-chip.editing {
+  cursor: text;
+  border-color: var(--gold);
+}
+.name-chip.editing .name-chip-input {
+  min-height: 0;
+  height: 32px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--parch);
+  font: inherit;
+  font-weight: 700;
+}

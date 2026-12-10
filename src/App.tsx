@@ -60,16 +60,24 @@ function NameChip({ name, onChange }: { name: string; onChange: (v: string) => v
   const [edit, setEdit] = useState(false);
   if (edit)
     return (
-      <input
-        className="name-chip-input"
-        value={name}
-        maxLength={18}
-        autoFocus
-        aria-label={t('menu.yourName')}
-        onChange={(e) => onChange(e.target.value)}
-        onBlur={() => setEdit(false)}
-        onKeyDown={(e) => (e.key === 'Enter' || e.key === 'Escape') && setEdit(false)}
-      />
+      // same chip, the name becomes a field: the avatar stays and the width follows the text
+      <span className="name-chip editing">
+        <span className="name-chip-rune" aria-hidden>
+          ᛟ
+        </span>
+        <input
+          className="name-chip-input"
+          value={name}
+          maxLength={18}
+          autoFocus
+          enterKeyHint="done"
+          style={{ width: `${Math.max(6, name.length + 2)}ch` }}
+          aria-label={t('menu.yourName')}
+          onChange={(e) => onChange(e.target.value)}
+          onBlur={() => setEdit(false)}
+          onKeyDown={(e) => (e.key === 'Enter' || e.key === 'Escape') && setEdit(false)}
+        />
+      </span>
     );
   return (
     <button className="name-chip" onClick={() => setEdit(true)} aria-label={t('menu.editName', { name: name || t('player.1') })}>
@@ -239,7 +247,11 @@ export default function App() {
     return false;
   }, []);
   const [name1, setName1] = useState(() => load('rf-name1', t('player.1')));
-  const [name2, setName2] = useState(() => load('rf-name2', t('player.2')));
+  // an old save may hold the default "Гравець 2" as a real value: show it as the placeholder instead
+  const [name2, setName2] = useState(() => {
+    const v = load('rf-name2', '');
+    return v === t('player.2') ? '' : v;
+  });
   const [joinCode, setJoinCode] = useState(() => normalizeCode(new URLSearchParams(location.search).get('join') ?? ''));
 
   useEffect(() => save('rf-name1', name1), [name1]);
@@ -685,7 +697,7 @@ export default function App() {
         <h2 className="title-sm pick-head">{t('menu.local.title')}</h2>
         <section className="menu-card">
           <label>
-            {t('menu.local.second')} <input value={name2} maxLength={18} onChange={(e) => setName2(e.target.value)} />
+            {t('menu.local.second')} <input value={name2} maxLength={18} placeholder={t('player.2')} onChange={(e) => setName2(e.target.value)} />
           </label>
           <VariantPick value={variant} onPick={pickVariant} />
           <button className="btn primary big" onClick={nav(startLocal)}>
