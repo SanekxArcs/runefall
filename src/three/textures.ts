@@ -324,50 +324,6 @@ export function tokenTexture() {
   return tex(c);
 }
 
-/** Felt cloth for the table. */
-export function clothTexture() {
-  const S = 1024;
-  const [c, x] = canvas(S);
-  x.fillStyle = '#5a6a63';
-  x.fillRect(0, 0, S, S);
-  for (let i = 0; i < 26000; i++) {
-    const l = 30 + Math.random() * 40;
-    x.strokeStyle = `hsla(${150 + Math.random() * 30},${8 + Math.random() * 10}%,${l}%,${0.05 + Math.random() * 0.08})`;
-    x.lineWidth = 1;
-    const px = Math.random() * S;
-    const py = Math.random() * S;
-    const a = Math.random() * Math.PI;
-    x.beginPath();
-    x.moveTo(px, py);
-    x.lineTo(px + Math.cos(a) * 6, py + Math.sin(a) * 6);
-    x.stroke();
-  }
-  // faint, mostly light blotches; drawn wrapped so the tiles join without seams
-  // (dark blotches read as stray shadows on the table)
-  for (let i = 0; i < 30; i++) {
-    const r = 60 + Math.random() * 140;
-    const cx = Math.random() * S;
-    const cy = Math.random() * S;
-    const tone = Math.random() < 0.3 ? '20,30,25' : '200,210,190';
-    const alpha = tone === '20,30,25' ? 0.035 : 0.05;
-    for (const ox of [-S, 0, S])
-      for (const oy of [-S, 0, S]) {
-        const gx = cx + ox;
-        const gy = cy + oy;
-        if (gx + r < 0 || gx - r > S || gy + r < 0 || gy - r > S) continue;
-        const gr = x.createRadialGradient(gx, gy, 0, gx, gy, r);
-        gr.addColorStop(0, `rgba(${tone},${alpha})`);
-        gr.addColorStop(1, 'rgba(0,0,0,0)');
-        x.fillStyle = gr;
-        x.fillRect(gx - r, gy - r, r * 2, r * 2);
-      }
-  }
-  const t = tex(c);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.repeat.set(3, 3);
-  return t;
-}
-
 /** Wood with grain along v, and a carved knot band (used on the bowl's outer wall). */
 export function woodTexture(carved: boolean) {
   const W = 1024;
@@ -1284,6 +1240,72 @@ function emberSurface(): Surface {
   return { map: tiled(c), bump: tiledData(bc), bumpScale: 2, roughness: 0.85, color: '#ffffff', repeat: 3, emissive, emissiveIntensity: 1.3 };
 }
 
+/** Natural linen: a plain weave of flax threads with slubs and a soft washed unevenness. */
+function linenSurface(): Surface {
+  const S = 1024;
+  const P = 8; // thread pitch in px: 128 threads per tile
+  const N = S / P;
+  const [c, x] = canvas(S);
+  const [bc, b] = canvas(S);
+  // each thread has its own shade, and slubs: thicker, lighter stretches along it
+  const thread = () => {
+    const base = (Math.random() - 0.5) * 0.1;
+    const t = new Array<number>(N).fill(base);
+    for (let k = 0; k < 3; k++) {
+      if (Math.random() < 0.55) continue;
+      const at = Math.floor(Math.random() * N);
+      const len = 2 + Math.floor(Math.random() * 9);
+      const lift = 0.05 + Math.random() * 0.09;
+      for (let d = 0; d < len; d++) t[(at + d) % N] += lift * Math.sin((Math.PI * (d + 0.5)) / len);
+    }
+    return t;
+  };
+  const warp = Array.from({ length: N }, thread);
+  const weft = Array.from({ length: N }, thread);
+  for (let i = 0; i < N; i++)
+    for (let j = 0; j < N; j++) {
+      const up = (i + j) % 2 === 0; // warp (vertical) thread on top
+      const tone = up ? warp[i][j] : weft[j][i];
+      const L = 46 + tone * 100;
+      const px = i * P;
+      const py = j * P;
+      x.fillStyle = `hsl(36,24%,${L}%)`;
+      x.fillRect(px, py, P, P);
+      b.fillStyle = `rgb(${150 + tone * 300},${150 + tone * 300},${150 + tone * 300})`;
+      b.fillRect(px, py, P, P);
+      // the thread dips under its neighbour at the cell edges
+      x.fillStyle = 'rgba(40,26,12,.38)';
+      b.fillStyle = 'rgba(0,0,0,.55)';
+      if (up) {
+        x.fillRect(px, py, 1.5, P);
+        x.fillRect(px + P - 1.5, py, 1.5, P);
+        b.fillRect(px, py, 2, P);
+        b.fillRect(px + P - 2, py, 2, P);
+      } else {
+        x.fillRect(px, py, P, 1.5);
+        x.fillRect(px, py + P - 1.5, P, 1.5);
+        b.fillRect(px, py, P, 2);
+        b.fillRect(px, py + P - 2, P, 2);
+      }
+    }
+  // washed unevenness: a few large, very faint light and dark patches (seamless)
+  for (let k = 0; k < 18; k++) {
+    const r = 80 + Math.random() * 180;
+    const cx = Math.random() * S;
+    const cy = Math.random() * S;
+    const tone = Math.random() < 0.5 ? '255,240,210' : '30,18,8';
+    wrapped(S, cx, cy, r, (ox, oy) => {
+      const g = x.createRadialGradient(cx + ox, cy + oy, 0, cx + ox, cy + oy, r);
+      g.addColorStop(0, `rgba(${tone},.06)`);
+      g.addColorStop(1, `rgba(${tone},0)`);
+      x.fillStyle = g;
+      x.fillRect(cx + ox - r, cy + oy - r, r * 2, r * 2);
+    });
+  }
+  noise(x, S, S, 0.05, 16000, 1);
+  return { map: tiled(c), bump: tiledData(bc), bumpScale: 1.2, roughness: 0.92, color: '#ffffff', repeat: 6 };
+}
+
 const surfaces = new Map<TableKind, Surface>();
 export function tableSurface(kind: TableKind): Surface {
   let s = surfaces.get(kind);
@@ -1303,7 +1325,7 @@ export function tableSurface(kind: TableKind): Surface {
                   ? iceSurface()
                   : kind === 'ember'
                     ? emberSurface()
-                    : { map: clothTexture(), roughness: 0.95, color: '#b9bba8', repeat: 8 };
+                    : linenSurface();
     s.map.repeat.set(s.repeat, s.repeat);
     s.bump?.repeat.set(s.repeat, s.repeat);
     s.emissive?.repeat.set(s.repeat, s.repeat);

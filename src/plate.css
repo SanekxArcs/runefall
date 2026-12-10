@@ -704,3 +704,102 @@ button.pl-status.link {
     margin-block: auto;
   }
 }
+
+/* ---------- round 9 (owner feedback) ---------- */
+/* plate runes: three even tags across the plate, rune and name, not three loose dice */
+.board3d .plate .plate-runes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.board3d .plate .rune-chip {
+  width: auto;
+  height: auto;
+  min-height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 5px;
+  min-width: 0;
+  padding: 3px 6px;
+  border-radius: 8px;
+  border: 1px solid #6e5536;
+  background: #ffffff0a;
+  color: var(--parch-dim);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.15;
+  text-align: left;
+}
+.board3d .plate .rune-chip .rc-glyph {
+  flex: none;
+  font-size: 15px;
+  font-weight: 700;
+  color: hsl(var(--hue) 70% 70%);
+}
+.board3d .plate .rune-chip .rc-name {
+  min-width: 0;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.board3d .plate .rune-chip:hover {
+  filter: none;
+  border-color: #8a6a3a;
+  color: var(--parch);
+}
+.board3d .plate .rune-chip.on {
+  border-color: var(--gold);
+  background: #f0a83c1f;
+  color: var(--parch);
+  box-shadow: none;
+}
+/* the hit area is the tag itself, 44px tall */
+.board3d .plate .plate-runes .rune-chip::after {
+  width: 100%;
+  height: 44px;
+}
+/* desktop: the plates are narrow side cards, so the tags stack, one per line */
+@media (min-width: 721px) and (min-height: 501px) {
+  .board3d .plate .plate-runes {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+  .board3d .plate .rune-chip {
+    min-height: 30px;
+  }
+}
+/* landscape phones: the plate is narrow, the tags keep only their rune */
+@media (min-width: 721px) and (max-height: 500px) {
+  .board3d .plate .rune-chip {
+    justify-content: center;
+    padding: 0;
+  }
+  .board3d .plate .rune-chip .rc-name {
+    display: none;
+  }
+}
+/* choosing a rune: the table above the sheet shows the rolled dice, so no heavy dim over it */
+@media (max-width: 720px) {
+  .board3d.picker-open::after {
+    background: #0a060340;
+  }
+  /* and the top scrim stops at the foe's plate, so the first row isn't dimmed */
+  .board3d.picker-open::before {
+    height: calc(var(--plate-top-h, 104px) + 64px + env(safe-area-inset-top));
+  }
+}
+/* draft: save the set right next to "take runes" */
+.draft-footer {
+  gap: 10px;
+}
+.draft-footer .btn {
+  white-space: nowrap;
+}
+.draft-footer .rune-set-save {
+  align-self: stretch;
+  min-height: 44px;
+  padding: 0 14px;
+  white-space: nowrap;
+}

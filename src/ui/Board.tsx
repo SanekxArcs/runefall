@@ -782,7 +782,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
   const dockEl = useRef<HTMLDivElement>(null);
   const rolling = state.phase === 'roll' && (turnP.hasRolled || rollBusy);
   const framingPicker = state.phase === 'favor' && pickerSeat !== null && pickerOpen;
-  const focusKind: Focus['kind'] = framingPicker || resolving ? 'rows' : rolling ? 'bowl' : 'all';
+  const focusKind: Focus['kind'] = framingPicker ? 'dice' : resolving ? 'rows' : rolling ? 'bowl' : 'all';
   const hasDock = !(state.phase === 'favor' && pickerSeat !== null && pickerOpen) && ['roll', 'favor', 'resolve'].includes(state.phase);
   useEffect(() => {
     const sc = scene.current;
@@ -812,8 +812,12 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
       const pk = framingPicker ? pickerEl.current?.getBoundingClientRect() : undefined;
       if (pk) {
         // bottom sheet on phones, side panel on wider screens
-        if (pk.width > host.width * 0.8) hud.bottom = Math.max(0, host.bottom - pk.top) + 6;
-        else {
+        if (pk.width > host.width * 0.8) {
+          hud.bottom = Math.max(0, host.bottom - pk.top) + 8;
+          // the footer is hidden under the sheet, so measure the foe's plate here too
+          const tp = hostEl.current?.parentElement?.querySelector('.plate.top')?.getBoundingClientRect();
+          if (tp && tp.height > 0) hud.top = Math.max(0, tp.bottom - host.top) + 10;
+        } else {
           hud.left = Math.max(0, pk.right - host.left) + 10;
           hud.right = Math.max(hud.right ?? 0, 20);
         }
@@ -823,8 +827,17 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
     };
     apply();
     const obs = new ResizeObserver(apply);
-    for (const el of [footEl.current, dockEl.current, pickerEl.current, hostEl.current]) if (el) obs.observe(el);
-    return () => obs.disconnect();
+    const topPlate = hostEl.current?.parentElement?.querySelector<HTMLElement>('.plate.top');
+    for (const el of [footEl.current, dockEl.current, pickerEl.current, hostEl.current, topPlate]) if (el) obs.observe(el);
+    // the rune sheet slides in: measure it again once it has settled
+    const pk = pickerEl.current;
+    pk?.addEventListener('animationend', apply);
+    pk?.addEventListener('transitionend', apply);
+    return () => {
+      obs.disconnect();
+      pk?.removeEventListener('animationend', apply);
+      pk?.removeEventListener('transitionend', apply);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusKind, framingPicker, state.turn, state.phase, hasDock]);
 
@@ -1094,7 +1107,8 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
                     setViewCard({ seat: s, id });
                   }}
                 >
-                  {POWERS[id].rune}
+                  <b className="rc-glyph">{POWERS[id].rune}</b>
+                  <span className="rc-name">{powerName(id)}</span>
                 </button>
               ))}
             </div>
@@ -1139,12 +1153,6 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
       </div>
     );
   };
-
-  const speedChip = (
-    <button className="speed-chip" onClick={cycleSpeed} aria-label={t('speed.aria', { s: speed })} title={bot ? t('speed.titleBot') : t('speed.titlePvp')}>
-      {speed}×
-    </button>
-  );
 
   // dock items glide to their new spot when the panel changes shape (a hint comes or goes, the title wraps)
   useFlip(dockEl);
@@ -1283,7 +1291,6 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
             ))}
           {playing && (
             <div className="dock-tools">
-              {speedChip}
               <button className="btn ghost small skip" onClick={skipBattle}>
                 {t('hint.skip')}
               </button>

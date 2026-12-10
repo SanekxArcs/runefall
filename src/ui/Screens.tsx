@@ -20,19 +20,14 @@ function RuneSets({
   sets,
   chosen,
   onUse,
-  onSave,
   onRemove,
 }: {
   sets: PowerId[][];
   chosen: PowerId[];
   onUse: (set: PowerId[]) => void;
-  onSave: () => void;
   onRemove: (set: PowerId[]) => void;
 }) {
-  const full = chosen.length === POWERS_PER_PLAYER;
-  const saved = full && sets.some((s) => sameSet(s, chosen));
-  const canSave = full && !saved && sets.length < MAX_SETS;
-  if (!sets.length && !full) return <p className="sets-hint muted small">{t('draft.setsHint')}</p>;
+  if (!sets.length) return <p className="sets-hint muted small">{t('draft.setsHint')}</p>;
   return (
     <div className="rune-sets" role="group" aria-label={t('draft.sets')}>
       {sets.length > 0 && (
@@ -57,11 +52,6 @@ function RuneSets({
           </span>
         );
       })}
-      {full && !saved && (
-        <button className="btn small rune-set-save" disabled={!canSave} title={canSave ? undefined : t('draft.setsFull', { n: MAX_SETS })} onClick={onSave}>
-          ☆ {canSave ? t('draft.saveSet') : t('draft.setsFull', { n: MAX_SETS })}
-        </button>
-      )}
     </div>
   );
 }
@@ -110,6 +100,9 @@ export function Draft({
     sfx.card();
     setChosen((c) => (c.includes(id) ? c.filter((x) => x !== id) : c.length >= POWERS_PER_PLAYER ? c : [...c, id]));
   };
+  const full = chosen.length === POWERS_PER_PLAYER;
+  const saved = full && sets.some((x) => sameSet(x, chosen));
+  const canSave = full && !saved && sets.length < MAX_SETS;
   return (
     <div className="screen draft">
       <h1 className="title-sm">
@@ -122,10 +115,6 @@ export function Draft({
         onUse={(set) => {
           sfx.card();
           setChosen([...set]);
-        }}
-        onSave={() => {
-          sfx.select();
-          setSets((v) => addSet(v, chosen));
         }}
         onRemove={(set) => setSets((v) => removeSet(v, set))}
       />
@@ -146,9 +135,26 @@ export function Draft({
         })}
       </div>
       <div className="draft-footer">
-        <span className="count">
-          {chosen.length}/{POWERS_PER_PLAYER}
-        </span>
+        {/* once three are picked, the save button takes the counter's place */}
+        {!(full && !saved) && (
+          <span className="count">
+            {chosen.length}/{POWERS_PER_PLAYER}
+          </span>
+        )}
+        {full && !saved && (
+          <button
+            className="btn ghost rune-set-save"
+            disabled={!canSave}
+            title={canSave ? t('draft.saveSet') : t('draft.setsFull', { n: MAX_SETS })}
+            aria-label={canSave ? t('draft.saveSet') : t('draft.setsFull', { n: MAX_SETS })}
+            onClick={() => {
+              sfx.select();
+              setSets((v) => addSet(v, chosen));
+            }}
+          >
+            ☆ {t('draft.saveSet')}
+          </button>
+        )}
         <button
           className="btn primary big"
           disabled={chosen.length !== POWERS_PER_PLAYER}

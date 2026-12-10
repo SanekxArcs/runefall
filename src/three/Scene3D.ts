@@ -85,7 +85,7 @@ function extent(l: Layout) {
   return { x0: Math.min(...xs), x1: Math.max(...xs), z1: Math.max(...zs) };
 }
 
-export type Focus = { kind: 'all' } | { kind: 'bowl'; seat: Seat } | { kind: 'rows' };
+export type Focus = { kind: 'all' } | { kind: 'bowl'; seat: Seat } | { kind: 'rows' } | { kind: 'dice' };
 /** Screen space (px) covered by the HUD, which the framed part of the table should avoid. */
 export interface Insets {
   top: number;
@@ -103,8 +103,6 @@ const TOKEN_H = 0.055;
 const STACK = 5;
 const MAX_TOKENS = 90;
 /** Your side is marked warm gold, the opponent's cool steel. */
-const OWN_TINT = new THREE.Color('#ffb347');
-const FOE_TINT = new THREE.Color('#7f9ab8');
 
 /** Phones and tablets: cheaper pixel ratio and shadows. */
 export function isSmallScreen() {
@@ -532,8 +530,8 @@ export class Scene3D {
     this.dirty = true;
   }
 
-  // "your side" marker: a soft gold ring round your bowl and a strip under your kept row,
-  // cool steel on the opponent's side. Follows viewSeat (the seat at the near edge).
+  // a soft contact shadow under each bowl (the strip under the kept rows stays hidden);
+  // placed per seat, follows the layout.
   private sideMarks: { ring: THREE.Mesh; strip: THREE.Mesh }[] = [];
   private buildSideMarks() {
     const ringTex = ringGlowTexture();
@@ -544,7 +542,7 @@ export class Scene3D {
       const mk = (map: THREE.Texture, geo: THREE.PlaneGeometry) => {
         const m = new THREE.Mesh(
           geo,
-          new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }),
+          new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false, toneMapped: false }),
         );
         m.rotation.x = -Math.PI / 2;
         m.renderOrder = 1;
@@ -569,14 +567,12 @@ export class Scene3D {
   }
   private paintSideMarks() {
     for (const s of [0, 1] as Seat[]) {
-      const own = s === this.viewSeat;
-      const tint = own ? OWN_TINT : FOE_TINT;
       const { ring, strip } = this.sideMarks[s];
       const rm = ring.material as THREE.MeshBasicMaterial;
-      const sm = strip.material as THREE.MeshBasicMaterial;
-      rm.color.copy(tint).multiplyScalar(own ? 0.42 : 0.22);
+      // no coloured halo round the bowls: a soft contact shadow grounds them on the cloth instead
+      rm.color.set('#000000');
+      rm.opacity = 0.5;
       // no strip under the kept rows: even dimmed it read as a stray light bar
-      sm.color.setScalar(0);
       strip.visible = false;
     }
     this.dirty = true;
@@ -932,6 +928,9 @@ export class Scene3D {
     } else if (this.focus.kind === 'bowl') {
       const [bx, bz] = l.bowl;
       box(this.focus.seat, Math.min(bx - R, rowX0), Math.max(bx + R, rowX1), r.z - 0.3, bz + R, 0.62);
+    } else if (this.focus.kind === 'dice') {
+      // choosing a rune: just the two rows of rolled dice, as large as the free band allows
+      for (const s of [0, 1] as Seat[]) box(s, rowX0, rowX1, r.z - 0.42, r.z + 0.42, 0.5);
     } else if (this.focus.kind === 'rows' && this.layout !== TALL) {
       // (phones in portrait frame the whole table instead: zoomed on the rows, the rune
       // pillars and gem piles were cut at the edges and under the plates)
