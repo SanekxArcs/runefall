@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { FaceKind } from '../engine/data';
 import { ICON } from '../ui/gameIcons';
 import { DICE_SKINS, DiceSkin, DiceSkinId } from './diceSkins';
+import { canvas as paintCanvas, colorTex, dataTex, fbm, heightOf, noise2, normalCanvas, paintPixels } from './paint';
 
 // All textures are painted on canvases at runtime: no image assets to ship.
 
@@ -222,9 +223,18 @@ function dieSurface(x: CanvasRenderingContext2D, S: number, s: DiceSkin) {
   }
 }
 
-const faceCache = new Map<string, THREE.Texture>();
-/** Die face with an engraved glyph in the given skin; gilded faces get a contrasting border. */
-export function dieFaceTexture(kind: FaceKind, gold: boolean, skinId: DiceSkinId = 'bone') {
+export interface FaceMaps {
+  map: THREE.Texture;
+  normalMap: THREE.Texture;
+  /** Roughness (green) and metalness (blue): the gilded border is real metal on any body. */
+  orm: THREE.Texture;
+}
+const faceCache = new Map<string, FaceMaps>();
+/** Drops the cached die faces (their textures were freed with a scene). */
+export const clearFaceCache = () => faceCache.clear();
+
+/** Die face with a carved glyph in the given skin; gilded faces get an inlaid metal border. */
+export function dieFaceMaps(kind: FaceKind, gold: boolean, skinId: DiceSkinId = 'bone'): FaceMaps {
   const key = `${skinId}:${kind}${gold}`;
   const hit = faceCache.get(key);
   if (hit) return hit;
@@ -232,257 +242,166 @@ export function dieFaceTexture(kind: FaceKind, gold: boolean, skinId: DiceSkinId
   const S = 256;
   const [c, x] = canvas(S);
   dieSurface(x, S, skin);
+  const [, hx] = paintCanvas(S);
+  hx.fillStyle = '#b0b0b0';
+  hx.fillRect(0, 0, S, S);
+  const [oc, ox] = canvas(S);
+  const orm = (rough: number, metal: number) => `rgb(0,${Math.round(rough * 255)},${Math.round(metal * 255)})`;
+  ox.fillStyle = orm(skin.roughness, skin.metalness);
+  ox.fillRect(0, 0, S, S);
+  // handling: grime gathers toward the edges, the corners are rubbed bright
+  for (const [x0, y0, x1, y1] of [
+    [0, 0, 34, 0],
+    [S, 0, S - 34, 0],
+    [0, 0, 0, 34],
+    [0, S, 0, S - 34],
+  ]) {
+    const g = x.createLinearGradient(x0, y0, x1, y1);
+    g.addColorStop(0, 'rgba(255,250,235,.1)');
+    g.addColorStop(0.3, 'rgba(40,22,8,.2)');
+    g.addColorStop(1, 'rgba(40,22,8,0)');
+    x.fillStyle = g;
+    x.fillRect(0, 0, S, S);
+  }
   if (gold) {
-    const b = 20;
+    const b = 19;
+    const at = 13;
+    const mid = at + b / 2;
+    const len = S - 2 * mid;
     const gg = x.createLinearGradient(0, 0, S, S);
     gg.addColorStop(0, skin.gild[0]);
     gg.addColorStop(0.35, skin.gild[1]);
     gg.addColorStop(0.7, skin.gild[2]);
     gg.addColorStop(1, skin.gild[3]);
+    // dark seat first, so the band reads as a separate inlay even on a golden body
+    x.strokeStyle = skin.gildEdge;
+    x.lineWidth = b + 9;
+    x.strokeRect(mid, mid, len, len);
     x.strokeStyle = gg;
     x.lineWidth = b;
-    x.strokeRect(b / 2 + 4, b / 2 + 4, S - b - 8, S - b - 8);
-    // bold outline on both sides of the band, so it reads even when rim and body are both golden
-    x.strokeStyle = skin.gildEdge;
-    x.lineWidth = 4;
-    x.strokeRect(4, 4, S - 8, S - 8);
-    x.strokeRect(b + 4, b + 4, S - 2 * b - 8, S - 2 * b - 8);
-    // brick-like notches on the border, as on gilded tokens
-    x.globalAlpha = 0.55;
-    x.fillStyle = skin.gildLine;
-    for (let k = 0; k < 12; k++) {
-      const p = 14 + k * ((S - 28) / 12);
-      x.fillRect(p, 8, 2, b - 2);
-      x.fillRect(p, S - b - 6, 2, b - 2);
-      x.fillRect(8, p, b - 2, 2);
-      x.fillRect(S - b - 6, p, b - 2, 2);
+    x.strokeRect(mid, mid, len, len);
+    ox.strokeStyle = orm(0.32, 0.72);
+    ox.lineWidth = b;
+    ox.strokeRect(mid, mid, len, len);
+    hx.strokeStyle = '#4a4a4a';
+    hx.lineWidth = b + 9;
+    hx.strokeRect(mid, mid, len, len);
+    for (const [lw, col] of [
+      [b, '#9a9a9a'],
+      [b * 0.7, '#cccccc'],
+      [b * 0.36, '#f0f0f0'],
+    ] as const) {
+      hx.strokeStyle = col;
+      hx.lineWidth = lw;
+      hx.strokeRect(mid, mid, len, len);
     }
-    x.globalAlpha = 1;
+    // twisted wire: slanted nicks all round
+    x.save();
+    x.strokeStyle = skin.gildLine;
+    x.globalAlpha = 0.4;
+    x.lineWidth = 1.6;
+    hx.strokeStyle = 'rgba(70,70,70,.55)';
+    hx.lineWidth = 3;
+    const nick = (px: number, py: number) => {
+      for (const k of [x, hx]) {
+        k.beginPath();
+        k.moveTo(px - 5, py + 8);
+        k.lineTo(px + 5, py - 8);
+        k.stroke();
+      }
+    };
+    for (let k = 0; k <= 16; k++) {
+      const p = mid + (len * k) / 16;
+      nick(p, mid);
+      nick(p, S - mid);
+      nick(mid, p);
+      nick(S - mid, p);
+    }
+    x.restore();
   }
-  // engraved glyph: ink with an offset edge (light lip for engraved, dark shadow for inlaid)
-  x.save();
-  const k = (S * 0.74) / 512;
-  x.translate(S * 0.13, S * 0.13);
-  x.scale(k, k);
+  // the glyph is cut into the face: dark ink in the groove, light on its lower lip
+  const k = (S * (gold ? 0.66 : 0.74)) / 512;
+  const o = (S - k * 512) / 2;
   const p = new Path2D(GLYPH[kind]);
-  x.save();
-  x.translate(4, 6);
-  x.fillStyle = skin.inkEdge;
-  x.fill(p);
-  x.restore();
-  x.fillStyle = skin.ink;
-  x.fill(p);
-  x.restore();
-  const t = tex(c);
-  faceCache.set(key, t);
-  return t;
+  const glyph = (ctx: CanvasRenderingContext2D, dx: number, dy: number, fill: string, blur = 0) => {
+    ctx.save();
+    if (blur) ctx.filter = `blur(${blur}px)`;
+    ctx.translate(o + dx, o + dy);
+    ctx.scale(k, k);
+    ctx.fillStyle = fill;
+    ctx.fill(p);
+    ctx.restore();
+  };
+  glyph(x, 1.6, 2.4, skin.inkEdge);
+  glyph(x, 0, 0, skin.ink);
+  glyph(hx, 0, 0, '#6a6a6a', 2.2);
+  glyph(hx, 0, 0, '#3c3c3c');
+  glyph(ox, 0, 0, orm(Math.min(1, skin.roughness + 0.3), 0));
+  const maps = { map: tex(c), normalMap: dataTex(normalCanvas(heightOf(hx, S, S), S, S, 2.2)), orm: dataTex(oc) };
+  faceCache.set(key, maps);
+  return maps;
 }
 
-/** Gold square token face with a looped-square ornament and a stitched border. */
-export function tokenTexture() {
+/** Hack-gold token: a looped square struck in relief inside a beaded border. */
+export function tokenMaps() {
   const S = 256;
-  const [c, x] = canvas(S);
-  const g = x.createLinearGradient(0, 0, S, S);
-  g.addColorStop(0, '#ffe58a');
-  g.addColorStop(0.45, '#d6a030');
-  g.addColorStop(1, '#a06c14');
-  x.fillStyle = g;
-  x.fillRect(0, 0, S, S);
-  noise(x, S, S, 0.1, 3000, 2);
-  x.strokeStyle = '#7a4f0a';
-  x.lineWidth = 6;
-  x.strokeRect(14, 14, S - 28, S - 28);
-  x.setLineDash([10, 8]);
-  x.lineWidth = 4;
-  x.strokeStyle = '#8a5d12';
-  x.strokeRect(30, 30, S - 60, S - 60);
-  x.setLineDash([]);
-  // looped square knot
-  x.save();
-  x.translate(S / 2, S / 2);
-  x.lineWidth = 12;
-  x.strokeStyle = '#6b4408';
-  x.lineCap = 'round';
-  const r = 26;
-  const d = 30;
+  const [, h] = paintCanvas(S);
+  h.fillStyle = '#5c5c5c';
+  h.fillRect(0, 0, S, S);
+  const rim = (lw: number, col: string) => {
+    h.strokeStyle = col;
+    h.lineWidth = lw;
+    h.strokeRect(17, 17, S - 34, S - 34);
+  };
+  rim(26, '#a0a0a0');
+  rim(16, '#dcdcdc');
+  for (let i = 0; i < 18; i++) {
+    const p = 44 + (i * (S - 88)) / 17;
+    h.fillStyle = '#c8c8c8';
+    for (const [bx, by] of [
+      [p, 44],
+      [p, S - 44],
+      [44, p],
+      [S - 44, p],
+    ]) {
+      h.beginPath();
+      h.arc(bx, by, 4, 0, Math.PI * 2);
+      h.fill();
+    }
+  }
+  // Saint John's arms: one endless line, looped at the four corners
+  const knot = new Path2D();
+  const d = 27;
+  const r = 19;
   for (const [sx, sy] of [
     [-1, -1],
     [1, -1],
     [1, 1],
     [-1, 1],
   ]) {
-    x.beginPath();
-    x.arc(sx * d, sy * d, r, 0, Math.PI * 2);
-    x.stroke();
+    knot.moveTo(128 + sx * d + r + sx * r * 0.7, 128 + sy * d + sy * r * 0.7);
+    knot.arc(128 + sx * d + sx * r * 0.7, 128 + sy * d + sy * r * 0.7, r, 0, Math.PI * 2);
   }
-  x.strokeRect(-d, -d, d * 2, d * 2);
-  x.strokeStyle = '#ffe9a0';
-  x.lineWidth = 3;
-  x.globalAlpha = 0.5;
-  x.strokeRect(-d + 2, -d + 2, d * 2, d * 2);
-  x.restore();
-  return tex(c);
-}
-
-/** Wood with grain along v, and a carved knot band (used on the bowl's outer wall). */
-export function woodTexture(carved: boolean) {
-  const W = 1024;
-  const H = 512;
-  const [c, x] = canvas(W, H);
-  x.fillStyle = '#6b4126';
-  x.fillRect(0, 0, W, H);
-  for (let i = 0; i < 260; i++) {
-    const px = Math.random() * W;
-    x.strokeStyle = `rgba(${Math.random() < 0.5 ? '40,20,8' : '150,95,55'},${0.1 + Math.random() * 0.2})`;
-    x.lineWidth = 1 + Math.random() * 3;
-    x.beginPath();
-    x.moveTo(px, 0);
-    for (let y = 0; y <= H; y += 32) x.lineTo(px + Math.sin(y * 0.02 + i) * 6, y);
-    x.stroke();
+  knot.rect(128 - d, 128 - d, d * 2, d * 2);
+  for (const [lw, col] of [
+    [17, '#303030'],
+    [11, '#a8a8a8'],
+    [6, '#eeeeee'],
+  ] as const) {
+    h.strokeStyle = col;
+    h.lineWidth = lw;
+    h.stroke(knot);
   }
-  noise(x, W, H, 0.08, 8000, 2);
-  if (carved) {
-    const y0 = H * 0.42;
-    const h = H * 0.2;
-    x.fillStyle = 'rgba(30,12,4,.35)';
-    x.fillRect(0, y0 - 6, W, 4);
-    x.fillRect(0, y0 + h + 2, W, 4);
-    x.lineWidth = 6;
-    for (let k = 0; k < 24; k++) {
-      const cx = (k + 0.5) * (W / 24);
-      x.strokeStyle = 'rgba(25,10,3,.55)';
-      x.beginPath();
-      x.moveTo(cx - 20, y0 + h / 2);
-      x.lineTo(cx, y0 + 4);
-      x.lineTo(cx + 20, y0 + h / 2);
-      x.lineTo(cx, y0 + h - 4);
-      x.closePath();
-      x.stroke();
-      x.strokeStyle = 'rgba(210,150,95,.35)';
-      x.lineWidth = 2;
-      x.beginPath();
-      x.moveTo(cx - 18, y0 + h / 2 + 2);
-      x.lineTo(cx, y0 + h - 2);
-      x.lineTo(cx + 18, y0 + h / 2 + 2);
-      x.stroke();
-      x.lineWidth = 6;
-    }
-  }
-  const t = tex(c);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  return t;
-}
-
-/** Inner floor of the bowl: end-grain rings. */
-export function ringsTexture() {
-  const S = 512;
-  const [c, x] = canvas(S);
-  const g = x.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
-  g.addColorStop(0, '#8a5532');
-  g.addColorStop(1, '#5a3218');
-  x.fillStyle = g;
-  x.fillRect(0, 0, S, S);
-  for (let r = 6; r < S / 2; r += 5 + Math.random() * 7) {
-    x.strokeStyle = `rgba(40,18,6,${0.12 + Math.random() * 0.15})`;
-    x.lineWidth = 1 + Math.random() * 2;
-    x.beginPath();
-    x.ellipse(S / 2 + Math.random() * 3, S / 2 + Math.random() * 3, r, r * 0.97, Math.random(), 0, Math.PI * 2);
-    x.stroke();
-  }
-  noise(x, S, S, 0.08, 4000, 2);
-  return tex(c);
-}
-
-/** Carved clay tablet face: one big, bright rune in a recessed arch (readable on phones; the name lives in the HUD card). */
-export function tabletTexture(rune: string, hue: number) {
-  const W = 360;
-  const H = 560;
-  const [c, x] = canvas(W, H);
-  const g = x.createLinearGradient(0, 0, W, H);
-  g.addColorStop(0, '#b0533a');
-  g.addColorStop(0.5, '#8e3b27');
-  g.addColorStop(1, '#6a2a1a');
-  x.fillStyle = g;
-  x.fillRect(0, 0, W, H);
-  noise(x, W, H, 0.12, 9000, 2);
-  // recessed arch, almost the whole face
-  x.save();
-  x.beginPath();
-  x.moveTo(30, 520);
-  x.lineTo(30, 175);
-  x.arc(W / 2, 175, W / 2 - 30, Math.PI, 0);
-  x.lineTo(W - 30, 520);
-  x.closePath();
-  x.fillStyle = 'rgba(28,8,4,.62)';
-  x.fill();
-  x.lineWidth = 7;
-  x.strokeStyle = 'rgba(30,8,4,.7)';
-  x.stroke();
-  x.lineWidth = 2.5;
-  x.strokeStyle = 'rgba(255,190,150,.35)';
-  x.stroke();
-  x.restore();
-  // rune: light glyph with a dark outline and a soft coloured glow
-  x.font = 'bold 300px "Segoe UI Symbol", "Noto Sans Runic", serif';
-  x.textAlign = 'center';
-  x.textBaseline = 'middle';
-  x.lineJoin = 'round';
-  const cy = 330;
-  x.save();
-  x.shadowColor = `hsl(${hue} 90% 55%)`;
-  x.shadowBlur = 28;
-  x.fillStyle = `hsl(${hue} 85% 70%)`;
-  x.fillText(rune, W / 2, cy);
-  x.restore();
-  x.lineWidth = 14;
-  x.strokeStyle = 'rgba(20,5,2,.9)';
-  x.strokeText(rune, W / 2, cy);
-  x.fillStyle = `hsl(${hue} 90% 80%)`;
-  x.fillText(rune, W / 2, cy);
-  // a carved notch at the top of the arch
-  x.strokeStyle = 'rgba(40,12,6,.55)';
-  x.lineWidth = 5;
-  x.beginPath();
-  x.arc(W / 2, 40, 11, 0, Math.PI * 2);
-  x.stroke();
-  return tex(c);
-}
-
-/** Soft ring painted white (tint it with the material colour); used for the "your side" marker. */
-export function ringGlowTexture() {
-  const S = 256;
-  const [c, x] = canvas(S);
-  const g = x.createRadialGradient(S / 2, S / 2, S * 0.3, S / 2, S / 2, S / 2);
-  g.addColorStop(0, 'rgba(255,255,255,0)');
-  g.addColorStop(0.55, 'rgba(255,255,255,.9)');
-  g.addColorStop(0.7, 'rgba(255,255,255,.45)');
-  g.addColorStop(1, 'rgba(255,255,255,0)');
-  x.fillStyle = g;
-  x.fillRect(0, 0, S, S);
-  return tex(c);
-}
-
-/** Soft-edged white strip (tint with the material colour); sits under a kept-dice row. */
-export function stripGlowTexture() {
-  const W = 512;
-  const H = 64;
-  const [c, x] = canvas(W, H);
-  const gy = x.createLinearGradient(0, 0, 0, H);
-  gy.addColorStop(0, 'rgba(255,255,255,0)');
-  gy.addColorStop(0.5, 'rgba(255,255,255,1)');
-  gy.addColorStop(1, 'rgba(255,255,255,0)');
-  x.fillStyle = gy;
-  x.fillRect(0, 0, W, H);
-  // fade the ends
-  x.globalCompositeOperation = 'destination-in';
-  const gx = x.createLinearGradient(0, 0, W, 0);
-  gx.addColorStop(0, 'rgba(0,0,0,0)');
-  gx.addColorStop(0.12, 'rgba(0,0,0,1)');
-  gx.addColorStop(0.88, 'rgba(0,0,0,1)');
-  gx.addColorStop(1, 'rgba(0,0,0,0)');
-  x.fillStyle = gx;
-  x.fillRect(0, 0, W, H);
-  return tex(c);
+  const height = heightOf(h, S, S);
+  const p = paintPixels(S, S, (u, v, out) => {
+    const k = height[Math.floor(v * S) * S + Math.floor(u * S)];
+    const t = 0.34 + k * 0.72 + (fbm(u, v, 5, 5, 4, 61) - 0.5) * 0.24;
+    out[0] = Math.min(255, 255 * t);
+    out[1] = Math.min(255, 190 * t);
+    out[2] = Math.min(255, 88 * t);
+    out[3] = k + (fbm(u, v, 12, 12, 2, 67) - 0.5) * 0.16;
+  });
+  return { map: colorTex(p.canvas), normalMap: dataTex(normalCanvas(p.height, S, S, 2.4)) };
 }
 
 /** Frees every geometry, material and texture under `root` (plus any extra textures/materials). */
@@ -762,6 +681,8 @@ export interface Surface {
   map: THREE.Texture;
   bump?: THREE.Texture;
   bumpScale?: number;
+  /** Instead of a bump map, where the surface has a painted height field. */
+  normal?: THREE.Texture;
   roughness: number;
   color: string;
   /** How many times the texture repeats across the 40x40 table. */
@@ -1240,70 +1161,30 @@ function emberSurface(): Surface {
   return { map: tiled(c), bump: tiledData(bc), bumpScale: 2, roughness: 0.85, color: '#ffffff', repeat: 3, emissive, emissiveIntensity: 1.3 };
 }
 
-/** Natural linen: a plain weave of flax threads with slubs and a soft washed unevenness. */
+/** Undyed linen: a fine plain weave with slubs, seen as cloth rather than as single threads. */
 function linenSurface(): Surface {
   const S = 1024;
-  const P = 8; // thread pitch in px: 128 threads per tile
-  const N = S / P;
-  const [c, x] = canvas(S);
-  const [bc, b] = canvas(S);
-  // each thread has its own shade, and slubs: thicker, lighter stretches along it
-  const thread = () => {
-    const base = (Math.random() - 0.5) * 0.1;
-    const t = new Array<number>(N).fill(base);
-    for (let k = 0; k < 3; k++) {
-      if (Math.random() < 0.55) continue;
-      const at = Math.floor(Math.random() * N);
-      const len = 2 + Math.floor(Math.random() * 9);
-      const lift = 0.05 + Math.random() * 0.09;
-      for (let d = 0; d < len; d++) t[(at + d) % N] += lift * Math.sin((Math.PI * (d + 0.5)) / len);
-    }
-    return t;
-  };
-  const warp = Array.from({ length: N }, thread);
-  const weft = Array.from({ length: N }, thread);
-  for (let i = 0; i < N; i++)
-    for (let j = 0; j < N; j++) {
-      const up = (i + j) % 2 === 0; // warp (vertical) thread on top
-      const tone = up ? warp[i][j] : weft[j][i];
-      const L = 46 + tone * 100;
-      const px = i * P;
-      const py = j * P;
-      x.fillStyle = `hsl(36,24%,${L}%)`;
-      x.fillRect(px, py, P, P);
-      b.fillStyle = `rgb(${150 + tone * 300},${150 + tone * 300},${150 + tone * 300})`;
-      b.fillRect(px, py, P, P);
-      // the thread dips under its neighbour at the cell edges
-      x.fillStyle = 'rgba(40,26,12,.38)';
-      b.fillStyle = 'rgba(0,0,0,.55)';
-      if (up) {
-        x.fillRect(px, py, 1.5, P);
-        x.fillRect(px + P - 1.5, py, 1.5, P);
-        b.fillRect(px, py, 2, P);
-        b.fillRect(px + P - 2, py, 2, P);
-      } else {
-        x.fillRect(px, py, P, 1.5);
-        x.fillRect(px, py + P - 1.5, P, 1.5);
-        b.fillRect(px, py, P, 2);
-        b.fillRect(px, py + P - 2, P, 2);
-      }
-    }
-  // washed unevenness: a few large, very faint light and dark patches (seamless)
-  for (let k = 0; k < 18; k++) {
-    const r = 80 + Math.random() * 180;
-    const cx = Math.random() * S;
-    const cy = Math.random() * S;
-    const tone = Math.random() < 0.5 ? '255,240,210' : '30,18,8';
-    wrapped(S, cx, cy, r, (ox, oy) => {
-      const g = x.createRadialGradient(cx + ox, cy + oy, 0, cx + ox, cy + oy, r);
-      g.addColorStop(0, `rgba(${tone},.06)`);
-      g.addColorStop(1, `rgba(${tone},0)`);
-      x.fillStyle = g;
-      x.fillRect(cx + ox - r, cy + oy - r, r * 2, r * 2);
-    });
-  }
-  noise(x, S, S, 0.05, 16000, 1);
-  return { map: tiled(c), bump: tiledData(bc), bumpScale: 1.2, roughness: 0.92, color: '#ffffff', repeat: 6 };
+  const N = 160;
+  const p = paintPixels(S, S, (u, v, out) => {
+    const x = u * N;
+    const y = v * N;
+    const i = Math.floor(x);
+    const j = Math.floor(y);
+    const up = (i + j) % 2 === 0; // warp thread on top
+    const across = (up ? x - i : y - j) * 2 - 1;
+    const along = (up ? y - j : x - i) * 2 - 1;
+    const round = Math.sqrt(Math.max(0, 1 - across * across * 0.92)) * (1 - along * along * 0.45);
+    // every thread has its own shade, thick and thin along its length
+    const slub = up ? noise2(u, v, N, 9, 3) : noise2(u, v, 9, N, 4);
+    const thick = Math.max(0, slub - 0.74) * 1.7;
+    const wash = fbm(u, v, 3, 3, 4, 12) - 0.5;
+    const t = 0.72 + round * 0.17 + (slub - 0.5) * 0.13 + thick * 0.13 + wash * 0.4;
+    out[0] = 140 * t;
+    out[1] = 125 * t;
+    out[2] = 105 * t;
+    out[3] = round * 0.8 + thick * 0.4;
+  });
+  return { map: colorTex(p.canvas, true), normal: dataTex(normalCanvas(p.height, S, S, 0.32), true), roughness: 0.95, color: '#ffffff', repeat: 8 };
 }
 
 const surfaces = new Map<TableKind, Surface>();
@@ -1329,6 +1210,7 @@ export function tableSurface(kind: TableKind): Surface {
     s.map.repeat.set(s.repeat, s.repeat);
     s.bump?.repeat.set(s.repeat, s.repeat);
     s.emissive?.repeat.set(s.repeat, s.repeat);
+    s.normal?.repeat.set(s.repeat, s.repeat);
     surfaces.set(kind, s);
   }
   return s;
@@ -1339,6 +1221,9 @@ export function applySurface(m: THREE.MeshStandardMaterial, s: Surface) {
   m.map = s.map;
   m.bumpMap = s.bump ?? null;
   m.bumpScale = s.bumpScale ?? 1;
+  m.normalMap = s.normal ?? null;
+  // cloth and planks barely mirror the hall; smooth ice does
+  m.envMapIntensity = s.roughness < 0.4 ? 0.9 : 0.35;
   m.roughness = s.roughness;
   m.color.set(s.color);
   m.emissiveMap = s.emissive ?? null;

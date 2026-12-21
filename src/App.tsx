@@ -22,6 +22,7 @@ import { Action, GameState, Seat, VARIANTS, VARIANT_HP, Variant, apply, gameStag
 import { CODE_LEN, Link, NetMsg, host, join, normalizeCode } from './net/net';
 import { Coin, Draft, GameOver, Rules } from './ui/Screens';
 import { usePadHandler } from './ui/gamepad';
+import type { IconName } from './ui/gameIcons';
 import { Icon } from './ui/icons';
 import { PadBar } from './ui/PadBar';
 import { QrCode, Scanner } from './ui/Qr';
@@ -41,6 +42,9 @@ import { foeName, foeText } from './i18n/game';
 
 // the 3D board pulls in three.js and the physics engine: load it only when a game starts
 const Board = lazy(() => import('./ui/Board').then((m) => ({ default: m.Board })));
+
+// the live table behind the menu: the same lazily loaded 3D code, the menu works without it
+const HeroBackdrop = lazy(() => import('./ui/HeroBackdrop').then((m) => ({ default: m.HeroBackdrop })));
 
 // 'saga' is the campaign screen, 'intro' a foe stepping up before a fight, 'campaign' a game
 // against a saga, trial or daily foe
@@ -96,9 +100,10 @@ function NameChip({ name, onChange }: { name: string; onChange: (v: string) => v
 }
 
 /** A big entry of the main menu: title and a short line on what it is. */
-function MenuEntry({ title, hint, main, onClick }: { title: string; hint: string; main?: boolean; onClick: () => void }) {
+function MenuEntry({ title, hint, icon, main, onClick }: { title: string; hint: string; icon: IconName; main?: boolean; onClick: () => void }) {
   return (
     <button className={`menu-entry ${main ? 'main' : ''}`} onClick={onClick}>
+      <Icon name={icon} className="menu-entry-icon" />
       <b>{title}</b>
       <small>{hint}</small>
     </button>
@@ -657,10 +662,10 @@ export default function App() {
           <div className="logo-sub">{t('menu.tagline')}</div>
         </div>
         <nav className="menu-nav" aria-label={t('menu.navAria')}>
-          <MenuEntry main title={t('menu.saga.title')} hint={t('menu.saga.short')} onClick={nav(() => setMode('saga'))} />
-          <MenuEntry title={t('menu.bot.title')} hint={t('menu.bot.short')} onClick={nav(() => setMode('pick-bot'))} />
-          <MenuEntry title={t('menu.local.title')} hint={t('menu.local.short')} onClick={nav(() => setMode('pick-local'))} />
-          <MenuEntry title={t('menu.net.title')} hint={t('menu.net.short')} onClick={nav(() => setMode('pick-net'))} />
+          <MenuEntry main icon="axe" title={t('menu.saga.title')} hint={t('menu.saga.short')} onClick={nav(() => setMode('saga'))} />
+          <MenuEntry icon="helm" title={t('menu.bot.title')} hint={t('menu.bot.short')} onClick={nav(() => setMode('pick-bot'))} />
+          <MenuEntry icon="shield" title={t('menu.local.title')} hint={t('menu.local.short')} onClick={nav(() => setMode('pick-local'))} />
+          <MenuEntry icon="arrow" title={t('menu.net.title')} hint={t('menu.net.short')} onClick={nav(() => setMode('pick-net'))} />
           <InstallButton />
         </nav>
       </div>
@@ -934,6 +939,14 @@ export default function App() {
   return (
     <>
       <div className="backdrop" />
+      {/* an extra, never a blocker: if WebGL or the chunk fails, the painted backdrop stays */}
+      {!game && (
+        <ErrorBoundary quiet>
+          <Suspense fallback={null}>
+            <HeroBackdrop front={mode === 'menu'} />
+          </Suspense>
+        </ErrorBoundary>
+      )}
       <Stage screen={screen}>
         {/* a failed screen (e.g. the 3D chunk gone after a deploy) shows a reload button, not a blank page */}
         <ErrorBoundary key={mode}>

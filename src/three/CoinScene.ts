@@ -1,8 +1,8 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { sfx } from '../ui/sound';
 import { getTable } from '../ui/prefs';
 import { applySurface, coinEdgeTexture, coinFaceTextures, disposeTree, tableSurface } from './textures';
+import { hallEnvironment, tableShade } from './props';
 import { isSmallScreen } from './Scene3D';
 
 // The coin toss that decides who goes first: a silver penny flicked into the air,
@@ -28,7 +28,7 @@ export class CoinScene {
   private t0 = performance.now();
   private obs: ResizeObserver;
   private sounds = new Set<string>();
-  private pmrem: THREE.PMREMGenerator;
+  private env: THREE.WebGLRenderTarget;
   private disposed = false;
   private hiddenAt = 0;
 
@@ -46,9 +46,9 @@ export class CoinScene {
     r.domElement.className = 'scene-canvas';
     host.appendChild(r.domElement);
 
-    const pmrem = (this.pmrem = new THREE.PMREMGenerator(r));
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    this.scene.environmentIntensity = 0.55;
+    this.env = hallEnvironment(r, { color: '#c9ced8', power: 1.5 });
+    this.scene.environment = this.env.texture;
+    this.scene.environmentIntensity = 0.45;
     this.scene.background = new THREE.Color('#0b0806');
     this.scene.fog = new THREE.Fog('#0b0806', 10, 22);
 
@@ -58,6 +58,7 @@ export class CoinScene {
     cloth.rotation.x = -Math.PI / 2;
     cloth.receiveShadow = true;
     this.scene.add(cloth);
+    this.scene.add(tableShade());
 
     this.scene.add(new THREE.HemisphereLight('#ffe6c4', '#2a1d12', 0.6));
     const key = new THREE.DirectionalLight('#ffe2bc', 2.6);
@@ -74,7 +75,7 @@ export class CoinScene {
 
     const bust = coinFaceTextures('bust');
     const cross = coinFaceTextures('cross');
-    const metal = { metalness: 0.85, roughness: 0.42, bumpScale: 3 };
+    const metal = { metalness: 0.85, roughness: 0.42, bumpScale: 3, envMapIntensity: 2.6 };
     const geo = new THREE.CylinderGeometry(R, R * 0.99, H, 96, 1);
     this.coin = new THREE.Mesh(geo, [
       new THREE.MeshStandardMaterial({ map: coinEdgeTexture(), metalness: 0.9, roughness: 0.45 }),
@@ -101,10 +102,10 @@ export class CoinScene {
     this.raf = 0;
     this.obs.disconnect();
     document.removeEventListener('visibilitychange', this.onVisibility);
-    disposeTree(this.scene, [this.scene.environment]);
+    disposeTree(this.scene);
     this.scene.environment = null;
     this.scene.clear();
-    this.pmrem.dispose();
+    this.env.dispose();
     this.renderer.renderLists.dispose();
     this.renderer.forceContextLoss();
     this.renderer.dispose();

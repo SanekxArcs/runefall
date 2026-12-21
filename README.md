@@ -42,6 +42,8 @@ that still asks for an old chunk gets a 404 (the SPA rewrite skips `/assets/`) a
 - `src/engine` – pure rules (`apply(state, action)`), dice and rune data, tests
 - `src/net` – host/guest link (PeerJS, MQTT relay fallback); the host is authoritative and sends state to the guest
 - `src/three` – the 3D table (three.js): dice physics (cannon-es), bowls, emerald gems, gold token stacks, rune tablets, battle animations
+  - `paint.ts` paints materials at runtime (noise, normal maps, the plait ornament), `props.ts` builds what lies on the
+    table (bowls, rune stones, gems, the woven band, reflections), `HeroScene.ts` is the live table behind the menu
 - `src/ui` – HUD and screens over the 3D table, cards, procedural sounds
 - `src/i18n` – Ukrainian and English dictionaries, `t()` / plural helpers, `useLang()`
 

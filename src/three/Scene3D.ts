@@ -11,18 +11,31 @@ import {
   DiceSkinId,
   TableKind,
   applySurface,
-  dieFaceTexture,
+  clearFaceCache,
+  dieFaceMaps,
   disposeTree,
   glowTexture,
-  ringGlowTexture,
-  ringsTexture,
   runeSprite,
   tableSurface,
-  tabletTexture,
-  stripGlowTexture,
-  tokenTexture,
-  woodTexture,
+  tokenMaps,
 } from './textures';
+import {
+  Motes,
+  RUNE_CAST,
+  RUNE_CHOSEN,
+  RUNE_IDLE,
+  bowlKit,
+  buildBowl,
+  contactShadowTexture,
+  gemGeometries,
+  gemMaterial,
+  hallEnvironment,
+  runeStoneGeometry,
+  runeStoneMaterial,
+  stoneSideMaterial,
+  tableShade,
+  wovenBand,
+} from './props';
 import { Tweens, ease } from './tween';
 import {
   type Closeup,
@@ -153,8 +166,8 @@ function faceMat(kind: FaceKind, gold: boolean, skinId: DiceSkinId) {
   let m = faceMaterials.get(key);
   if (!m) {
     const skin = DICE_SKINS[skinId] ?? DICE_SKINS.bone;
-    const map = dieFaceTexture(kind, gold, skinId);
-    m = new THREE.MeshStandardMaterial({ map, roughness: skin.roughness, metalness: skin.metalness + (gold ? 0.05 : 0) });
+    const { map, normalMap, orm } = dieFaceMaps(kind, gold, skinId);
+    m = new THREE.MeshStandardMaterial({ map, normalMap, roughnessMap: orm, metalnessMap: orm, roughness: 1, metalness: 1 });
     if (skin.glow) {
       m.emissive.set('#ffffff');
       m.emissiveMap = map;
@@ -165,7 +178,13 @@ function faceMat(kind: FaceKind, gold: boolean, skinId: DiceSkinId) {
   return m;
 }
 /** The six materials of die `i` (by box group) in a skin. */
-const dieMats = (i: number, skin: DiceSkinId) => GROUP_TO_FACE.map((f) => faceMat(DICE[i][f].kind, DICE[i][f].gold, skin));
+export const dieMats = (i: number, skin: DiceSkinId) => GROUP_TO_FACE.map((f) => faceMat(DICE[i][f].kind, DICE[i][f].gold, skin));
+/** The die materials are cached per module: drop them once their scene has freed them. */
+export function resetDieMats() {
+  faceMaterials.forEach((m) => m.dispose());
+  faceMaterials.clear();
+  clearFaceCache();
+}
 // Box geometry groups: +x, -x, +y, -y, +z, -z. DICE face order: front(+z), back(-z), right(+x), left(-x), top(+y), bottom(-y).
 const GROUP_TO_FACE = [2, 3, 4, 5, 0, 1];
 
@@ -363,25 +382,19 @@ export class Scene3D {
   private fire: THREE.PointLight;
   private key!: THREE.DirectionalLight;
   private fill!: THREE.DirectionalLight;
+  private env: THREE.WebGLRenderTarget;
+  private motes: Motes;
 
   private geo = {
     die: new RoundedBoxGeometry(DIE, DIE, DIE, 4, 0.055),
-    halo: new RoundedBoxGeometry(DIE * 1.3, DIE * 1.3, DIE * 1.3, 3, 0.12),
+    halo: new RoundedBoxGeometry(DIE * 1.2, DIE * 1.2, DIE * 1.2, 4, 0.1),
     token: new RoundedBoxGeometry(0.34, TOKEN_H, 0.34, 2, 0.014),
   };
   private mat = {
-    gold: new THREE.MeshStandardMaterial({ color: '#c9962e', metalness: 0.85, roughness: 0.35 }),
-    tokenTop: new THREE.MeshStandardMaterial({ map: tokenTexture(), metalness: 0.7, roughness: 0.38 }),
-    gem: new THREE.MeshPhysicalMaterial({
-      color: '#16a06a',
-      roughness: 0.18,
-      metalness: 0.05,
-      clearcoat: 1,
-      clearcoatRoughness: 0.15,
-      emissive: '#06402a',
-      emissiveIntensity: 0.6,
-    }),
-    clay: new THREE.MeshStandardMaterial({ color: '#7d3422', roughness: 0.85 }),
+    gold: new THREE.MeshStandardMaterial({ color: '#d9a441', metalness: 0.62, roughness: 0.36, envMapIntensity: 1.8 }),
+    tokenTop: new THREE.MeshStandardMaterial({ ...tokenMaps(), metalness: 0.62, roughness: 0.34, envMapIntensity: 2.2 }),
+    gem: gemMaterial(),
+    stone: stoneSideMaterial(),
   };
   private sprites = {
     spark: glowTexture('rgba(255,255,255,1)', 'rgba(140,200,255,.8)'),
@@ -401,6 +414,7 @@ export class Scene3D {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, small ? 1.5 : 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -409,10 +423,13 @@ export class Scene3D {
 
     this.scene.background = new THREE.Color('#0b0806');
     this.scene.fog = new THREE.Fog('#0b0806', 16, 30);
+    this.env = hallEnvironment(this.renderer);
+    this.scene.environment = this.env.texture;
+    this.scene.environmentIntensity = 0.75;
 
-    // lights: warm key from above, low firelight, cool fill
-    this.scene.add(new THREE.HemisphereLight('#ffe6c4', '#2a1d12', 0.85));
-    const key = (this.key = new THREE.DirectionalLight('#ffdcb0', 2.4));
+    // lights: a warm lamp from above, the hearth low on one side, cold night light on the other
+    this.scene.add(new THREE.HemisphereLight('#ffe9cf', '#1c1a20', 0.45));
+    const key = (this.key = new THREE.DirectionalLight('#ffe0ba', 2.7));
     key.position.copy(KEY_POS);
     key.castShadow = true;
     key.shadow.mapSize.set(small ? 1024 : 2048, small ? 1024 : 2048);
@@ -424,7 +441,7 @@ export class Scene3D {
     key.shadow.radius = 5;
     key.shadow.blurSamples = 16;
     this.scene.add(key);
-    const fill = (this.fill = new THREE.DirectionalLight('#8fb0ff', 0.35));
+    const fill = (this.fill = new THREE.DirectionalLight('#86a8ff', 0.3));
     fill.position.copy(FILL_POS);
     this.scene.add(fill);
     this.fire = new THREE.PointLight('#ff9a4a', 9, 14, 1.6);
@@ -432,7 +449,6 @@ export class Scene3D {
     this.scene.add(this.fire);
 
     this.buildTable();
-    this.buildSideMarks();
     for (const s of [0, 1] as Seat[]) {
       this.buildBowl(s);
       this.buildDice(s);
@@ -440,6 +456,8 @@ export class Scene3D {
       this.buildTokens(s);
     }
 
+    this.motes = new Motes(small ? 22 : 44, new THREE.Vector3(12, 4.5, 11), this.sprites.gold);
+    this.scene.add(this.motes.points);
     this.resizeObs = new ResizeObserver(() => this.resize());
     this.resizeObs.observe(host);
     this.resize();
@@ -477,8 +495,9 @@ export class Scene3D {
       ...Object.values(this.sprites),
       ...faceMaterials.values(),
     ]);
-    // the die-face materials are cached per module; drop them so a new scene starts clean
-    faceMaterials.clear();
+    resetDieMats();
+    this.scene.environment = null;
+    this.env.dispose();
     this.scene.clear();
     this.tablets.clear();
     this.renderer.renderLists.dispose();
@@ -514,6 +533,8 @@ export class Scene3D {
     this.setSurface(getTable());
     this.unTable = onTable((t) => this.setSurface(t));
     this.unDice = onDice((d) => this.setSkin(d));
+    this.scene.add(tableShade());
+    this.scene.add(wovenBand(30, 0.5));
   }
   private setSurface(kind: TableKind) {
     applySurface(this.table.material as THREE.MeshStandardMaterial, tableSurface(kind));
@@ -530,82 +551,21 @@ export class Scene3D {
     this.dirty = true;
   }
 
-  // a soft contact shadow under each bowl (the strip under the kept rows stays hidden);
-  // placed per seat, follows the layout.
-  private sideMarks: { ring: THREE.Mesh; strip: THREE.Mesh }[] = [];
-  private buildSideMarks() {
-    const ringTex = ringGlowTexture();
-    const stripTex = stripGlowTexture();
-    const ringGeo = new THREE.PlaneGeometry(1, 1);
-    const stripGeo = new THREE.PlaneGeometry(1, 1);
-    for (let s = 0; s < 2; s++) {
-      const mk = (map: THREE.Texture, geo: THREE.PlaneGeometry) => {
-        const m = new THREE.Mesh(
-          geo,
-          new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false, toneMapped: false }),
-        );
-        m.rotation.x = -Math.PI / 2;
-        m.renderOrder = 1;
-        this.scene.add(m);
-        return m;
-      };
-      this.sideMarks.push({ ring: mk(ringTex, ringGeo), strip: mk(stripTex, stripGeo) });
-    }
-    this.paintSideMarks();
-  }
-  private placeSideMarks() {
-    const l = this.layout;
-    const R = (BOWL_INNER_R + 0.8) * 2;
-    for (const s of [0, 1] as Seat[]) {
-      const { ring, strip } = this.sideMarks[s];
-      ring.position.copy(this.bowlCenter(s)).setY(0.004);
-      ring.scale.set(R, R, 1);
-      const r = l.row;
-      strip.position.copy(this.P(s, r.x0 + 2.5 * r.step, 0.003, r.z));
-      strip.scale.set(6 * r.step + 0.5, DIE + 0.55, 1);
-    }
-  }
-  private paintSideMarks() {
-    for (const s of [0, 1] as Seat[]) {
-      const { ring, strip } = this.sideMarks[s];
-      const rm = ring.material as THREE.MeshBasicMaterial;
-      // no coloured halo round the bowls: a soft contact shadow grounds them on the cloth instead
-      rm.color.set('#000000');
-      rm.opacity = 0.5;
-      // no strip under the kept rows: even dimmed it read as a stray light bar
-      strip.visible = false;
-    }
-    this.dirty = true;
-  }
-
+  // a soft contact shadow under each bowl; placed per seat, follows the layout
+  private bowlShadows: THREE.Mesh[] = [];
+  private kit = bowlKit();
   private buildBowl(seat: Seat) {
-    const g = new THREE.Group();
-    const wood = new THREE.MeshStandardMaterial({ map: woodTexture(false), roughness: 0.7, side: THREE.DoubleSide });
-    const carved = woodTexture(true);
-    carved.repeat.set(3, 1);
-    const outerMat = new THREE.MeshStandardMaterial({ map: carved, roughness: 0.72, side: THREE.DoubleSide });
-    const v = (r: number, y: number) => new THREE.Vector2(r, y);
-    const inner = new THREE.Mesh(
-      new THREE.LatheGeometry([v(BOWL_INNER_R - 0.08, FLOOR_Y), v(BOWL_INNER_R, FLOOR_Y + 0.05), v(BOWL_INNER_R + 0.04, 0.3), v(BOWL_INNER_R + 0.1, 0.56)], 64),
-      wood,
-    );
-    const outer = new THREE.Mesh(
-      new THREE.LatheGeometry(
-        [v(BOWL_INNER_R + 0.1, 0.56), v(BOWL_INNER_R + 0.17, 0.61), v(BOWL_INNER_R + 0.25, 0.57), v(BOWL_INNER_R + 0.28, 0.42), v(BOWL_INNER_R + 0.24, 0.14), v(BOWL_INNER_R + 0.15, 0.02), v(BOWL_INNER_R, 0)],
-        64,
-      ),
-      outerMat,
-    );
-    const floor = new THREE.Mesh(new THREE.CircleGeometry(BOWL_INNER_R - 0.06, 48), new THREE.MeshStandardMaterial({ map: ringsTexture(), roughness: 0.8 }));
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.y = FLOOR_Y;
-    for (const m of [inner, outer, floor]) {
-      m.castShadow = m !== floor;
-      m.receiveShadow = true;
-      g.add(m);
-    }
+    const g = buildBowl(this.kit, seat);
     this.scene.add(g);
     this.bowls[seat] = g;
+    const shadow = new THREE.Mesh(
+      new THREE.PlaneGeometry(3.7, 3.7),
+      new THREE.MeshBasicMaterial({ map: contactShadowTexture(), transparent: true, opacity: 0.62, depthWrite: false, toneMapped: false }),
+    );
+    shadow.rotation.x = -Math.PI / 2;
+    shadow.renderOrder = 1;
+    this.scene.add(shadow);
+    this.bowlShadows[seat] = shadow;
   }
 
   private buildDice(seat: Seat) {
@@ -616,7 +576,7 @@ export class Scene3D {
       mesh.userData = { kind: 'die', seat, i };
       const halo = new THREE.Mesh(
         this.geo.halo,
-        new THREE.MeshBasicMaterial({ color: '#ffb35c', transparent: true, opacity: 0.9, side: THREE.BackSide, depthWrite: false, blending: THREE.AdditiveBlending }),
+        new THREE.MeshBasicMaterial({ color: '#ffb35c', transparent: true, opacity: 0.95, side: THREE.BackSide, depthWrite: false, toneMapped: false }),
       );
       halo.visible = false;
       mesh.add(halo);
@@ -651,26 +611,14 @@ export class Scene3D {
     }
   }
 
+  private gemShapes = gemGeometries();
   private buildGems(seat: Seat) {
-    // a few irregular pebble shapes
-    const shapes = Array.from({ length: 5 }, (_, k) => {
-      const geo = new THREE.IcosahedronGeometry(0.15, 3);
-      const p = geo.attributes.position as THREE.BufferAttribute;
-      const v = new THREE.Vector3();
-      const a = 1 + k * 0.7;
-      for (let j = 0; j < p.count; j++) {
-        v.fromBufferAttribute(p, j);
-        const n = 1 + 0.12 * Math.sin(v.x * 18 * a + k) * Math.cos(v.z * 15 + k * 2) + 0.06 * Math.sin(v.y * 30 + k);
-        v.multiplyScalar(n);
-        p.setXYZ(j, v.x, v.y, v.z);
-      }
-      geo.computeVertexNormals();
-      geo.scale(1, 0.62, 0.82);
-      return geo;
-    });
+    const shapes = this.gemShapes;
     for (let j = 0; j < HP_LIMIT; j++) {
       const mat = this.mat.gem.clone();
-      mat.color.offsetHSL((Math.random() - 0.5) * 0.04, (Math.random() - 0.5) * 0.15, (Math.random() - 0.5) * 0.12);
+      mat.color.offsetHSL((Math.random() - 0.5) * 0.03, 0, (Math.random() - 0.5) * 0.07);
+      // Material.clone() does not carry the shader hook over
+      mat.onBeforeCompile = this.mat.gem.onBeforeCompile;
       const m = new THREE.Mesh(shapes[j % shapes.length], mat);
       m.castShadow = true;
       m.receiveShadow = true;
@@ -701,32 +649,18 @@ export class Scene3D {
       const t = this.tablets.get(`${seat}:${id}`);
       if (t) {
         this.scene.remove(t);
-        // the clay material is shared; the front face (with its own canvas texture) and the geometry are not
+        // the sides' material is shared; the front face (with its own textures) and the geometry are not
         const front = (t.material as THREE.Material[])[0] as THREE.MeshStandardMaterial;
-        front.map?.dispose();
+        for (const x of [front.map, front.normalMap, front.emissiveMap]) x?.dispose();
         front.dispose();
         t.geometry.dispose();
       }
       this.tablets.delete(`${seat}:${id}`);
     }
     this.tabletIds[seat] = ids.slice();
-    const shape = new THREE.Shape();
-    const w = 0.4;
-    shape.moveTo(-w, -0.62);
-    shape.lineTo(w, -0.62);
-    shape.lineTo(w, 0.22);
-    shape.lineTo(w * 0.78, 0.3);
-    shape.absarc(0, 0.3, w * 0.78, 0, Math.PI, false);
-    shape.lineTo(-w, 0.22);
-    shape.lineTo(-w, -0.62);
-    const geo = new THREE.ExtrudeGeometry(shape, { depth: 0.07, bevelEnabled: true, bevelThickness: 0.025, bevelSize: 0.025, bevelSegments: 3, curveSegments: 24 });
-    ids.forEach((id) => {
+    ids.forEach((id, k) => {
       const def = POWERS[id];
-      const map = tabletTexture(def.rune, def.hue);
-      map.repeat.set(1 / (2 * w), 1 / 1.25);
-      map.offset.set(0.5, 0.62 / 1.25);
-      const front = new THREE.MeshStandardMaterial({ map, roughness: 0.8, emissive: new THREE.Color('#ffd49a'), emissiveMap: map, emissiveIntensity: 0 });
-      const m = new THREE.Mesh(geo, [front, this.mat.clay]);
+      const m = new THREE.Mesh(runeStoneGeometry(seat * 3 + k + 1), [runeStoneMaterial(def.rune, def.hue), this.mat.stone]);
       m.castShadow = true;
       m.receiveShadow = true;
       m.userData = { kind: 'tablet', seat, id };
@@ -794,6 +728,7 @@ export class Scene3D {
     for (const s of [0, 1] as Seat[]) {
       this.bowls[s].position.copy(this.bowlCenter(s));
       this.bowls[s].quaternion.copy(this.yaw(s));
+      this.bowlShadows[s].position.copy(this.bowlCenter(s)).setY(0.006);
       this.gems[s].forEach((g, j) => g.position.copy(this.gemPos(s, j)));
       this.tokens[s].forEach((t, k) => t.position.copy(this.tokenPos(s, k)));
       this.tabletIds[s].forEach((id, k) => {
@@ -806,7 +741,6 @@ export class Scene3D {
         if (!m.userData.casting) m.quaternion.copy(m.userData.homeQ);
       });
     }
-    this.placeSideMarks();
     this.dirty = true;
   }
 
@@ -833,7 +767,6 @@ export class Scene3D {
     if (seat === this.viewSeat && animate) return;
     this.viewSeat = seat;
     this.resetCamera(!animate);
-    this.paintSideMarks();
     const target = seat === 0 ? 0 : Math.PI;
     if (!animate) {
       this.azimuth = target;
@@ -1079,6 +1012,7 @@ export class Scene3D {
     this.key.position.copy(KEY_POS).applyAxisAngle(UP, this.azimuth);
     this.fill.position.copy(FILL_POS).applyAxisAngle(UP, this.azimuth);
     this.fire.position.copy(FIRE_POS).applyAxisAngle(UP, this.azimuth);
+    this.scene.environmentRotation.y = this.azimuth;
     return moving || lookMoving || !!tr;
   }
   private camAz = NaN;
@@ -1346,7 +1280,7 @@ export class Scene3D {
         const m = this.tablets.get(`${s}:${id}`)!;
         const front = (m.material as THREE.Material[])[0] as THREE.MeshStandardMaterial;
         const on = ch?.power === id;
-        front.emissiveIntensity = on ? 0.45 : 0;
+        front.emissiveIntensity = on ? RUNE_CHOSEN : ch ? RUNE_IDLE * 0.4 : RUNE_IDLE;
         if (!m.userData.casting) m.position.y = on ? 0.12 : 0.03;
         front.color.set(ch && !on ? '#777' : '#fff');
       });
@@ -1424,6 +1358,7 @@ export class Scene3D {
           g.userData.anim = 0;
           g.visible = false;
           g.position.copy(home);
+          g.rotation.x = 0;
           g.scale.setScalar(s0);
         },
       },
@@ -1654,8 +1589,13 @@ export class Scene3D {
     const flicker = !this.reducedMotion;
     if (!busy && !this.dirty && (!flicker || now - this.lastRender < 50)) return;
     this.fire.intensity = flicker ? 8 + Math.sin(now * 0.011) * 1.2 + Math.sin(now * 0.027) * 0.8 + Math.random() * 0.6 : 8.6;
+    const moved = busy || this.dirty;
     this.dirty = false;
     this.lastRender = now;
+    this.motes.points.visible = flicker;
+    if (flicker) this.motes.update(now / 1000);
+    // the shadows only change when something moved, not with the flicker of the fire
+    this.renderer.shadowMap.needsUpdate = moved;
     this.renderer.render(this.scene, this.camera);
   };
 
@@ -1912,7 +1852,7 @@ export class Scene3D {
         // face the camera while raised
         camQ.copy(this.camera.quaternion);
         m.quaternion.slerpQuaternions(m.userData.homeQ, camQ, a);
-        front.emissiveIntensity = ok ? a * (this.reducedMotion ? 0.8 : 0.8 + Math.sin(raw * 30) * 0.2) : 0;
+        front.emissiveIntensity = ok ? RUNE_IDLE + a * (RUNE_CAST - RUNE_IDLE) * (this.reducedMotion ? 0.85 : 0.85 + Math.sin(raw * 30) * 0.15) : RUNE_IDLE * (1 - a);
       },
       {
         ease: ease.linear,
