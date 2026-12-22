@@ -1,0 +1,23 @@
+.about p {
+  margin: 0 0 10px;
+}
+.about-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.about-links .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  text-decoration: none;
+}
+.update-box {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+}
+.update-box p {
+  margin: 0;
+}

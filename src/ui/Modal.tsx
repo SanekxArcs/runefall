@@ -1,4 +1,5 @@
 import { ReactNode, useEffect, useRef } from 'react';
+import { useBack } from './back';
 import { useExit, useSheetDrag } from './transitions';
 
 // Shared dialog shell: role="dialog" + aria-modal, labelled by its title, Esc closes,
@@ -49,6 +50,7 @@ export function Modal({ onClose, labelledBy, label, className = 'modal', cardCla
   const shade = useRef<HTMLDivElement>(null);
   useExit(shade);
   useSheetDrag(box, onClose);
+  useBack(onClose);
   const close = useRef(onClose);
   close.current = onClose;
 

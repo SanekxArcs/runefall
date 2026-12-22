@@ -171,6 +171,12 @@ export const getShowTally = tallyPref.get;
 export const setShowTally = tallyPref.set;
 export const onShowTally = tallyPref.on;
 
+/** Your dice repeated as a row of buttons in the action panel; without it they are picked in the bowl. */
+const trayPref = storedPref('rf-tray', true, bool, showBool);
+export const getShowTray = trayPref.get;
+export const setShowTray = trayPref.set;
+export const onShowTray = trayPref.on;
+
 /** Vibration on phones (see ./haptics). */
 const hapticsPref = storedPref('rf-haptics', true, bool, showBool);
 export const getHaptics = hapticsPref.get;

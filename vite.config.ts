@@ -1,3 +1,5 @@
+import { execSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
@@ -17,12 +19,28 @@ const onlineChunk = (id: string) => {
   return pkg ? Object.keys(ONLINE_ONLY).find((name) => ONLINE_ONLY[name].includes(pkg)) : undefined;
 };
 
+// shown in the "About" window, so it is clear which build a phone runs
+const commit = () => {
+  try {
+    return (process.env.VERCEL_GIT_COMMIT_SHA ?? execSync('git rev-parse HEAD', { stdio: ['ignore', 'pipe', 'ignore'] }).toString()).slice(0, 7);
+  } catch {
+    return 'local';
+  }
+};
+const build = {
+  version: JSON.parse(readFileSync('package.json', 'utf8')).version as string,
+  commit: commit(),
+  date: new Date().toISOString().slice(0, 10),
+};
+
 export default defineConfig({
+  define: { __BUILD__: JSON.stringify(build) },
   plugins: [
     react(),
     VitePWA({
       registerType: 'autoUpdate',
-      injectRegister: 'auto',
+      // registered by src/update.ts, which also restarts the app on a new build
+      injectRegister: null,
       includeAssets: ['favicon.svg', 'apple-touch-icon.png'],
       manifest: {
         name: 'Runefall',

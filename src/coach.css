@@ -1,0 +1,169 @@
+/* The training match: a hint next to what it explains, the rest of the table dimmed. */
+.coach-block {
+  position: fixed;
+  inset: 0;
+  z-index: 36;
+}
+.coach-ring {
+  position: fixed;
+  z-index: 37;
+  pointer-events: none;
+  border-radius: 12px;
+  outline: 2px solid #ffd98a;
+}
+.coach-ring:not(.dark) {
+  animation: coachRing 1.6s ease-in-out infinite;
+}
+.coach-ring.dark {
+  box-shadow: 0 0 0 200vmax #0a0705b8;
+}
+@keyframes coachRing {
+  50% {
+    opacity: 0.35;
+  }
+}
+.coach {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 38;
+  width: min(380px, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+  /* a hint that waits for a move lets the table under it be touched */
+  pointer-events: none;
+}
+.coach[role='dialog'] {
+  pointer-events: auto;
+}
+.coach-in {
+  padding: 13px 16px 10px;
+  border-radius: 10px;
+  border: 1px solid #b98d45;
+  background: linear-gradient(#f3e6c8, #e2cfa4);
+  color: var(--ink);
+  box-shadow: 0 12px 34px #000c;
+  animation: coachIn 0.26s var(--ease-rune) both;
+}
+@keyframes coachIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+.coach h3 {
+  margin: 0 0 4px;
+  font-family: 'Cormorant SC', serif;
+  font-size: 21px;
+  line-height: 1.15;
+}
+.coach p {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.42;
+}
+.coach-faces {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px 10px;
+  margin: 9px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  line-height: 1.25;
+}
+.coach-faces li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.coach-faces .mini-face {
+  width: 30px;
+  height: 30px;
+  flex: none;
+}
+.coach-btns {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 6px;
+  pointer-events: auto;
+}
+.coach-skip {
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #6a4a1e;
+  font: inherit;
+  font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.coach-skip:focus-visible {
+  outline: 3px solid var(--gold-deep);
+  outline-offset: 2px;
+}
+.coach .btn {
+  pointer-events: auto;
+  min-height: 44px;
+}
+/* room under the cards for the hint that stands over the confirm bar */
+.screen.draft.coached .draft-grid {
+  padding-bottom: 190px;
+}
+.learn-lead {
+  margin: 0;
+  line-height: 1.5;
+}
+@media (max-height: 500px) {
+  .coach-in {
+    padding: 8px 12px 4px;
+  }
+  .coach p {
+    font-size: 13.5px;
+    line-height: 1.32;
+  }
+}
+.coach-role {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid #a07a4466;
+}
+.coach-role p {
+  font-size: 13.5px;
+}
+/* a hint without a button: the link keeps its finger-sized area but takes less room */
+.coach[role='status'] .coach-in {
+  padding-bottom: 3px;
+}
+.coach[role='status'] .coach-btns {
+  margin-top: 0;
+}
+/* five entries on a short phone: titles only, so the table behind stays in view */
+@media (max-width: 720px) and (max-height: 700px) {
+  .menu-entry {
+    min-height: 50px;
+    padding-block: 6px;
+  }
+  .menu-entry:not(.main) .menu-entry-icon {
+    grid-row: 1;
+  }
+  .menu-entry:not(.main) b {
+    align-self: center;
+  }
+  .menu-entry:not(.main) small {
+    display: none;
+  }
+}
+.learn-done .coach-skip {
+  display: block;
+  margin: 6px auto 0;
+}
+/* nobody has taught this player yet: the entry stands out a little */
+.menu-entry.learn.fresh {
+  border-color: var(--bronze-lit);
+}

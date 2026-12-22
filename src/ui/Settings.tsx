@@ -11,18 +11,21 @@ import {
   getHaptics,
   getShowEmotes,
   getShowTally,
+  getShowTray,
   getTable,
   onBattleSpeed,
   onDice,
   onHaptics,
   onShowEmotes,
   onShowTally,
+  onShowTray,
   onTable,
   setBattleSpeed,
   setDice,
   setHaptics,
   setShowEmotes,
   setShowTally,
+  setShowTray,
   setTable,
 } from './prefs';
 import { canVibrate, haptic } from './haptics';
@@ -89,11 +92,16 @@ export function Settings({
   onLeave,
   onRules,
   onProgress,
+  onLearn,
+  onAbout,
 }: {
   onClose: () => void;
   onLeave?: () => void;
   onRules: () => void;
   onProgress: () => void;
+  /** Opens the training; only outside a game. */
+  onLearn?: () => void;
+  onAbout: () => void;
 }) {
   const [snd, setSnd] = useState(getSound());
   const [table, setT] = useState(getTable());
@@ -108,6 +116,8 @@ export function Settings({
   useEffect(() => onShowEmotes(setSE), []);
   const [showTally, setST] = useState(getShowTally());
   useEffect(() => onShowTally(setST), []);
+  const [showTray, setTray] = useState(getShowTray());
+  useEffect(() => onShowTray(setTray), []);
   const [vibe, setV] = useState(getHaptics());
   useEffect(() => onHaptics(setV), []);
   const titleId = useId();
@@ -120,11 +130,19 @@ export function Settings({
       <h2 id={titleId}>{t('set.title')}</h2>
 
       <div className="set-links">
+        {onLearn && (
+          <button className="btn ghost" onClick={onLearn}>
+            {t('menu.learn.title')}
+          </button>
+        )}
         <button className="btn ghost" onClick={onRules}>
           {t('menu.rules')}
         </button>
         <button className="btn ghost" onClick={onProgress}>
           {t('menu.progress')}
+        </button>
+        <button className="btn ghost" onClick={onAbout}>
+          {t('about.title')}
         </button>
         <InstallButton />
       </div>
@@ -220,6 +238,17 @@ export function Settings({
           >
             <SpeechIcon />
             {t('set.emotes')}
+          </button>
+          <button
+            className={`toggle ${showTray ? 'on' : ''}`}
+            aria-pressed={showTray}
+            onClick={() => {
+              sfx.select();
+              setShowTray(!showTray);
+            }}
+          >
+            <Icon name="dice" />
+            {t('set.tray')}
           </button>
           <button
             className={`toggle ${showTally ? 'on' : ''}`}

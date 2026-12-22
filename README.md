@@ -45,6 +45,12 @@ Every screen in three sizes (`phone`, `land`, `desk`) is in [`docs/screenshots/`
 - **Look around**: drag the table; tap a player's plate for a close-up, double-tap to reset.
 - **Sheets** (settings, rules, rune picker) on phones: pull down to close.
 
+- **Back** (Android button or gesture, browser Back): closes the open window, goes one screen back, asks before leaving
+  a match. At the menu the installed app asks first, and a second Back closes it.
+
+New to the game? "Як грати" in the main menu is a guided match: picking runes, throwing, keeping dice, casting a rune
+and the battle, then play on or go back to the menu.
+
 ## Run
 
 ```bash
@@ -73,7 +79,9 @@ Add `?relay` to the address to force the relay for testing. Hotseat mode works f
 Offline (PWA): the service worker precaches the app shell, the 3D table and the sound effects, so hotseat and
 bot games (and the Saga) work offline after the first visit. The online-only libraries (PeerJS, MQTT, QR code
 and QR scanner, chunks `assets/net-*.js` and `assets/qr-*.js`, see `vite.config.ts`) are not precached and load
-from the network when online play starts. A new deploy activates at once (`skipWaiting` + `clientsClaim`); a tab
+from the network when online play starts. A new deploy activates at once (`skipWaiting` + `clientsClaim`),
+and `src/update.ts` restarts an open app on it as soon as the main menu is up with no window open; it checks again whenever
+the app comes to the front. Settings → "Про гру" shows the version and can reload the game's files by hand. A tab
 that still asks for an old chunk gets a 404 (the SPA rewrite skips `/assets/`) and reloads once.
 
 ## Structure
@@ -86,6 +94,8 @@ that still asks for an old chunk gets a 404 (the SPA rewrite skips `/assets/`) a
     each menu step moves its camera
 - `src/ui` – HUD and screens over the 3D table, cards, sounds; `transitions.tsx` holds the motion helpers (sheets, exits,
   FLIP), `DiceTray.tsx` the dice in the action panel. `src/feel.css` and `src/hall.css` load last and win
+  - `Coach.tsx` and `lesson.ts` are the training match (what to say and when), `back.ts` the Back button, `About.tsx` the
+    about window with links, sharing and updates
 - `src/i18n` – the Ukrainian dictionary, `t()` / plural helpers, `useLang()`
 
 Dice are thrown with real physics: the rolling player's browser simulates the throw, the face that ends on top is the

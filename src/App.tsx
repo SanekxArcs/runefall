@@ -27,6 +27,10 @@ import { Icon } from './ui/icons';
 import { PadBar } from './ui/PadBar';
 import { QrCode, Scanner } from './ui/Qr';
 import { Settings } from './ui/Settings';
+import { About } from './ui/About';
+import { holdBack, isInstalled, leavePage, releaseBack, startBack, useBack } from './ui/back';
+import { LEARN_TOKENS, hasLearned, setLearned } from './ui/lesson';
+import { setUpdateIdle } from './update';
 import { sfx } from './ui/sound';
 import { recordForfeit, recordResignWin, watchGame } from './ui/achievements';
 import { ErrorBoundary } from './ui/ErrorBoundary';
@@ -50,7 +54,8 @@ const HeroBackdrop = lazy(() => import('./ui/HeroBackdrop').then((m) => ({ defau
 // 'saga' is the campaign screen, 'intro' a foe stepping up before a fight, 'campaign' a game
 // against a saga, trial or daily foe
 // 'pick-*' are the setup steps of the main menu (bot strength, second player, online room)
-type Mode = 'menu' | 'pick-bot' | 'pick-local' | 'pick-net' | 'local' | 'bot' | 'host' | 'guest' | 'saga' | 'intro' | 'campaign';
+// 'pick-learn' offers the training match ('learn': a real game against an easy bot, with hints) and the rules
+type Mode = 'menu' | 'pick-learn' | 'learn' | 'pick-bot' | 'pick-local' | 'pick-net' | 'local' | 'bot' | 'host' | 'guest' | 'saga' | 'intro' | 'campaign';
 
 function BackArrow() {
   return (
@@ -101,10 +106,10 @@ function NameChip({ name, onChange }: { name: string; onChange: (v: string) => v
 }
 
 /** A big entry of the main menu: title and a short line on what it is. */
-function MenuEntry({ title, hint, icon, main, onClick }: { title: string; hint: string; icon: IconName; main?: boolean; onClick: () => void }) {
+function MenuEntry({ title, hint, icon, main, className = '', onClick }: { title: string; hint: string; icon: IconName; main?: boolean; className?: string; onClick: () => void }) {
   return (
     <button
-      className={`menu-entry ${main ? 'main' : ''}`}
+      className={`menu-entry ${main ? 'main' : ''} ${className}`}
       onClick={() => {
         haptic.tap();
         onClick();
@@ -223,6 +228,65 @@ function ConfirmLeave({ warning, onYes, onNo }: { warning: string; onYes: () => 
   );
 }
 
+/**
+ * The last Back in the installed app: ask, because an accidental press would close the game.
+ * There is no "exit" button: Android does not let a web app close itself, only its own Back does.
+ */
+function ConfirmExit({ onStay }: { onStay: () => void }) {
+  const titleId = useId();
+  const stay = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    stay.current?.focus({ preventScroll: true });
+    // a double press by accident must not go straight through: only after a moment Back leaves
+    const id = setTimeout(holdBack, 700);
+    return () => {
+      clearTimeout(id);
+      releaseBack();
+    };
+  }, []);
+  return (
+    <Modal onClose={onStay} labelledBy={titleId} cardClassName="modal-card confirm">
+      <SwallowBack />
+      <h3 id={titleId}>{t('exit.title')}</h3>
+      <p className="muted">{t('exit.text')}</p>
+      <div className="share-btns">
+        <button className="btn primary" ref={stay} onClick={onStay}>
+          {t('confirm.stay')}
+        </button>
+      </div>
+    </Modal>
+  );
+}
+/** Sits over the dialog's own Back handling, so a quick second press does nothing. */
+function SwallowBack() {
+  const [on, setOn] = useState(false);
+  useEffect(() => setOn(true), []);
+  useBack(on ? () => {} : null);
+  return null;
+}
+
+/** The end of the training: keep playing this very match or go to the menu. */
+function LearnDone({ onPlay, onMenu, onRules }: { onPlay: () => void; onMenu: () => void; onRules: () => void }) {
+  const titleId = useId();
+  return (
+    <Modal onClose={onPlay} labelledBy={titleId} cardClassName="modal-card confirm learn-done">
+      <h3 id={titleId}>{t('learn.done.title')}</h3>
+      <p className="muted">{t('learn.done.text')}</p>
+      <div className="share-btns">
+        <button className="btn ghost" onClick={onMenu}>
+          {t('common.toMenu')}
+        </button>
+        <button className="btn primary" onClick={onPlay}>
+          {t('learn.done.play')}
+        </button>
+      </div>
+      <button className="coach-skip" onClick={onRules}>
+        {t('learn.done.rules')}
+      </button>
+    </Modal>
+  );
+}
+
 export default function App() {
   const [mode, setMode] = useState<Mode>('menu');
   const [game, setGame] = useState<GameState | null>(null);
@@ -247,6 +311,16 @@ export default function App() {
   const [error, setError] = useState('');
   const [rules, setRules] = useState(false);
   const [settings, setSettings] = useState(false);
+  const [about, setAbout] = useState(false);
+  const [exitAsk, setExitAsk] = useState(false);
+  const [learned, setLearnedState] = useState(hasLearned);
+  /** Training hints: on, their closing question, or off. */
+  const [coaching, setCoaching] = useState<'on' | 'done' | null>(null);
+  const endCoaching = (to: 'done' | null) => {
+    setLearned();
+    setLearnedState(true);
+    setCoaching(to);
+  };
   const [scan, setScan] = useState(false);
   const [copied, setCopied] = useState(false);
   // controller: Start opens the settings, Select the rules (and closes them again)
@@ -347,7 +421,9 @@ export default function App() {
     setCode('');
     setEmoteIn(null);
     setMode('menu');
-    history.replaceState(null, '', location.pathname);
+    setCoaching(null);
+    // the state marks our Back entries (ui/back.ts): keep it
+    history.replaceState(history.state, '', location.pathname);
   };
 
   const startLocal = () => {
@@ -358,6 +434,12 @@ export default function App() {
   const startBot = () => {
     setMode('bot');
     commit(newGame([name1 || t('player.1'), botInfo(botLevel).name], variantOptions(variant)));
+  };
+
+  const startLearn = () => {
+    setMode('learn');
+    setCoaching('on');
+    commit(newGame([name1 || t('player.1'), t('learn.foe')], { tokens: LEARN_TOKENS }));
   };
 
   // ---------- Saga (campaign) ----------
@@ -408,9 +490,9 @@ export default function App() {
 
   // the bot picks its runes as soon as the draft opens (again after a rematch)
   useEffect(() => {
-    const vsBot = mode === 'bot' || (mode === 'campaign' && foe);
+    const vsBot = mode === 'bot' || mode === 'learn' || (mode === 'campaign' && foe);
     if (!vsBot || game?.phase !== 'draft' || game.players[BOT_SEAT].draftDone) return;
-    const powers = mode === 'campaign' && foe ? botDraft(foe.profile) : botDraft(botLevel);
+    const powers = mode === 'campaign' && foe ? botDraft(foe.profile) : botDraft(mode === 'learn' ? 'easy' : botLevel);
     const timer = setTimeout(() => dispatch({ type: 'draft', by: BOT_SEAT, powers }), 500);
     return () => clearTimeout(timer);
   }, [mode, game, botLevel, foe, dispatch]);
@@ -527,7 +609,7 @@ export default function App() {
   const seat: Seat = mode === 'guest' ? 1 : 0;
   const local = mode === 'local';
   /** Bot and campaign games: the player picks a coin side, and the toss itself is the point of no return. */
-  const pickSide = mode === 'bot' || mode === 'campaign';
+  const pickSide = mode === 'bot' || mode === 'learn' || mode === 'campaign';
   /** Options for engine gameStage, shared by leaveCost and the forfeit record (local and online: the coin stays 'setup'). */
   const stageOpts = () => ({ tossed: pickSide && tossed.current });
   const canAct = useCallback((s: Seat) => (local ? true : s === seat), [local, seat]);
@@ -544,6 +626,7 @@ export default function App() {
     const stage = gameStage(g, stageOpts());
     if (stage === 'decided') return null;
     const free = (note: string) => ({ forfeit: false, note });
+    if (mode === 'learn') return free(t('learn.leave'));
     if (mode === 'local') return free(t('confirm.default'));
     if (stage === 'setup') {
       // bot and campaign: the side is picked but the coin is not up yet
@@ -614,7 +697,7 @@ export default function App() {
 
   /** Where the top-left back button leads; null in a game (leaving it goes through the settings). */
   const back: (() => void) | null =
-    mode === 'pick-bot' || mode === 'pick-local' || mode === 'pick-net'
+    mode === 'pick-learn' || mode === 'pick-bot' || mode === 'pick-local' || mode === 'pick-net'
       ? () => setMode('menu')
       : mode === 'saga'
         ? leave
@@ -657,6 +740,19 @@ export default function App() {
     else setAsk(() => then);
   };
 
+  // the phone's Back button, once every dialog is closed: one screen back, a question in a game,
+  // and at the menu a question before the installed app closes
+  const onSystemBack = useRef(() => {});
+  onSystemBack.current = () => {
+    if (back) nav(back)();
+    else if (mode !== 'menu') confirmLeave(leave);
+    else if (isInstalled()) setExitAsk(true);
+    else leavePage();
+  };
+  useEffect(() => startBack(() => onSystemBack.current()), []);
+  // a new build may restart the app only from the menu
+  useEffect(() => setUpdateIdle(mode === 'menu'), [mode]);
+
   // which screen is shown, for the scroll reset: the in-game phases (roll, pick, ...) are one screen
   const phase = game?.phase;
   const screen = `${mode}:${!game ? 'none' : phase === 'draft' || phase === 'coin' || phase === 'over' ? phase : 'board'}`;
@@ -675,8 +771,24 @@ export default function App() {
           <MenuEntry icon="helm" title={t('menu.bot.title')} hint={t('menu.bot.short')} onClick={nav(() => setMode('pick-bot'))} />
           <MenuEntry icon="shield" title={t('menu.local.title')} hint={t('menu.local.short')} onClick={nav(() => setMode('pick-local'))} />
           <MenuEntry icon="arrow" title={t('menu.net.title')} hint={t('menu.net.short')} onClick={nav(() => setMode('pick-net'))} />
+          <MenuEntry className={`learn ${learned ? '' : 'fresh'}`} icon="rules" title={t('menu.learn.title')} hint={t('menu.learn.short')} onClick={nav(() => setMode('pick-learn'))} />
           <InstallButton />
         </nav>
+      </div>
+    );
+  } else if (mode === 'pick-learn') {
+    body = (
+      <div className="screen pick">
+        <h2 className="title-sm pick-head">{t('menu.learn.title')}</h2>
+        <section className="menu-card">
+          <p className="learn-lead">{t('learn.lead')}</p>
+          <button className="btn primary big" onClick={nav(startLearn)}>
+            {t('learn.start')}
+          </button>
+          <button className="btn" onClick={() => setRules(true)}>
+            {t('learn.rules')}
+          </button>
+        </section>
       </div>
     );
   } else if (mode === 'pick-bot') {
@@ -825,13 +937,14 @@ export default function App() {
     );
   } else if (game.phase === 'draft') {
     const draftSeat: Seat | null = local ? (game.players[0].draftDone ? 1 : 0) : game.players[seat].draftDone ? null : seat;
-    body = <Draft state={game} seat={draftSeat} local={local} onDone={(s, powers) => dispatch({ type: 'draft', by: s, powers })} />;
+    body = <Draft state={game} seat={draftSeat} local={local} onDone={(s, powers) => dispatch({ type: 'draft', by: s, powers })} onSkipCoach={coaching ? () => endCoaching(null) : undefined} />;
   } else if (game.phase === 'coin') {
     body = (
       <Coin
         key={game.seq}
         state={game}
         pickSide={pickSide}
+        note={coaching ? t('learn.coin') : undefined}
         onToss={() => {
           tossed.current = true;
         }}
@@ -950,7 +1063,8 @@ export default function App() {
         local={local}
         netNote={net || error}
         emotes={mode === 'host' || mode === 'guest' ? { send: sendEmote, incoming: emoteIn } : undefined}
-        bot={mode === 'bot' ? { seat: BOT_SEAT, profile: BOT_PROFILES[botLevel] } : mode === 'campaign' && foe ? { seat: BOT_SEAT, profile: foe.profile } : undefined}
+        coach={coaching === 'on' ? { onDone: () => endCoaching('done'), onSkip: () => endCoaching(null) } : undefined}
+        bot={mode === 'learn' ? { seat: BOT_SEAT, profile: BOT_PROFILES.easy } : mode === 'bot' ? { seat: BOT_SEAT, profile: BOT_PROFILES[botLevel] } : mode === 'campaign' && foe ? { seat: BOT_SEAT, profile: foe.profile } : undefined}
       />
     );
   }
@@ -962,7 +1076,7 @@ export default function App() {
       {!game && (
         <ErrorBoundary quiet>
           <Suspense fallback={null}>
-            <HeroBackdrop shot={mode === 'pick-bot' ? 'bot' : mode === 'pick-local' ? 'local' : mode === 'pick-net' || mode === 'host' || mode === 'guest' ? 'net' : mode === 'menu' ? 'menu' : 'saga'} />
+            <HeroBackdrop shot={mode === 'pick-bot' || mode === 'pick-learn' ? 'bot' : mode === 'pick-local' ? 'local' : mode === 'pick-net' || mode === 'host' || mode === 'guest' ? 'net' : mode === 'menu' ? 'menu' : 'saga'} />
           </Suspense>
         </ErrorBoundary>
       )}
@@ -984,6 +1098,18 @@ export default function App() {
               setSettings(false);
               setRules(true);
             }}
+            onLearn={
+              game || mode === 'host' || mode === 'guest'
+                ? undefined
+                : () => {
+                    setSettings(false);
+                    setMode('pick-learn');
+                  }
+            }
+            onAbout={() => {
+              setSettings(false);
+              setAbout(true);
+            }}
             onProgress={() => {
               setSettings(false);
               setProgress(true);
@@ -998,6 +1124,18 @@ export default function App() {
                       leave();
                     })
             }
+          />
+        )}
+        {about && <About inGame={!!game} onClose={() => setAbout(false)} />}
+        {exitAsk && <ConfirmExit onStay={() => setExitAsk(false)} />}
+        {coaching === 'done' && (
+          <LearnDone
+            onPlay={() => setCoaching(null)}
+            onMenu={leave}
+            onRules={() => {
+              setCoaching(null);
+              setRules(true);
+            }}
           />
         )}
         {ask && (

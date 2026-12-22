@@ -3,6 +3,8 @@ import { POWERS, POWERS_PER_PLAYER, POWER_IDS, PowerId } from '../engine/data';
 import { powerName } from '../i18n/game';
 import { MAX_SETS, addSet, loadSets, removeSet, sameSet } from './runeSets';
 import type { GameState, Seat } from '../engine/engine';
+import { Coach } from './Coach';
+import { FIRST_HAND, ROLE, draftStep } from './lesson';
 import { usePadHandler, usePadHints } from './gamepad';
 import { FaceGlyph, TokenGlyph } from './icons';
 import { Modal } from './Modal';
@@ -61,12 +63,16 @@ export function Draft({
   seat,
   onDone,
   local,
+  onSkipCoach,
 }: {
   state: GameState;
   seat: Seat | null;
   onDone: (s: Seat, powers: PowerId[]) => void;
   local: boolean;
+  /** The training match: explain the choice; called when the learner wants no hints. */
+  onSkipCoach?: () => void;
 }) {
+  const [seen, setSeen] = useState<ReadonlySet<string>>(new Set());
   const [chosen, setChosen] = useState<PowerId[]>([]);
   const [sets, setSets] = useState<PowerId[][]>(loadSets);
   useEffect(() => {
@@ -106,9 +112,10 @@ export function Draft({
   };
   const full = chosen.length === POWERS_PER_PLAYER;
   const saved = full && sets.some((x) => sameSet(x, chosen));
+  const step = onSkipCoach ? draftStep(chosen.length, seen) : null;
   const canSave = full && !saved && sets.length < MAX_SETS;
   return (
-    <div className="screen draft">
+    <div className={`screen draft ${step ? 'coached' : ''}`}>
       <h1 className="title-sm">
         {local ? t('draft.pickNamed', { name: state.players[seat].name, n: POWERS_PER_PLAYER }) : t('draft.pick', { n: POWERS_PER_PLAYER })}
       </h1>
@@ -177,6 +184,35 @@ export function Draft({
           {t('draft.take')}
         </button>
       </div>
+      {step && (
+        <Coach
+          step={step}
+          onOk={() => setSeen((s) => new Set(s).add(step.id))}
+          onSkip={onSkipCoach!}
+          action={
+            step.id === 'pick' && (
+              <button
+                className="btn small"
+                onClick={() => {
+                  sfx.card();
+                  setChosen([...FIRST_HAND]);
+                }}
+              >
+                {t('learn.hand')}
+              </button>
+            )
+          }
+        >
+          {/* what each rune taken so far is for */}
+          {!step.ok && chosen.length > 0 && (
+            <div className="coach-role">
+              {chosen.map((id) => (
+                <p key={id}>{rich(`learn.role.${ROLE[id]}`, { name: powerName(id) })}</p>
+              ))}
+            </div>
+          )}
+        </Coach>
+      )}
     </div>
   );
 }
@@ -215,11 +251,14 @@ export function Coin({
   onDone,
   pickSide = false,
   onToss,
+  note,
 }: {
   state: GameState;
   onDone?: () => void;
   pickSide?: boolean;
   onToss?: () => void;
+  /** Training: what the toss is for. */
+  note?: string;
 }) {
   const [landed, setLanded] = useState(false);
   const [called, setCalled] = useState<CoinSide | null>(null);
@@ -297,7 +336,7 @@ export function Coin({
       {!tossing ? (
         <div className={`coin-pick ${taken !== null ? 'done' : ''}`} role="group" aria-labelledby="coin-pick-title">
           <h2 id="coin-pick-title">{t('coin.pickTitle')}</h2>
-          <p className="muted">{t('coin.pickText')}</p>
+          <p className="muted">{note ?? t('coin.pickText')}</p>
           <div className="coin-pick-row">
             {([0, 1] as CoinSide[]).map((s) => (
               <button

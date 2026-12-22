@@ -1,3 +1,4 @@
+import { useBack } from './back';
 import { useEffect, useRef, useState } from 'react';
 import { CODE_LEN, normalizeCode } from '../net/net';
 import { Icon } from './icons';
@@ -41,6 +42,7 @@ interface Detector {
 
 /** Full-screen camera view that reads a QR code and returns the room code. */
 export function Scanner({ onCode, onClose }: { onCode: (code: string) => void; onClose: () => void }) {
+  useBack(onClose);
   const video = useRef<HTMLVideoElement>(null);
   const [error, setError] = useState('');
   useEffect(() => {

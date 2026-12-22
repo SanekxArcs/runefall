@@ -8,7 +8,10 @@ import { Hint, PadBtn, usePad, usePadHandler, usePadHints } from './gamepad';
 import { FaceGlyph, Icon, SpeechIcon, TokenGlyph } from './icons';
 import { Modal, isModalOpen } from './Modal';
 import { FavorCard } from './parts';
-import { getBattleSpeed, getShowTally, nextSpeed, onBattleSpeed, onShowTally, setBattleSpeed } from './prefs';
+import { useBack } from './back';
+import { Coach } from './Coach';
+import { boardStep } from './lesson';
+import { getBattleSpeed, getShowTally, getShowTray, nextSpeed, onBattleSpeed, onShowTally, onShowTray, setBattleSpeed } from './prefs';
 import { duckMusic, sfx } from './sound';
 import { haptic } from './haptics';
 import { DiceTray } from './DiceTray';
@@ -30,6 +33,8 @@ interface Props {
   bot?: { seat: Seat; profile: BotProfile };
   /** Online quick reactions: send one, and the opponent's latest (a new `id` shows it again). */
   emotes?: { send: (e: number) => void; incoming: { e: number; id: number } | null };
+  /** The training match: hints on, until the first round is over or the learner turns them off. */
+  coach?: { onDone: () => void; onSkip: () => void };
 }
 
 const STAGGER = 280;
@@ -371,7 +376,7 @@ function PickerSheet({ boxRef, onHide, children }: { boxRef: RefObject<HTMLDivEl
   );
 }
 
-export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, emotes }: Props) {
+export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, emotes, coach }: Props) {
   const names: [string, string] = [state.players[0].name, state.players[1].name];
   const maxHp = maxHpOf(state);
   const hostEl = useRef<HTMLDivElement>(null);
@@ -399,6 +404,11 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
   // the dice tally / forecast panel is opt-in (Settings)
   const [showTally, setShowTallyState] = useState(getShowTally());
   useEffect(() => onShowTally(setShowTallyState), []);
+  // the row of dice in the action panel can be turned off too: the bowl alone is enough
+  const [showTray, setShowTrayState] = useState(getShowTray());
+  useEffect(() => onShowTray(setShowTrayState), []);
+  /** A training hint is being read: the computer and the battle wait. */
+  const [hold, setHold] = useState(false);
   useEffect(() => {
     scene.current?.setSpeed(speed);
   }, [speed]);
@@ -432,6 +442,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
     if (!resolving || step === Infinity) return;
     if (step >= beats.length) return;
     if (step < 0) {
+      if (hold) return;
       const timer = setTimeout(() => setStep(0), 2200 / speed);
       return () => clearTimeout(timer);
     }
@@ -452,7 +463,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
       clearTimeout(l);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stepState, resolving]);
+  }, [stepState, resolving, hold && stepState < 0]);
 
   // The first render of a new battle comes before the effect above resets the step:
   // treat it as the reveal already, so the board never flashes the round's final numbers.
@@ -680,7 +691,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
   const botSeat = bot?.seat;
   const botProfile = bot?.profile;
   useEffect(() => {
-    if (botSeat === undefined || !botProfile) return;
+    if (botSeat === undefined || !botProfile || hold) return;
     const b = botSeat;
     const me = state.players[b];
     let t: ReturnType<typeof setTimeout> | undefined;
@@ -705,7 +716,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
     }
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state, rollBusy, botSeat, botProfile, speed]);
+  }, [state, rollBusy, botSeat, botProfile, speed, hold]);
 
   // ---------- Card viewer (tap a tablet) ----------
   const [viewCard, setViewCard] = useState<{ seat: Seat; id: PowerId } | null>(null);
@@ -1063,6 +1074,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [incomingId]);
   const [emoteMenu, setEmoteMenu] = useState(false);
+  useBack(emoteMenu ? () => setEmoteMenu(false) : null);
   const [emoteCool, setEmoteCool] = useState(false);
   const sendEmote = (e: number) => {
     if (!emotes || emoteCool) return;
@@ -1250,16 +1262,18 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
                     </div>
                   );
                 })()}
-                <DiceTray
-                  dice={turnP.dice}
-                  busy={rollBusy}
-                  open={canPick}
-                  cursor={cur}
-                  onSet={(i, on) => {
-                    haptic.tap();
-                    toggleDie(state.turn, i, on);
-                  }}
-                />
+                {showTray && (
+                  <DiceTray
+                    dice={turnP.dice}
+                    busy={rollBusy}
+                    open={canPick}
+                    cursor={cur}
+                    onSet={(i, on) => {
+                      haptic.tap();
+                      toggleDie(state.turn, i, on);
+                    }}
+                  />
+                )}
                 {(() => {
                   const l = endLabel(turnP.dice);
                   return (
@@ -1359,6 +1373,29 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
   const vcPick = viewCard ? state.players[viewCard.seat].pick : null;
   const vcLevel = viewCard && revealed && vcPick?.power === viewCard.id ? vcPick.level : viewCard && sel?.power === viewCard.id && viewCard.seat === pickerSeat ? sel.level : null;
   const pickerShown = pickerSeat !== null && !!pickerP && pickerOpen;
+
+  // ---------- Training ----------
+  const [seen, setSeen] = useState<ReadonlySet<string>>(new Set());
+  const hint = coach
+    ? boardStep(
+        {
+          phase: state.phase,
+          mine: myTurn,
+          rolls: turnP.rolls,
+          hasRolled: turnP.hasRolled,
+          // the throw has arrived but its animation starts only after this render
+          rolling: rollBusy || (!!state.rollAnim && state.rollAnim.id !== seenAnim.current),
+          keeping: turnP.dice.filter((d) => !d.kept && d.selected).length,
+          picking: pickerShown,
+          chosen: !!sel,
+          lacking: lacking > 0,
+          battle: !resolving ? null : step < 0 ? 'intro' : playing ? 'running' : 'done',
+        },
+        seen,
+      )
+    : null;
+  const reading = !!hint?.ok;
+  useEffect(() => setHold(reading), [reading]);
 
   return (
     <div className={`board3d ${pad ? 'has-pad' : ''} ${pickerShown ? 'picker-open' : ''} ${focusKind === 'bowl' ? 'zoom' : ''}`} tabIndex={-1} data-focus-home>
@@ -1520,6 +1557,16 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
         </PickerSheet>
       )}
 
+      {hint && coach && !viewCard && (
+        <Coach
+          step={hint}
+          onOk={() => {
+            setSeen((s) => new Set(s).add(hint.id));
+            if (hint.id === 'sum') coach.onDone();
+          }}
+          onSkip={coach.onSkip}
+        />
+      )}
       {viewCard && (
         <Modal onClose={() => setViewCard(null)} className="card-modal" cardClassName="card-modal-inner" label={t('card.label', { name: powerName(viewCard.id) })}>
           <div className="card-owner">{tx('card.owner', { name: <b>{names[viewCard.seat]}</b> })}</div>
