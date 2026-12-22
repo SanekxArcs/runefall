@@ -70,7 +70,7 @@ The game speaks Ukrainian. All UI text lives in `src/i18n/uk.ts`; runes and foes
 
 Tables, dice skins and dice bowls only change how the game looks. All of them can be earned (Saga foes and achievements,
 `src/ui/cosmetics.ts`); one-time packs open all dice ($5), all
-tables ($5) or everything that can be earned, bowls included
+tables ($5), all bowls ($5) or everything that can be earned, bowls included
 ($10). The supporter set ($5) is a table, dice and a bowl that are only sold; their moving light is `src/three/aurora.ts`.
 
 ![The dice bowls](docs/screenshots/bowls/all.webp)

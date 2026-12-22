@@ -65,6 +65,10 @@ describe('packs', () => {
     await S.redeem(TABLES);
     expect(['table', 'dice', 'bowl'].map(locked)).toEqual([0, 0, b0]);
     expect(S.loadPurchases()).toEqual({ owned: { dice: DICE, tables: TABLES }, waiting: [] });
+    mem.clear();
+    paid('runefall-bowls');
+    expect(await S.redeem('cs_test_bowlsBOWLS00005')).toEqual({ status: 'paid', pack: 'bowls' });
+    expect(['table', 'dice', 'bowl'].map(locked)).toEqual([t0, d0, 0]);
   });
 
   it('the supporter set opens its three looks and nothing else; nothing else opens them', async () => {
@@ -74,7 +78,7 @@ describe('packs', () => {
     // everything earned and every other pack bought
     mem.set('rf-achievements', JSON.stringify(Object.fromEntries(ACHIEVEMENTS.map((a) => [a.id, '2026-01-01']))));
     mem.set(STORAGE_KEY, JSON.stringify({ wins: Object.fromEntries(SAGA.map((f) => [f.id, 1])) }));
-    for (const [code, item] of [[DICE, 'dice'], [TABLES, 'tables'], ['cs_test_allALLall00000003', 'all']]) {
+    for (const [code, item] of [[DICE, 'dice'], [TABLES, 'tables'], ['cs_test_bowlsBOWLS00005', 'bowls'], ['cs_test_allALLall00000003', 'all']]) {
       paid(`runefall-${item}`);
       await S.redeem(code);
     }

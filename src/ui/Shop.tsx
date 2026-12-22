@@ -26,8 +26,8 @@ import { sfx } from './sound';
 // The paid packs in the menus: a calm offer under a look picker, the owner's codes with "Restore
 // purchase", and the window that greets a buyer who comes back from the payment page.
 
-const PACK_NAME = { dice: 'shop.dice', tables: 'shop.tables', all: 'shop.all', support: 'shop.support' } as const;
-const PACK_NOTE = { dice: 'shop.note', tables: 'shop.note', all: 'shop.noteAll', support: 'shop.noteSupport' } as const;
+const PACK_NAME = { dice: 'shop.dice', tables: 'shop.tables', bowls: 'shop.bowls', all: 'shop.all', support: 'shop.support' } as const;
+const PACK_NOTE = { dice: 'shop.note', tables: 'shop.note', bowls: 'shop.note', all: 'shop.noteAll', support: 'shop.noteSupport' } as const;
 
 /** Re-renders when a purchase changes; the value is good as a memo key. */
 export const usePurchases = () => useSyncExternalStore(onPurchases, () => JSON.stringify(loadPurchases()));
@@ -45,7 +45,7 @@ export function PackOffer({ pack }: { pack: PackId }) {
   usePurchases();
   const [asked, setAsked] = useState(false);
   const { owned } = loadPurchases();
-  if (!packsOnSale() || (pack === 'all' && (owned.dice || owned.tables))) return null;
+  if (!packsOnSale() || (pack === 'all' && (owned.dice || owned.tables || owned.bowls))) return null;
   if (COSMETICS.every((c) => !(c.pack === pack || (pack === 'all' && c.pack !== 'support')) || isUnlocked(c.id))) return null;
   const { price } = PACKS[pack];
   const name = t(PACK_NAME[pack]);

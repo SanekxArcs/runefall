@@ -20,8 +20,8 @@ import { foeName } from '../i18n/game';
 
 export type CosmeticKind = 'table' | 'dice' | 'bowl';
 
-/** The smallest paid pack that opens the earnable looks of a kind; bowls come only with all of them. */
-const PACK_OF: Record<CosmeticKind, PackId> = { table: 'tables', dice: 'dice', bowl: 'all' };
+/** The smallest paid pack that opens the earnable looks of a kind. */
+const PACK_OF: Record<CosmeticKind, PackId> = { table: 'tables', dice: 'dice', bowl: 'bowls' };
 const packOf = (d: Def) => (d.by && 'pack' in d.by ? d.by.pack : PACK_OF[d.kind]);
 
 export interface Cosmetic {

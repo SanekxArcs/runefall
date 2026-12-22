@@ -219,10 +219,11 @@ export function Settings({
           {t('set.bowl')} <span className="look-count">{counts.bowl}</span>
         </h4>
         <LookPicker kind="bowl" label={t('set.bowl')} value={bowl} onPick={(id) => setBowl(id as typeof bowl)} />
-        <PackOffer pack="all" />
+        <PackOffer pack="bowls" />
         <p className="muted small">{t('set.looksNote')}</p>
       </section>
 
+      <PackOffer pack="all" />
       <PackOffer pack="support" />
 
       <PurchaseBox />

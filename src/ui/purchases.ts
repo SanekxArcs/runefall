@@ -1,4 +1,4 @@
-// The paid packs (all dice, all tables, or every look at once): one-time purchases on the shared payment page
+// The paid packs (all dice, all tables, all bowls, or every look at once): one-time purchases on the shared payment page
 // (pay.o-d.dev). There are no accounts, so the code from the payment page is the proof of purchase.
 //
 // The way back: the buyer returns to `/#unlock=CODE`. The code is stored first, then taken out of
@@ -13,17 +13,18 @@ export const PAY_URL = String(import.meta.env.VITE_PAY_URL || 'https://pay.o-d.d
 
 /**
  * False hides the offers: the live payment site cannot sell the packs yet. Turn it on once
- * pay.o-d.dev has /api/purchase and all four items. Offers always show with a custom VITE_PAY_URL.
+ * pay.o-d.dev has /api/purchase and all five items. Offers always show with a custom VITE_PAY_URL.
  */
 const ON_SALE = false;
 export const packsOnSale = () => ON_SALE || !!import.meta.env.VITE_PAY_URL;
 
 /** `all` opens every look that can be earned; `support` the three looks that are only sold. */
-export type PackId = 'dice' | 'tables' | 'all' | 'support';
+export type PackId = 'dice' | 'tables' | 'bowls' | 'all' | 'support';
 /** What a pack is called on the payment site and its price there, in US dollars. */
 export const PACKS: Record<PackId, { item: string; price: number }> = {
   dice: { item: 'runefall-dice', price: 5 },
   tables: { item: 'runefall-tables', price: 5 },
+  bowls: { item: 'runefall-bowls', price: 5 },
   all: { item: 'runefall-all', price: 10 },
   support: { item: 'runefall-support', price: 5 },
 };
