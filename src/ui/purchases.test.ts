@@ -59,7 +59,7 @@ describe('packs', () => {
     const [t0, d0, b0] = ['table', 'dice', 'bowl'].map(locked);
     expect(Math.min(t0, d0, b0)).toBeGreaterThan(0);
     paid('runefall-dice');
-    expect(await S.redeem(DICE)).toEqual({ status: 'paid', pack: 'dice' });
+    expect(await S.redeem(DICE)).toEqual({ status: 'paid', packs: ['dice'] });
     expect(['table', 'dice', 'bowl'].map(locked)).toEqual([t0, 0, b0]);
     paid('runefall-tables');
     await S.redeem(TABLES);
@@ -67,7 +67,7 @@ describe('packs', () => {
     expect(S.loadPurchases()).toEqual({ owned: { dice: DICE, tables: TABLES }, waiting: [] });
     mem.clear();
     paid('runefall-bowls');
-    expect(await S.redeem('cs_test_bowlsBOWLS00005')).toEqual({ status: 'paid', pack: 'bowls' });
+    expect(await S.redeem('cs_test_bowlsBOWLS00005')).toEqual({ status: 'paid', packs: ['bowls'] });
     expect(['table', 'dice', 'bowl'].map(locked)).toEqual([t0, d0, 0]);
   });
 
@@ -86,7 +86,7 @@ describe('packs', () => {
     expect(set.every(C.listed)).toBe(S.packsOnSale());
     mem.clear();
     paid('runefall-support');
-    expect(await S.redeem('cs_test_supportSUPPORT0004')).toEqual({ status: 'paid', pack: 'support' });
+    expect(await S.redeem('cs_test_supportSUPPORT0004')).toEqual({ status: 'paid', packs: ['support'] });
     expect(open()).toBe(3);
     expect(set.every(C.listed)).toBe(true);
     expect(Math.min(locked('table'), locked('dice'), locked('bowl'))).toBeGreaterThan(0);
@@ -98,7 +98,7 @@ describe('packs', () => {
 
   it('the one with everything opens tables, dice and bowls', async () => {
     paid('runefall-all');
-    expect(await S.redeem('cs_test_allALLall00000003')).toEqual({ status: 'paid', pack: 'all' });
+    expect(await S.redeem('cs_test_allALLall00000003')).toEqual({ status: 'paid', packs: ['all'] });
     expect([locked('dice'), locked('table'), locked('bowl')]).toEqual([0, 0, 0]);
     expect(C.newlyUnlocked()).toEqual([]);
     P.setBowl('bowl-rune');
@@ -131,6 +131,33 @@ describe('packs', () => {
   it('links carry the item, the tip only the project, both the language', () => {
     expect(S.packUrl('tables')).toBe('https://pay.o-d.dev/?item=runefall-tables&lang=uk');
     expect(S.tipUrl()).toBe('https://pay.o-d.dev/?project=runefall&lang=uk');
+  });
+});
+
+describe('gift codes', () => {
+  // made up for the tests: not in the game's list
+  const GIFT = 'x-ad-900-tested';
+  it('open packs on the device, without asking the payment site', async () => {
+    const G = await import('./gifts');
+    const list = { 'x-ad-900': '38ec92cc236f7f095ec6255cf5de6cc0' };
+    expect(await G.giftPacks('x-ad-900-tested', list)).toEqual(['all', 'support']);
+    expect(await G.giftPacks('x-ad-900-testee', list)).toBeNull();
+    expect(await G.giftPacks('c-ad-900-tested', list)).toBeNull();
+    expect(net).not.toHaveBeenCalled();
+  });
+
+  it('are read in any case and dash, also from a link; a wrong one is refused and dropped', async () => {
+    expect(S.extractPurchaseCode(' X-AD–900-Tested ')).toBe(GIFT);
+    expect(S.extractPurchaseCode(`https://game.test/#unlock=${GIFT}`)).toBe(GIFT);
+    expect(await S.redeem(GIFT)).toEqual({ status: 'wrong' });
+    expect(S.loadPurchases()).toEqual({ owned: {}, waiting: [] });
+    expect(net).not.toHaveBeenCalled();
+  });
+
+  it('one code can hold two packs, and stays after a reload', () => {
+    mem.set(S.PURCHASES_KEY, JSON.stringify({ owned: { all: GIFT, support: GIFT }, waiting: [] }));
+    expect(S.openedBy(GIFT)).toEqual({ status: 'paid', packs: ['all', 'support'] });
+    expect(C.COSMETICS.every((c) => C.isUnlocked(c.id))).toBe(true);
   });
 });
 

@@ -7,6 +7,7 @@
 // and the purchase works offline. The check runs in the browser and can be bypassed: accepted,
 // it only protects looks.
 import { getLang } from '../i18n';
+import { giftPacks, isGift } from './gifts';
 
 /** The payment site; another address (a local copy) for development: VITE_PAY_URL. */
 export const PAY_URL = String(import.meta.env.VITE_PAY_URL || 'https://pay.o-d.dev').replace(/\/+$/, '');
@@ -47,7 +48,7 @@ export interface Purchases {
 }
 
 const CODE = /^cs_(test|live)_\w{1,200}$/;
-export const isCode = (v: unknown): v is string => typeof v === 'string' && CODE.test(v);
+export const isCode = (v: unknown): v is string => typeof v === 'string' && (CODE.test(v) || isGift(v));
 
 /** Reads a stored value; anything unreadable is left out. */
 export function parsePurchases(raw: string | null | undefined): Purchases {
@@ -120,8 +121,12 @@ export const ownsPack = (pack: PackId) => {
   const { owned } = loadPurchases();
   return !!(owned[pack] || (pack !== 'support' && owned.all));
 };
-/** The pack a code has already opened here. */
-export const packOfCode = (code: string) => PACK_IDS.find((p) => loadPurchases().owned[p] === code);
+/** What a code has already opened here. */
+export function openedBy(code: string): Extract<Outcome, { status: 'paid' }> | undefined {
+  const { owned } = loadPurchases();
+  const packs = PACK_IDS.filter((p) => owned[p] === code);
+  return packs.length ? { status: 'paid', packs } : undefined;
+}
 
 const keep = (code: string) => {
   if (!loadPurchases().waiting.includes(code)) update((p) => p.waiting.push(code));
@@ -134,7 +139,7 @@ export const forgetCode = (code: string) => {
 // ---------- checking a code ----------
 
 export type Outcome =
-  | { status: 'paid'; pack: PackId }
+  | { status: 'paid'; packs: PackId[] }
   /** The bank is still confirming. */
   | { status: 'pending' }
   /** No such purchase. */
@@ -148,6 +153,14 @@ export type Outcome =
 const TIMEOUT_MS = 15_000;
 
 async function ask(code: string): Promise<Outcome> {
+  if (isGift(code)) {
+    try {
+      const packs = await giftPacks(code);
+      return packs ? { status: 'paid', packs } : { status: 'wrong' };
+    } catch {
+      return { status: 'error' }; // no crypto outside https
+    }
+  }
   const stop = new AbortController();
   const timer = setTimeout(() => stop.abort(), TIMEOUT_MS);
   try {
@@ -163,7 +176,7 @@ async function ask(code: string): Promise<Outcome> {
     if (!res.ok || (body?.status !== 'paid' && body?.status !== 'pending')) return { status: 'error' };
     const pack = packOfItem(body.item);
     if (!pack) return { status: 'other' };
-    return body.status === 'paid' ? { status: 'paid', pack } : { status: 'pending' };
+    return body.status === 'paid' ? { status: 'paid', packs: [pack] } : { status: 'pending' };
   } finally {
     clearTimeout(timer);
   }
@@ -175,8 +188,8 @@ const running = new Map<string, Promise<Outcome>>();
 export function redeem(input: string): Promise<Outcome> {
   const code = extractPurchaseCode(input);
   if (!isCode(code)) return Promise.resolve({ status: 'wrong' });
-  const pack = packOfCode(code);
-  if (pack) return Promise.resolve({ status: 'paid', pack });
+  const opened = openedBy(code);
+  if (opened) return Promise.resolve(opened);
   let job = running.get(code);
   if (!job) {
     keep(code);
@@ -185,7 +198,7 @@ export function redeem(input: string): Promise<Outcome> {
         if (r.status === 'paid')
           update((p) => {
             // a second code for the same pack changes nothing: the first one stays the proof
-            p.owned[r.pack] ??= code;
+            for (const pack of r.packs) p.owned[pack] ??= code;
             p.waiting = p.waiting.filter((c) => c !== code);
           });
         else if (r.status === 'wrong' || r.status === 'other') forgetCode(code);
@@ -200,7 +213,10 @@ export function redeem(input: string): Promise<Outcome> {
 /** Takes a pasted code, or a whole `…#unlock=CODE` link. */
 export function extractPurchaseCode(input: string): string {
   const s = input.replace(/\s/g, '');
-  return /#unlock=([^&]*)/.exec(s)?.[1] ?? s;
+  const code = /#unlock=([^&]*)/.exec(s)?.[1] ?? s;
+  // gift codes may be typed by hand: any case, any dash
+  const typed = code.toLowerCase().replace(/[‐-―−]/g, '-');
+  return isGift(typed) ? typed : code;
 }
 
 // ---------- the way back from the payment page ----------
@@ -227,7 +243,7 @@ export function onArrival(f: () => void) {
 function takeHash() {
   if (!hasUnlockHash()) return;
   const code = extractPurchaseCode(location.hash);
-  if (isCode(code) && !packOfCode(code)) keep(code);
+  if (isCode(code) && !openedBy(code)) keep(code);
   // the state marks our Back entries (./back): keep it
   history.replaceState(history.state, '', location.pathname + location.search);
   arrived = code;
@@ -249,7 +265,7 @@ export async function retryWaiting() {
   for (const code of loadPurchases().waiting) {
     if (code === arrived || running.has(code)) continue;
     const r = await redeem(code);
-    if (r.status === 'paid') announcePack(r.pack);
+    if (r.status === 'paid') r.packs.forEach(announcePack);
     if (r.status === 'offline') return;
   }
 }

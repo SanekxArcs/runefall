@@ -11,16 +11,18 @@ import {
   announcePack,
   arrivedCode,
   closeArrival,
+  extractPurchaseCode,
   forgetCode,
   isStored,
   loadPurchases,
   onArrival,
   onPurchases,
-  packOfCode,
+  openedBy,
   packUrl,
   packsOnSale,
   redeem,
 } from './purchases';
+import { isGift } from './gifts';
 import { sfx } from './sound';
 
 // The paid packs in the menus: a calm offer under a look picker, the owner's codes with "Restore
@@ -32,7 +34,8 @@ const PACK_NOTE = { dice: 'shop.note', tables: 'shop.note', bowls: 'shop.note', 
 /** Re-renders when a purchase changes; the value is good as a memo key. */
 export const usePurchases = () => useSyncExternalStore(onPurchases, () => JSON.stringify(loadPurchases()));
 
-const outcomeText = (r: Outcome) => (r.status === 'paid' ? t('shop.s.paid', { name: t(PACK_NAME[r.pack]) }) : t(`shop.s.${r.status}`));
+const outcomeText = (r: Outcome, code: string) =>
+  r.status === 'paid' ? t(isGift(code) ? 'shop.s.gift' : 'shop.s.paid', { name: r.packs.map((p) => t(PACK_NAME[p])).join(', ') }) : t(`shop.s.${r.status}`);
 /** Asking again may help. */
 const canRetry = (r: Outcome) => r.status === 'pending' || r.status === 'error' || r.status === 'offline';
 
@@ -119,7 +122,9 @@ export function PurchaseBox() {
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<Outcome | null>(null);
+  const [asked, setAsked] = useState('');
   const check = async (code: string) => {
+    setAsked(extractPurchaseCode(code));
     setBusy(true);
     setResult(null);
     const r = await redeem(code);
@@ -195,7 +200,7 @@ export function PurchaseBox() {
         </form>
       )}
       <p id={`${id}-msg`} className={`shop-msg ${result && result.status !== 'paid' ? 'shop-bad' : ''}`} role="status">
-        {busy ? t('shop.checking') : result ? outcomeText(result) : ''}
+        {busy ? t('shop.checking') : result ? outcomeText(result, asked) : ''}
       </p>
       <NotStored />
     </section>
@@ -217,7 +222,7 @@ function ReturnWindow({ code, onLooks }: { code: string; onLooks: () => void }) 
     const r = await redeem(code);
     if (!alive.current) {
       // closed before the answer came: a small notice tells instead
-      if (r.status === 'paid') announcePack(r.pack);
+      if (r.status === 'paid') r.packs.forEach(announcePack);
       return;
     }
     setResult(r);
@@ -230,8 +235,8 @@ function ReturnWindow({ code, onLooks }: { code: string; onLooks: () => void }) 
     window.addEventListener('online', again);
     // another tab may get the answer first
     const off = onPurchases(() => {
-      const pack = packOfCode(code);
-      if (pack) setResult({ status: 'paid', pack });
+      const opened = openedBy(code);
+      if (opened) setResult(opened);
     });
     return () => {
       alive.current = false;
@@ -245,9 +250,9 @@ function ReturnWindow({ code, onLooks }: { code: string; onLooks: () => void }) 
       <button className="close" onClick={closeArrival} aria-label={t('common.close')}>
         ×
       </button>
-      <h2 id={titleId}>{paid ? t('shop.confirmed') : t('shop.title')}</h2>
+      <h2 id={titleId}>{paid ? t(isGift(code) ? 'shop.giftOpen' : 'shop.confirmed') : t('shop.title')}</h2>
       <p className={result && !paid ? 'shop-bad' : undefined} role="status">
-        {result ? outcomeText(result) : t('shop.checking')}
+        {result ? outcomeText(result, code) : t('shop.checking')}
       </p>
       {result && (
         <>
