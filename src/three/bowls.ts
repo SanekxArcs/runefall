@@ -85,6 +85,12 @@ const fromAbove = (seed: number) => {
   return (x: number, y: number, z: number): [number, number] => [(x * c - z * s) * 0.26 + 0.5, (x * s + z * c) * 0.26 + y * 0.2 + 0.5];
 };
 
+/**
+ * Where the middle of the floor falls on a painter's canvas (u is 0.5). `fromAbove` slides the
+ * texture up with height, and a canvas counts v from its top, so the slide is taken away here.
+ */
+export const FLOOR_MID_V = 0.5 - FLOOR_Y * 0.2;
+
 /** The inside of every bowl: floor and wall are one curve, corners and the foot of the wall sit in shade. */
 export function insideGeometry(seed = 0) {
   const lay = fromAbove(seed);
@@ -518,7 +524,7 @@ const PAINT: Record<BowlId, () => Mats> = {
         const pool = fbm(u, v, 4, 4, 4, 12);
         const dot = smooth(0.16, 0.08, speck(u, v)[0]) * noise2(u, v, 26, 26, 2);
         // rings left by the potter's fingers
-        const throwing = Math.sin(Math.hypot(u - 0.5, v - 0.5) * 150) * 0.03;
+        const throwing = Math.sin(Math.hypot(u - 0.5, v - FLOOR_MID_V) * 150) * 0.03;
         const t = 0.86 + (pool - 0.5) * 0.55 + throwing - dot * 0.45;
         out[0] = t * (1 + (0.5 - pool) * 0.3);
         out[1] = t * 1.04;
@@ -810,8 +816,7 @@ const PAINT: Record<BowlId, () => Mats> = {
     /** A wayfinder cut into the floor: rings, and eight staves with forked ends. */
     const carve = (u: number, v: number) => {
       const x = u - 0.5;
-      // the texture is laid from above and slides with height: this is the middle of the floor
-      const y = v - 0.5 - FLOOR_Y * 0.2;
+      const y = v - FLOOR_MID_V;
       const r = Math.hypot(x, y);
       const line = (d: number, w: number) => smooth(w, w * 0.35, Math.abs(d));
       const a = ((Math.atan2(y, x) / TAU) * 8 + 8.5) % 1;

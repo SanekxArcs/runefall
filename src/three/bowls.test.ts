@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { BOWL_LOOKS, type BowlId } from './bowlLooks';
-import { BOWL_REACH, BOWL_TOP, buildBowl } from './bowls';
+import { BOWL_REACH, BOWL_TOP, FLOOR_MID_V, buildBowl, insideGeometry } from './bowls';
 import { DICE_SKINS } from './diceSkins';
 import { BOWL_INNER_R, DIE, FLOOR_Y } from './physics';
 
@@ -41,6 +41,15 @@ describe('bowls', () => {
         expect(tris).toBeLessThan(16_000);
         expect(parts.length).toBeLessThanOrEqual(5);
       });
+
+  it('floor ornaments painted round FLOOR_MID_V sit in the middle of the bowl', () => {
+    for (const seed of [0, 1]) {
+      const uv = insideGeometry(seed).attributes.uv;
+      // the first point of the profile is the middle of the floor; textures count v from the bottom
+      expect(uv.getX(0)).toBeCloseTo(0.5, 2);
+      expect(1 - uv.getY(0)).toBeCloseTo(FLOOR_MID_V, 2);
+    }
+  });
 
   it('the inside is as high as the dice in it', () => {
     expect(Math.max(...Array.from(inside).filter((_, i) => i % 3 === 1))).toBeGreaterThan(FLOOR_Y + DIE);
