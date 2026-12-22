@@ -13,18 +13,19 @@ export const PAY_URL = String(import.meta.env.VITE_PAY_URL || 'https://pay.o-d.d
 
 /**
  * False hides the offers: the live payment site cannot sell the packs yet. Turn it on once
- * pay.o-d.dev has /api/purchase and all three items. Offers always show with a custom VITE_PAY_URL.
+ * pay.o-d.dev has /api/purchase and all four items. Offers always show with a custom VITE_PAY_URL.
  */
 const ON_SALE = false;
 export const packsOnSale = () => ON_SALE || !!import.meta.env.VITE_PAY_URL;
 
-/** `all` opens tables, dice and bowls. */
-export type PackId = 'dice' | 'tables' | 'all';
+/** `all` opens every look that can be earned; `support` the three looks that are only sold. */
+export type PackId = 'dice' | 'tables' | 'all' | 'support';
 /** What a pack is called on the payment site and its price there, in US dollars. */
 export const PACKS: Record<PackId, { item: string; price: number }> = {
   dice: { item: 'runefall-dice', price: 5 },
   tables: { item: 'runefall-tables', price: 5 },
   all: { item: 'runefall-all', price: 10 },
+  support: { item: 'runefall-support', price: 5 },
 };
 const PACK_IDS = Object.keys(PACKS) as PackId[];
 const packOfItem = (item: unknown) => PACK_IDS.find((p) => PACKS[p].item === item);
@@ -113,10 +114,10 @@ function update(f: (p: Purchases) => void) {
 /** False when the browser refused to store the purchases: the player has to keep the code. */
 export const isStored = () => memory === null;
 
-/** True when the pack itself, or the one with everything, was bought. */
+/** True when the pack itself, or the one with every earnable look, was bought. */
 export const ownsPack = (pack: PackId) => {
   const { owned } = loadPurchases();
-  return !!(owned[pack] || owned.all);
+  return !!(owned[pack] || (pack !== 'support' && owned.all));
 };
 /** The pack a code has already opened here. */
 export const packOfCode = (code: string) => PACK_IDS.find((p) => loadPurchases().owned[p] === code);

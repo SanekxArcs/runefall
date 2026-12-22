@@ -25,6 +25,39 @@
   text-decoration: none;
   white-space: nowrap;
 }
+/* the supporter set: its own look, the picture shows what it is */
+.pack-offer.support {
+  margin-top: 0;
+  padding: 0 0 14px;
+  overflow: hidden;
+  border: 1px solid #3a7f8f;
+  background: linear-gradient(160deg, #0c1530, #14284a 55%, #2a1c4e);
+  color: #eaf6ff;
+}
+.pack-offer.support img {
+  flex: 1 0 100%;
+  width: 100%;
+  height: auto;
+  background: #0c1530;
+}
+.pack-offer.support > :not(img) {
+  margin-inline: 14px;
+}
+.pack-offer.support p b {
+  font-size: 17px;
+}
+.pack-offer.support .muted {
+  color: #b9cde0;
+}
+.pack-offer.support .pack-ask {
+  flex-basis: calc(100% - 28px);
+  border-top-color: #ffffff33;
+}
+.pack-offer.support .btn.ghost {
+  border-color: #b9cde0;
+  color: #eaf6ff;
+}
+
 /* what to know before paying, in place of the price button */
 .pack-ask {
   display: grid;

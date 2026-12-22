@@ -5,6 +5,7 @@ import { getBowl, getDice, getTable, onBowl, onDice, onTable } from '../ui/prefs
 import { sfx } from '../ui/sound';
 import { DIE, simulateRoll, type RollAnim } from './physics';
 import type { BowlId } from './bowlLooks';
+import { auroraTime } from './aurora';
 import { bowlKit, buildBowl } from './bowls';
 import { Motes, contactShadowTexture, gemGeometries, gemMaterial, hallEnvironment, runeStoneGeometry, runeStoneMaterial, stoneSideMaterial, tableShade } from './props';
 import { dieMats, isSmallScreen, resetDieMats } from './Scene3D';
@@ -283,6 +284,7 @@ export class HeroScene {
     this.motes.points.visible = !this.still;
     if (alive) {
       this.motes.update(now / 1000);
+      auroraTime.value = now / 1000;
       this.fire.intensity = 13 + Math.sin(now * 0.011) * 1.5 + Math.sin(now * 0.027);
     }
     this.renderer.render(this.scene, this.camera);

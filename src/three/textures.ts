@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import type { FaceKind } from '../engine/data';
 import { ICON } from '../ui/gameIcons';
 import { DICE_SKINS, DiceSkin, DiceSkinId } from './diceSkins';
-import { canvas as paintCanvas, colorTex, dataTex, fbm, heightOf, noise2, normalCanvas, paintPixels } from './paint';
+import { type Aurora, setAurora } from './aurora';
+import { canvas as paintCanvas, colorTex, dataTex, fbm, heightOf, noise2, normalCanvas, paintPixels, rng } from './paint';
 
 // All textures are painted on canvases at runtime: no image assets to ship.
 
@@ -40,6 +41,17 @@ const tex = (c: HTMLCanvasElement) => {
 
 export { DICE_SKINS } from './diceSkins';
 export type { DiceSkin, DiceSkinId } from './diceSkins';
+
+/** A star with four thin rays. */
+function star(x: CanvasRenderingContext2D, cx: number, cy: number, r: number) {
+  x.fillStyle = '#f4fbff';
+  x.beginPath();
+  for (let k = 0; k < 8; k++) {
+    const q = k % 2 ? r * 0.2 : r;
+    x.lineTo(cx + Math.cos((k * Math.PI) / 4) * q, cy + Math.sin((k * Math.PI) / 4) * q);
+  }
+  x.fill();
+}
 
 function dieSurface(x: CanvasRenderingContext2D, S: number, s: DiceSkin) {
   const g = x.createRadialGradient(S * 0.35, S * 0.3, 10, S / 2, S / 2, S * 0.75);
@@ -204,6 +216,17 @@ function dieSurface(x: CanvasRenderingContext2D, S: number, s: DiceSkin) {
         x.arc(S / 2, S * 1.4, S * 0.6 + i * 14, Math.PI * 1.2, Math.PI * 1.8);
         x.stroke();
       }
+      break;
+    }
+    case 'stars': {
+      // a clear night: dust of small stars, a few big ones with rays
+      for (let i = 0; i < 70; i++) {
+        x.fillStyle = `rgba(215,235,255,${0.25 + R() * 0.6})`;
+        x.beginPath();
+        x.arc(R() * S, R() * S, 0.5 + R() * 0.9, 0, Math.PI * 2);
+        x.fill();
+      }
+      for (let i = 0; i < 4; i++) star(x, R() * S, R() * S, 4 + R() * 4);
       break;
     }
     case 'hammered': {
@@ -675,7 +698,7 @@ export function coinEdgeTexture() {
 
 // ---------- table surfaces ----------
 
-export type TableKind = 'cloth' | 'oak' | 'wool' | 'leather' | 'stone' | 'fur' | 'ice' | 'ember';
+export type TableKind = 'cloth' | 'oak' | 'wool' | 'leather' | 'stone' | 'fur' | 'ice' | 'ember' | 'aurora';
 
 export interface Surface {
   map: THREE.Texture;
@@ -690,6 +713,8 @@ export interface Surface {
   /** Self-lit parts (glowing runes), drawn white-tinted through this map. */
   emissive?: THREE.Texture;
   emissiveIntensity?: number;
+  /** Northern lights drift over the surface. */
+  aurora?: Aurora;
 }
 
 /** Draws with wrap-around so the tile joins seamlessly. */
@@ -1080,6 +1105,60 @@ const RUNE_STROKES: [number, number, number, number][][] = [
   [[0.5, 0, 0.8, 0.3], [0.8, 0.3, 0.5, 0.6], [0.5, 0.6, 0.2, 0.3], [0.2, 0.3, 0.5, 0], [0.5, 0.6, 0.15, 1], [0.5, 0.6, 0.85, 1]],
 ];
 
+/** Black lake ice under a night sky: stars, runes drawn as constellations, northern lights. */
+function auroraSurface(): Surface {
+  const S = 1024;
+  const R = rng(19);
+  const base = paintPixels(256, 256, (u, v, out) => {
+    const cloud = fbm(u, v, 3, 3, 4, 81);
+    const deep = fbm(u, v, 2, 2, 3, 85);
+    out[0] = 9 + cloud * 13 + deep * 8;
+    out[1] = 15 + cloud * 20;
+    out[2] = 33 + cloud * 34 + deep * 12;
+  });
+  const [c, x] = canvas(S);
+  x.drawImage(base.canvas, 0, 0, S, S);
+  for (let i = 0; i < 900; i++) {
+    x.fillStyle = `rgba(${R() < 0.2 ? '255,225,190' : '205,228,255'},${0.15 + R() * R() * 0.8})`;
+    x.beginPath();
+    x.arc(R() * S, R() * S, 0.5 + R() * R() * 1.7, 0, Math.PI * 2);
+    x.fill();
+  }
+  // each rune sits in its own field of a 4 x 4 sky, well inside it: nothing crosses the tile edge
+  for (let k = 0; k < 16; k++) {
+    if (k % 2 === Math.floor(k / 4) % 2) continue;
+    const rune = RUNE_STROKES[(k >> 1) % RUNE_STROKES.length];
+    const size = 105 + R() * 25;
+    const ox = ((k % 4) + 0.5) * (S / 4);
+    const oy = (Math.floor(k / 4) + 0.5) * (S / 4);
+    const turn = (R() - 0.5) * 0.9;
+    const at = (px: number, py: number) => {
+      const [a, b] = [(px - 0.5) * size, (py - 0.5) * size];
+      return [ox + a * Math.cos(turn) - b * Math.sin(turn), oy + a * Math.sin(turn) + b * Math.cos(turn)] as const;
+    };
+    x.strokeStyle = 'rgba(170,215,240,.38)';
+    x.lineWidth = 1.5;
+    for (const [x0, y0, x1, y1] of rune) {
+      x.beginPath();
+      x.moveTo(...at(x0, y0));
+      x.lineTo(...at(x1, y1));
+      x.stroke();
+    }
+    for (const [x0, y0, x1, y1] of rune) for (const p of [at(x0, y0), at(x1, y1)]) star(x, ...p, 9);
+  }
+  const ice = paintPixels(512, 512, (u, v, out) => {
+    out[3] = fbm(u, v, 5, 5, 4, 88) + (noise2(u, v, 120, 120, 3) - 0.5) * 0.03;
+  });
+  return {
+    map: tiled(c),
+    normal: dataTex(normalCanvas(ice.height, 512, 512, 1.1), true),
+    roughness: 0.24,
+    color: '#ffffff',
+    repeat: 4,
+    aurora: { glow: 0.3, freq: 0.1, fall: 6, self: 0.6 },
+  };
+}
+
 /** Charred planks with runes burnt in and still glowing like embers. */
 function emberSurface(): Surface {
   const S = 1024;
@@ -1206,7 +1285,9 @@ export function tableSurface(kind: TableKind): Surface {
                   ? iceSurface()
                   : kind === 'ember'
                     ? emberSurface()
-                    : linenSurface();
+                    : kind === 'aurora'
+                      ? auroraSurface()
+                      : linenSurface();
     s.map.repeat.set(s.repeat, s.repeat);
     s.bump?.repeat.set(s.repeat, s.repeat);
     s.emissive?.repeat.set(s.repeat, s.repeat);
@@ -1229,5 +1310,6 @@ export function applySurface(m: THREE.MeshStandardMaterial, s: Surface) {
   m.emissiveMap = s.emissive ?? null;
   m.emissive.set(s.emissive ? '#ffffff' : '#000000');
   m.emissiveIntensity = s.emissiveIntensity ?? 1;
+  setAurora(m, s.aurora);
   m.needsUpdate = true;
 }

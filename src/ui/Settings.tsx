@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 import '../cosmetics.css';
 import { DICE_SKINS, DiceSkinId } from '../three/diceSkins';
-import { COSMETICS, Cosmetic, CosmeticKind, isUnlocked } from './cosmetics';
+import { COSMETICS, Cosmetic, CosmeticKind, isUnlocked, listed } from './cosmetics';
 import { Icon, LockIcon } from './icons';
 import { Modal } from './Modal';
 import {
@@ -42,7 +42,7 @@ import { PackOffer, PurchaseBox, usePurchases } from './Shop';
 function LookPicker({ kind, label, value, onPick }: { kind: CosmeticKind; label: string; value: string; onPick: (id: string) => void }) {
   // unlocks change between games or with a purchase, so reading them once per opening is enough
   const bought = usePurchases();
-  const items = useMemo(() => COSMETICS.filter((c) => c.kind === kind).map((c) => ({ c, open: isUnlocked(c.id) })), [kind, bought]);
+  const items = useMemo(() => COSMETICS.filter((c) => c.kind === kind && listed(c)).map((c) => ({ c, open: isUnlocked(c.id) })), [kind, bought]);
   const [hint, setHint] = useState('');
   const pick = (c: Cosmetic, open: boolean) => {
     if (!open) {
@@ -88,7 +88,8 @@ function LookPicker({ kind, label, value, onPick }: { kind: CosmeticKind; label:
 }
 
 const openCount = (kind: CosmeticKind) => {
-  const all = COSMETICS.filter((c) => c.kind === kind);
+  // looks that are only sold do not count against someone who earns the rest
+  const all = COSMETICS.filter((c) => c.kind === kind && (c.pack !== 'support' || isUnlocked(c.id)));
   return `${all.filter((c) => isUnlocked(c.id)).length}/${all.length}`;
 };
 
@@ -221,6 +222,8 @@ export function Settings({
         <PackOffer pack="all" />
         <p className="muted small">{t('set.looksNote')}</p>
       </section>
+
+      <PackOffer pack="support" />
 
       <PurchaseBox />
 

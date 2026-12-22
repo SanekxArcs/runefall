@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import '../shop.css';
 import { t } from '../i18n/react';
-import { COSMETICS, PACK_OF, isUnlocked } from './cosmetics';
+import { COSMETICS, isUnlocked } from './cosmetics';
 import { Modal } from './Modal';
 import { copyText } from './Progress';
 import {
@@ -26,7 +26,8 @@ import { sfx } from './sound';
 // The paid packs in the menus: a calm offer under a look picker, the owner's codes with "Restore
 // purchase", and the window that greets a buyer who comes back from the payment page.
 
-const PACK_NAME = { dice: 'shop.dice', tables: 'shop.tables', all: 'shop.all' } as const;
+const PACK_NAME = { dice: 'shop.dice', tables: 'shop.tables', all: 'shop.all', support: 'shop.support' } as const;
+const PACK_NOTE = { dice: 'shop.note', tables: 'shop.note', all: 'shop.noteAll', support: 'shop.noteSupport' } as const;
 
 /** Re-renders when a purchase changes; the value is good as a memo key. */
 export const usePurchases = () => useSyncExternalStore(onPurchases, () => JSON.stringify(loadPurchases()));
@@ -36,7 +37,7 @@ const outcomeText = (r: Outcome) => (r.status === 'paid' ? t('shop.s.paid', { na
 const canRetry = (r: Outcome) => r.status === 'pending' || r.status === 'error' || r.status === 'offline';
 
 /**
- * One pack with its price; nothing once it has nothing left to open. The pack with everything is
+ * One pack with its price; nothing once it has nothing left to open. The pack with every earnable look is
  * not offered to an owner of a smaller one, who would pay twice for the same looks. The first
  * press tells what the buyer has to know, the link to the payment page comes after that.
  */
@@ -45,14 +46,15 @@ export function PackOffer({ pack }: { pack: PackId }) {
   const [asked, setAsked] = useState(false);
   const { owned } = loadPurchases();
   if (!packsOnSale() || (pack === 'all' && (owned.dice || owned.tables))) return null;
-  if (COSMETICS.every((c) => (pack !== 'all' && PACK_OF[c.kind] !== pack) || isUnlocked(c.id))) return null;
+  if (COSMETICS.every((c) => !(c.pack === pack || (pack === 'all' && c.pack !== 'support')) || isUnlocked(c.id))) return null;
   const { price } = PACKS[pack];
   const name = t(PACK_NAME[pack]);
   return (
-    <div className="pack-offer">
+    <div className={`pack-offer ${pack}`}>
+      {pack === 'support' && <img src="/support-set.webp" width={880} height={440} alt={t('shop.supportAlt')} loading="lazy" />}
       <p>
         <b>{name}</b>
-        <span className="muted small">{t(pack === 'all' ? 'shop.noteAll' : 'shop.note')}</span>
+        <span className="muted small">{t(PACK_NOTE[pack])}</span>
       </p>
       {!asked && (
         <button className="btn small" aria-label={t('shop.buyLabel', { name, price })} onClick={() => setAsked(true)}>
@@ -128,7 +130,7 @@ export function PurchaseBox() {
       setInput('');
     }
   };
-  const all = !!owned.all;
+  const all = !!owned.all && !!owned.support;
   if (!packsOnSale() && !packs.length && !waiting.length) return null;
   return (
     <section className="shop-box">

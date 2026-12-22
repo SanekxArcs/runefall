@@ -3,7 +3,8 @@
 // achievements award the rest, all the bowls among them.
 // Unlocks are never stored separately: they are read from the Saga progress ('rf-campaign') and
 // the achievements ('rf-achievements'), so a progress reset locks them again. A paid pack
-// (./purchases) is one more way to open every look of its kind; no reset touches it.
+// (./purchases) is one more way to open every look of its kind; no reset touches it. The three
+// looks of the supporter set are the exception: they are only sold, never earned.
 //
 // "New" notices: `onCosmeticUnlock(cb)` + `checkCosmeticUnlocks()`. The check runs by itself
 // after every newly unlocked achievement; the App should also call it right after a Saga result
@@ -13,15 +14,15 @@ import { BOWL_LOOKS, type BowlId } from '../three/bowlLooks';
 import type { TableKind } from '../three/textures';
 import { SAGA, loadProgress } from '../engine/campaign';
 import { ACHIEVEMENTS, loadUnlocked, onUnlock } from './achievements';
-import { ownsPack, type PackId } from './purchases';
+import { ownsPack, type PackId, packsOnSale } from './purchases';
 import { t, tKey } from '../i18n';
 import { foeName } from '../i18n/game';
 
 export type CosmeticKind = 'table' | 'dice' | 'bowl';
 
-/** The smallest paid pack that opens every look of a kind; bowls come only with everything. */
-export const PACK_OF: Record<CosmeticKind, PackId> = { table: 'tables', dice: 'dice', bowl: 'all' };
-const bought = (kind: CosmeticKind) => ownsPack(PACK_OF[kind]);
+/** The smallest paid pack that opens the earnable looks of a kind; bowls come only with all of them. */
+const PACK_OF: Record<CosmeticKind, PackId> = { table: 'tables', dice: 'dice', bowl: 'all' };
+const packOf = (d: Def) => (d.by && 'pack' in d.by ? d.by.pack : PACK_OF[d.kind]);
 
 export interface Cosmetic {
   id: string;
@@ -30,6 +31,8 @@ export interface Cosmetic {
   readonly name: string;
   /** How to get it, in the current language ("Saga: Ragna Oakshield"). Empty for starter items. */
   readonly source: string;
+  /** The smallest paid pack that opens it. */
+  pack: PackId;
   /** CSS background for a small preview (tables: the surface; dice: the face; bowls: from above). */
   swatch: string;
 }
@@ -40,7 +43,7 @@ export const dieSwatch = (id: DiceSkinId) => {
   return `radial-gradient(circle at 35% 30%,${a},${b} 60%,${c})`;
 };
 
-type Unlock = { foe: string } | { ach: string } | null;
+type Unlock = { foe: string } | { ach: string } | { pack: 'support' } | null;
 interface Def {
   id: TableKind | DiceSkinId | BowlId;
   kind: CosmeticKind;
@@ -94,6 +97,15 @@ const DEFS: Def[] = [
   bowl('bowl-ember', { ach: 'phoenix' }),
   bowl('bowl-bone', { ach: 'wins-10' }),
   bowl('bowl-rune', { ach: 'all-runes' }),
+  // ---- the supporter set: only sold ----
+  {
+    id: 'aurora',
+    kind: 'table',
+    by: { pack: 'support' },
+    swatch: 'radial-gradient(circle at 22% 24%,#fff 0 1px,#0000 1.5px),radial-gradient(circle at 78% 70%,#fff 0 1px,#0000 1.5px),linear-gradient(160deg,#0a1228 20%,#2fd98a 38%,#2a8fc4 52%,#7a3fc0 68%,#0a1228 86%)',
+  },
+  { id: 'polar', kind: 'dice', by: { pack: 'support' }, swatch: 'linear-gradient(145deg,#0d1530 30%,#1f9c72 48%,#2a6fa8 58%,#4a2a86 72%,#0a1024)' },
+  bowl('bowl-serpent', { pack: 'support' }),
 ];
 
 function sourceText(by: Unlock): string {
@@ -102,6 +114,7 @@ function sourceText(by: Unlock): string {
     const foe = SAGA.find((f) => f.id === by.foe);
     return foe ? t('cos.fromSaga', { name: foeName(foe) }) : t('cos.saga');
   }
+  if ('pack' in by) return t('cos.fromSupport');
   const a = ACHIEVEMENTS.find((x) => x.id === by.ach);
   return a ? t('cos.fromAch', { name: a.name }) : t('cos.ach');
 }
@@ -119,7 +132,11 @@ export const COSMETICS: Cosmetic[] = DEFS.map((d) => ({
     return sourceText(d.by);
   },
   swatch: d.swatch,
+  pack: packOf(d),
 }));
+
+/** Looks to list in the menus: those that are only sold stay out of sight while they cannot be bought. */
+export const listed = (c: Cosmetic) => c.pack !== 'support' || packsOnSale() || ownsPack('support');
 
 /** Starting looks: always unlocked, used whenever a saved choice is locked. */
 export const STARTER_TABLE: TableKind = 'cloth';
@@ -141,9 +158,10 @@ export function rewardFor(foeId: string): Cosmetic | undefined {
 export function isUnlocked(id: string): boolean {
   const def = BY_ID.get(id);
   if (!def) return false;
-  const { by, kind } = def;
-  if (!by || bought(kind)) return true;
+  const { by } = def;
+  if (!by || ownsPack(packOf(def))) return true;
   try {
+    if ('pack' in by) return false;
     if ('foe' in by) return (loadProgress().wins[by.foe] ?? 0) > 0;
     return Boolean(loadUnlocked()[by.ach]);
   } catch {
@@ -173,7 +191,7 @@ function readSeen(): Set<string> {
 export function newlyUnlocked(): Cosmetic[] {
   const seen = readSeen();
   const open = COSMETICS.filter((c) => c.source && isUnlocked(c.id));
-  const fresh = open.filter((c) => !seen.has(c.id) && !bought(c.kind));
+  const fresh = open.filter((c) => !seen.has(c.id) && !ownsPack(c.pack));
   const next = open.map((c) => c.id);
   if (next.length !== seen.size || next.some((id) => !seen.has(id))) {
     try {

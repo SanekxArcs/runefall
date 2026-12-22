@@ -1,12 +1,12 @@
 // Dice skin looks as plain data (no three.js here, so menus can read it without loading the 3D
 // code). Painted onto die faces by dieFaceTexture in ./textures.
 
-export type DiceSkinId = 'bone' | 'walrus' | 'iron' | 'amber' | 'crimson' | 'obsidian' | 'silver' | 'frost' | 'pearl' | 'gold';
+export type DiceSkinId = 'bone' | 'walrus' | 'iron' | 'amber' | 'crimson' | 'obsidian' | 'silver' | 'frost' | 'pearl' | 'gold' | 'polar';
 
 export interface DiceSkin {
   /** Face gradient: highlight, body, edge. The body colour is what the glyph must stand out from. */
   base: [string, string, string];
-  pattern: 'pores' | 'ivory' | 'brushed' | 'amber' | 'glass' | 'crackle' | 'nacre' | 'hammered';
+  pattern: 'pores' | 'ivory' | 'brushed' | 'amber' | 'glass' | 'crackle' | 'nacre' | 'hammered' | 'stars';
   /** Glyph colour, and the offset edge drawn under it (light for engraved, dark for inlaid). */
   ink: string;
   inkEdge: string;
@@ -22,6 +22,8 @@ export interface DiceSkin {
   metalness: number;
   /** Faint self-glow of the face (frost glass). */
   glow?: number;
+  /** Northern lights drift inside the die (./aurora). */
+  aurora?: boolean;
 }
 
 const GOLD_GILD: DiceSkin['gild'] = ['#fff0a8', '#d9a032', '#f4cf63', '#8a5d12'];
@@ -37,4 +39,5 @@ export const DICE_SKINS: Record<DiceSkinId, DiceSkin> = {
   frost: { base: ['#f4fbff', '#c5e2f2', '#7fb0cf'], pattern: 'crackle', ink: '#0e2a44', inkEdge: 'rgba(255,255,255,.8)', gild: ['#fff6c8', '#d9a032', '#f6d470', '#7a5010'], gildLine: '#3a2a08', gildEdge: '#1c1606', roughness: 0.15, metalness: 0.05, glow: 0.18 },
   pearl: { base: ['#fdfcff', '#e6e3ef', '#b9b4ca'], pattern: 'nacre', ink: '#2a2038', inkEdge: 'rgba(255,255,255,.7)', gild: GOLD_GILD, gildLine: '#5a3a08', gildEdge: '#2a1702', roughness: 0.3, metalness: 0.05 },
   gold: { base: ['#fff1a8', '#ddb040', '#8f6410'], pattern: 'hammered', ink: '#241402', inkEdge: 'rgba(255,248,210,.6)', gild: ['#d8483a', '#8c1e16', '#b8352a', '#420806'], gildLine: '#fff0a8', gildEdge: '#fff0a8', roughness: 0.32, metalness: 0.6 },
+  polar: { base: ['#1d2a52', '#0d1530', '#04060f'], pattern: 'stars', ink: '#eafff6', inkEdge: 'rgba(1,3,12,.95)', gild: ['#fff4c0', '#e6b444', '#ffe08a', '#9a6a14'], gildLine: '#2a1c02', gildEdge: '#05070f', roughness: 0.1, metalness: 0.1, aurora: true },
 };

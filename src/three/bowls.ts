@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { setAurora } from './aurora';
 import { BOWL_LOOKS, type BowlId } from './bowlLooks';
 import { BOWL_INNER_R, FLOOR_Y } from './physics';
 import { RELIEF, canvas, cells, colorTex, dataTex, fbm, heightOf, noise2, normalCanvas, paintPixels, plait, rng } from './paint';
@@ -116,6 +117,59 @@ const smooth = (a: number, b: number, x: number) => {
 const ground = (_r: number, y: number) => 0.38 + 0.6 * Math.min(1, y / 0.45);
 
 type Part = [geo: THREE.BufferGeometry, mat: string];
+
+const bump = (x: number, mid: number, wide: number) => Math.exp(-Math.pow((x - mid) / wide, 2));
+
+/** Distance of the serpent's spine from the middle of the bowl. */
+const SPINE = R + 0.33;
+interface Coil {
+  from: number;
+  to: number;
+  steps: number;
+  /** Half width, half height, height above the table and sideways sway at 0..1 along the piece. */
+  at: (s: number) => { w: number; h: number; y: number; out: number };
+}
+/** A closed tube laid round the bowl, with its own width and height at every step. */
+function serpent({ from, to, steps, at }: Coil) {
+  const M = 14;
+  const pos: number[] = [];
+  const uv: number[] = [];
+  const idx: number[] = [];
+  for (let i = -1; i <= steps + 1; i++) {
+    const s = Math.min(1, Math.max(0, i / steps));
+    // the first and the last ring close the tube
+    const open = i < 0 || i > steps ? 0 : 1;
+    const { w, h, y, out } = at(s);
+    const a = from + (to - from) * s;
+    for (let j = 0; j <= M; j++) {
+      const t = (j / M) * TAU;
+      const r = SPINE + out + Math.cos(t) * w * open;
+      pos.push(Math.sin(a) * r, y + Math.sin(t) * h * open, Math.cos(a) * r);
+      uv.push((a / TAU) * 44, (j / M) * 5);
+    }
+  }
+  const n = M + 1;
+  for (let i = 0; i < steps + 2; i++)
+    for (let j = 0; j < M; j++) {
+      const k = i * n + j;
+      idx.push(k, k + n, k + 1, k + 1, k + n, k + n + 1);
+    }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  // both ends of a ring are the same place: join their normals along the belly
+  const nor = g.attributes.normal as THREE.BufferAttribute;
+  const p = new THREE.Vector3();
+  const q = new THREE.Vector3();
+  for (let i = 0; i < steps + 3; i++) {
+    p.fromBufferAttribute(nor, i * n).add(q.fromBufferAttribute(nor, i * n + M)).normalize();
+    nor.setXYZ(i * n, p.x, p.y, p.z);
+    nor.setXYZ(i * n + M, p.x, p.y, p.z);
+  }
+  return g;
+}
 
 const BONES = 16;
 /** 1 along the middle of a bone plate, 0 in the gap between two. */
@@ -276,6 +330,54 @@ const SHAPES: Record<BowlId, (seed: number) => Part[]> = {
       },
     });
     return [[facets, 'rock'], [top, 'runes']];
+  },
+
+  // the world serpent biting its own tail, coiled round a bowl of night glass
+  'bowl-serpent': () => {
+    const glass = turn([[R - 0.16, 0], [R - 0.1, 0.03], [R + 0.16, 0.1], [R + 0.3, 0.24], [R + 0.27, 0.4], [R + 0.17, 0.53], [R + 0.13, 0.6], [R + 0.1, 0.58]], {
+      curve: 20,
+      uv: (a, s) => [(a / TAU) * 4, s],
+      shade: ground,
+    });
+    const body = serpent({
+      from: 0,
+      to: TAU - 0.42,
+      steps: 150,
+      at: (s) => {
+        const w = 0.028 + 0.127 * Math.pow(smooth(0, 0.34, s), 0.8) - 0.04 * smooth(0.93, 1, s);
+        return { w, h: w * 0.98, y: 0.5 + 0.025 * Math.sin(s * TAU * 4) * smooth(0.05, 0.2, s), out: 0.03 * Math.sin(s * TAU * 7) * smooth(0.05, 0.2, s) };
+      },
+    });
+    // the head: brow and upper jaw, and a lower jaw dropped open round the tail
+    const snout = (s: number) => Math.sqrt(1 - 0.94 * Math.pow(Math.max(0, (s - 0.76) / 0.24), 2));
+    const skull = serpent({
+      from: TAU - 0.5,
+      to: TAU + 0.06,
+      steps: 20,
+      at: (s) => ({ w: (0.1 + 0.11 * bump(s, 0.36, 0.24) - 0.018 * smooth(0.6, 1, s)) * snout(s), h: (0.1 + 0.03 * bump(s, 0.42, 0.24) - 0.045 * smooth(0.6, 1, s)) * snout(s), y: 0.51 + 0.08 * smooth(0.05, 0.6, s), out: 0 }),
+    });
+    const jaw = serpent({
+      from: TAU - 0.36,
+      to: TAU + 0.02,
+      steps: 10,
+      at: (s) => ({ w: (0.16 - 0.075 * s) * snout(s), h: 0.045 * snout(s), y: 0.46 - 0.075 * smooth(0.1, 1, s), out: 0 }),
+    });
+    const spike = (r: number, len: number, lean: number) => new THREE.ConeGeometry(r, len, 5).translate(0, len / 2, 0).rotateZ(lean);
+    const thorns: THREE.BufferGeometry[] = [];
+    for (let k = 0; k < 34; k++) {
+      const s = 0.16 + (k / 34) * 0.8;
+      const up = 0.5 + 0.025 * Math.sin(s * TAU * 4) + 0.028 + 0.127 * Math.pow(smooth(0, 0.34, s), 0.8);
+      const len = 0.05 + 0.045 * smooth(0.1, 0.5, s);
+      const g = spike(0.024, len, 0.75).translate(0, up - 0.02, SPINE + 0.03 * Math.sin(s * TAU * 7));
+      thorns.push(g.rotateY(s * (TAU - 0.42)));
+    }
+    for (const side of [-1, 1]) {
+      // horns swept back over the neck, fangs through the gap of the jaws
+      thorns.push(new THREE.ConeGeometry(0.036, 0.3, 7).translate(0, 0.15, 0).rotateZ(1.2).rotateY(side * 0.34).translate(0, 0.66, SPINE + side * 0.11).rotateY(TAU - 0.3));
+      thorns.push(new THREE.ConeGeometry(0.018, 0.13, 6).rotateX(Math.PI).translate(0, 0.5, SPINE + side * 0.07).rotateY(TAU - 0.03));
+    }
+    const eyes = mergeAndFree(...[-1, 1].map((side) => new THREE.SphereGeometry(0.03, 10, 8).scale(1.5, 0.8, 1).rotateY(side * 0.3).translate(0, 0.655, SPINE + side * 0.115).rotateY(TAU - 0.17)));
+    return [[glass, 'glass'], [mergeAndFree(body, skull, jaw), 'scales'], [mergeAndFree(...thorns), 'horn'], [eyes, 'eye']];
   },
 };
 
@@ -659,6 +761,82 @@ const PAINT: Record<BowlId, () => Mats> = {
       }),
       rock: std({ ...rock, roughness: 0.85, vertexColors: true, envMapIntensity: 0.45 }),
       runes: std({ ...runes, roughness: 0.75, envMapIntensity: 0.5 }),
+    };
+  },
+
+  'bowl-serpent': () => {
+    /** Overlapping scales, two staggered rows to a tile: distance from a scale's middle, 1 at its edge. */
+    const scale = (u: number, v: number) => {
+      let best = 1;
+      let front = -9;
+      for (let j = -1; j <= 3; j++)
+        for (let i = -1; i <= 2; i++) {
+          const cx = i + (((j % 2) + 2) % 2) * 0.5;
+          const d = Math.hypot((u - cx) * 1.15, (v - j * 0.5) * 1.75);
+          if (d < 0.72 && cx > front) {
+            front = cx;
+            best = d / 0.72;
+          }
+        }
+      return best;
+    };
+    const glowAt = (w: number, h: number, at: (u: number, v: number) => number) =>
+      dataTex(paintPixels(w, h, (u, v, out) => (out[1] = 255 * at(u, v))).canvas, true);
+    const hide = maps(128, 128, 3, (u, v, out) => {
+      const d = scale(u, v);
+      const edge = smooth(0.8, 0.98, d);
+      const lip = smooth(0.55, 0.78, d) * (1 - edge);
+      const t = 0.62 + lip * 0.7 + (noise2(u, v, 40, 12, 3) - 0.5) * 0.16;
+      out[0] = 92 * t * (1 - edge * 0.85);
+      out[1] = 108 * t * (1 - edge * 0.85);
+      out[2] = 134 * t * (1 - edge * 0.8);
+      out[3] = 0.85 - d * d * 0.45 - edge * 0.4;
+    });
+    const scales = std({ ...hide, metalness: 0.8, roughness: 0.32, envMapIntensity: 1.9, emissiveMap: glowAt(128, 128, (u, v) => smooth(0.8, 0.97, scale(u, v))) });
+    setAurora(scales, { glow: 2.6, freq: 0.3, fall: 2.5, self: 0 });
+
+    const stars = cells(14, 9);
+    const glassMaps = maps(512, 256, 1, (u, v, out) => {
+      const speck = smooth(0.07, 0.02, stars(u, v)[0]) * noise2(u, v, 14, 14, 9);
+      const t = 0.7 + fbm(u, v, 4, 3, 4, 6) * 0.6;
+      out[0] = 14 * t + speck * 170;
+      out[1] = 22 * t + speck * 190;
+      out[2] = 46 * t + speck * 200;
+      out[3] = fbm(u, v, 6, 4, 3, 7);
+    });
+    const glass = std({ ...glassMaps, roughness: 0.12, metalness: 0.1, vertexColors: true, envMapIntensity: 1.4 });
+    setAurora(glass, { glow: 0.8, freq: 0.34, fall: 4, self: 0.6 });
+
+    /** A wayfinder cut into the floor: rings, and eight staves with forked ends. */
+    const carve = (u: number, v: number) => {
+      const x = u - 0.5;
+      // the texture is laid from above and slides with height: this is the middle of the floor
+      const y = v - 0.5 - FLOOR_Y * 0.2;
+      const r = Math.hypot(x, y);
+      const line = (d: number, w: number) => smooth(w, w * 0.35, Math.abs(d));
+      const a = ((Math.atan2(y, x) / TAU) * 8 + 8.5) % 1;
+      const off = Math.sin(((a - 0.5) / 8) * TAU) * r;
+      let k = Math.max(line(r - 0.25, 0.004), line(r - 0.262, 0.003), line(r - 0.05, 0.004));
+      if (r > 0.05 && r < 0.235) k = Math.max(k, line(off, 0.004));
+      for (const at of [0.13, 0.165, 0.2]) k = Math.max(k, line(r - at - Math.abs(off) * 0.7, 0.0045) * smooth(0.036, 0.03, Math.abs(off)));
+      return k;
+    };
+    const floor = inside('bowl-serpent', 1.4, { roughness: 0.45, envMapIntensity: 0.8, emissiveMap: glowAt(384, 384, carve) }, (u, v, out) => {
+      const cloud = fbm(u, v, 4, 4, 4, 61);
+      const cut = carve(u, v);
+      const t = 0.94 + (cloud - 0.5) * 0.4 + (noise2(u, v, 170, 170, 5) - 0.5) * 0.1 - cut * 0.3;
+      out[0] = t * 0.96;
+      out[1] = t;
+      out[2] = t * 1.04;
+      out[3] = 0.6 + (cloud - 0.5) * 0.3 - cut * 0.4;
+    });
+    setAurora(floor, { glow: 0.7, freq: 0.3, fall: 1.5, self: 0 });
+    return {
+      inside: floor,
+      glass,
+      scales,
+      horn: std({ color: '#c9d6e2', metalness: 0.75, roughness: 0.28, envMapIntensity: 1.8 }),
+      eye: std({ color: '#2a0d02', roughness: 0.15, emissive: '#ffb020', emissiveIntensity: 1.6 }),
     };
   },
 };

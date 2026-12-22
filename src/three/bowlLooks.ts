@@ -1,7 +1,7 @@
 // Dice bowls as plain data (no three.js here, so menus can read it without loading the 3D code).
 // Shapes and materials are in ./bowls. Every bowl has the same inside: only the look differs.
 
-export type BowlId = 'bowl-ash' | 'bowl-clay' | 'bowl-bronze' | 'bowl-shield' | 'bowl-bone' | 'bowl-ember' | 'bowl-rune';
+export type BowlId = 'bowl-ash' | 'bowl-clay' | 'bowl-bronze' | 'bowl-shield' | 'bowl-bone' | 'bowl-ember' | 'bowl-rune' | 'bowl-serpent';
 
 export interface BowlLook {
   /**
@@ -44,5 +44,9 @@ export const BOWL_LOOKS: Record<BowlId, BowlLook> = {
   'bowl-rune': {
     inside: [124, 124, 124],
     swatch: top('#7c7c7c', 'repeating-conic-gradient(#8a8c8e 0 12deg,#a03a28 13deg 17deg,#8a8c8e 18deg 30deg)'),
+  },
+  'bowl-serpent': {
+    inside: [112, 126, 142],
+    swatch: top('#707e8e', 'repeating-conic-gradient(#0000 0 9deg,#0b1424 10deg 12deg),conic-gradient(#3dffa0,#35b8ff,#9a5cff,#35b8ff,#3dffa0)'),
   },
 };

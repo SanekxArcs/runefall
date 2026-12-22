@@ -89,11 +89,11 @@ describe('unlocking', () => {
 });
 
 describe('bowls', () => {
-  it('are all free: a starter and one per achievement, none shared with another look', () => {
+  it('can all be earned but the sold one: a starter and one per achievement, none shared with another look', () => {
     const bowls = C.COSMETICS.filter((c) => c.kind === 'bowl');
     expect(bowls.map((c) => c.id).sort()).toEqual(Object.keys(BOWL_LOOKS).sort());
     expect(bowls.filter((c) => !c.source).map((c) => c.id)).toEqual([C.STARTER_BOWL]);
-    const sources = C.COSMETICS.map((c) => c.source).filter(Boolean);
+    const sources = C.COSMETICS.filter((c) => c.pack !== 'support').map((c) => c.source).filter(Boolean);
     expect(new Set(sources).size).toBe(sources.length);
   });
 

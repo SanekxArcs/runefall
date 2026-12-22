@@ -54,6 +54,7 @@ import {
 } from './cameraCtl';
 import { getBowl, getDice, getTable, onBowl, onDice, onTable } from '../ui/prefs';
 import type { BowlId } from './bowlLooks';
+import { auroraTime, setAurora } from './aurora';
 import { bowlKit, buildBowl } from './bowls';
 
 // ---------- Layout ----------
@@ -175,6 +176,7 @@ function faceMat(kind: FaceKind, gold: boolean, skinId: DiceSkinId) {
       m.emissiveMap = map;
       m.emissiveIntensity = skin.glow;
     }
+    if (skin.aurora) setAurora(m, { glow: 0.2, freq: 0.42, fall: 5, self: 0.5 });
     faceMaterials.set(key, m);
   }
   return m;
@@ -1624,7 +1626,10 @@ export class Scene3D {
     this.dirty = false;
     this.lastRender = now;
     this.motes.points.visible = flicker;
-    if (flicker) this.motes.update(now / 1000);
+    if (flicker) {
+      this.motes.update(now / 1000);
+      auroraTime.value = now / 1000;
+    }
     // the shadows only change when something moved, not with the flicker of the fire
     this.renderer.shadowMap.needsUpdate = moved;
     this.renderer.render(this.scene, this.camera);

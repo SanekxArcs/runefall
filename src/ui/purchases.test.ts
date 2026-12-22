@@ -35,14 +35,15 @@ const S = await import('./purchases');
 const C = await import('./cosmetics');
 const P = await import('./prefs');
 const IO = await import('./progressIO');
-const { STORAGE_KEY, resetCampaignProgress } = await import('../engine/campaign');
+const { ACHIEVEMENTS } = await import('./achievements');
+const { SAGA, STORAGE_KEY, resetCampaignProgress } = await import('../engine/campaign');
 const { resetStats } = await import('./stats');
 
 const DICE = 'cs_test_diceDICEdice0000001';
 const TABLES = 'cs_test_tablesTABLES000002';
 const answer = (status: number, body: unknown) => net.mockImplementation(async () => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status }));
 const paid = (item: string) => answer(200, { status: 'paid', item });
-const locked = (kind: string) => C.COSMETICS.filter((c) => c.kind === kind && !C.isUnlocked(c.id)).length;
+const locked = (kind: string) => C.COSMETICS.filter((c) => c.kind === kind && c.pack !== 'support' && !C.isUnlocked(c.id)).length;
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
 beforeEach(() => {
@@ -64,6 +65,31 @@ describe('packs', () => {
     await S.redeem(TABLES);
     expect(['table', 'dice', 'bowl'].map(locked)).toEqual([0, 0, b0]);
     expect(S.loadPurchases()).toEqual({ owned: { dice: DICE, tables: TABLES }, waiting: [] });
+  });
+
+  it('the supporter set opens its three looks and nothing else; nothing else opens them', async () => {
+    const set = C.COSMETICS.filter((c) => c.pack === 'support');
+    expect(set.map((c) => c.kind).sort()).toEqual(['bowl', 'dice', 'table']);
+    const open = () => set.filter((c) => C.isUnlocked(c.id)).length;
+    // everything earned and every other pack bought
+    mem.set('rf-achievements', JSON.stringify(Object.fromEntries(ACHIEVEMENTS.map((a) => [a.id, '2026-01-01']))));
+    mem.set(STORAGE_KEY, JSON.stringify({ wins: Object.fromEntries(SAGA.map((f) => [f.id, 1])) }));
+    for (const [code, item] of [[DICE, 'dice'], [TABLES, 'tables'], ['cs_test_allALLall00000003', 'all']]) {
+      paid(`runefall-${item}`);
+      await S.redeem(code);
+    }
+    expect(open()).toBe(0);
+    expect(set.some(C.listed)).toBe(false);
+    mem.clear();
+    paid('runefall-support');
+    expect(await S.redeem('cs_test_supportSUPPORT0004')).toEqual({ status: 'paid', pack: 'support' });
+    expect(open()).toBe(3);
+    expect(set.every(C.listed)).toBe(true);
+    expect(Math.min(locked('table'), locked('dice'), locked('bowl'))).toBeGreaterThan(0);
+    for (const [set1, get, id] of [[P.setTable, P.getTable, 'aurora'], [P.setDice, P.getDice, 'polar'], [P.setBowl, P.getBowl, 'bowl-serpent']] as [(v: string) => void, () => string, string][]) {
+      set1(id);
+      expect(get()).toBe(id);
+    }
   });
 
   it('the one with everything opens tables, dice and bowls', async () => {
