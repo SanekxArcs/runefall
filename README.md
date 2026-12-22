@@ -80,7 +80,7 @@ tables ($5), all bowls ($5) or everything that can be earned, bowls included
 - Payments and tips live on a separate site, [pay.o-d.dev](https://pay.o-d.dev). The game only links to it and checks the
   purchase code it gets back in `/#unlock=CODE` (`src/ui/purchases.ts`, windows in `src/ui/Shop.tsx`).
 - Purchases are kept in `rf-purchases`: a progress export carries them, and an import or a reset never removes them.
-- The offers are hidden until the payment site can sell the packs: `ON_SALE` in `src/ui/purchases.ts`.
+- `ON_SALE` in `src/ui/purchases.ts` hides the offers when the payment site cannot sell; owners keep their looks.
 - To test against a local copy of the payment site: `VITE_PAY_URL=http://localhost:3210 npm run dev`.
 - Every bowl has the same inside, which matches the physics walls (`src/three/bowls.ts`), so a look never changes a throw.
 

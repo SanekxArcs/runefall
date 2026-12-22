@@ -83,7 +83,7 @@ describe('packs', () => {
       await S.redeem(code);
     }
     expect(open()).toBe(0);
-    expect(set.some(C.listed)).toBe(false);
+    expect(set.every(C.listed)).toBe(S.packsOnSale());
     mem.clear();
     paid('runefall-support');
     expect(await S.redeem('cs_test_supportSUPPORT0004')).toEqual({ status: 'paid', pack: 'support' });

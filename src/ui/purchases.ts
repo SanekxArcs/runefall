@@ -12,10 +12,10 @@ import { getLang } from '../i18n';
 export const PAY_URL = String(import.meta.env.VITE_PAY_URL || 'https://pay.o-d.dev').replace(/\/+$/, '');
 
 /**
- * False hides the offers: the live payment site cannot sell the packs yet. Turn it on once
- * pay.o-d.dev has /api/purchase and all five items. Offers always show with a custom VITE_PAY_URL.
+ * False hides the offers, for when the live payment site cannot sell the packs; owners keep theirs.
+ * Offers always show with a custom VITE_PAY_URL.
  */
-const ON_SALE = false;
+const ON_SALE = true;
 export const packsOnSale = () => ON_SALE || !!import.meta.env.VITE_PAY_URL;
 
 /** `all` opens every look that can be earned; `support` the three looks that are only sold. */
