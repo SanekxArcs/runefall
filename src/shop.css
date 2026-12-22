@@ -34,6 +34,9 @@
   background: linear-gradient(160deg, #0c1530, #14284a 55%, #2a1c4e);
   color: #eaf6ff;
 }
+.pack-offer + .pack-offer.support {
+  margin-top: 14px;
+}
 .pack-offer.support img {
   flex: 1 0 100%;
   width: 100%;
