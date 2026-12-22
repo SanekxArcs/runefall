@@ -1,4 +1,4 @@
-import { ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { ReactNode, RefObject, useEffect, useMemo, useRef, useState } from 'react';
 import { FaceKind, POWERS, PowerId, ROLLS_PER_ROUND } from '../engine/data';
 import { BotProfile, botKeep, botPick } from '../engine/bot';
 import { Action, Die, GameState, Pick, ResolveEvent, Seat, face, maxHpOf, other } from '../engine/engine';
@@ -11,7 +11,8 @@ import { FavorCard } from './parts';
 import { getBattleSpeed, getShowTally, nextSpeed, onBattleSpeed, onShowTally, setBattleSpeed } from './prefs';
 import { duckMusic, sfx } from './sound';
 import { haptic } from './haptics';
-import { Morph, useFlip } from './transitions';
+import { DiceTray } from './DiceTray';
+import { Delta, Morph, useExit, useFlip, useSheetDrag } from './transitions';
 import { EMOTES, EMOTE_GAP, EMOTE_SHOW, emoteText } from './emotes';
 import { fmtDec, tn } from '../i18n';
 import { t, tx } from '../i18n/react';
@@ -359,6 +360,17 @@ function Tally({ state, seats, names }: { state: GameState; seats: Seat[]; names
   );
 }
 
+/** The rune picker's box: a bottom sheet on phones that can be pulled down to see the table. */
+function PickerSheet({ boxRef, onHide, children }: { boxRef: RefObject<HTMLDivElement>; onHide: () => void; children: ReactNode }) {
+  useExit(boxRef);
+  useSheetDrag(boxRef, onHide);
+  return (
+    <div className="picker" ref={boxRef}>
+      {children}
+    </div>
+  );
+}
+
 export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, emotes }: Props) {
   const names: [string, string] = [state.players[0].name, state.players[1].name];
   const maxHp = maxHpOf(state);
@@ -394,9 +406,11 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
   // ---------- Resolution playback ----------
   const beats = useMemo(() => toBeats(state.events), [state.events]);
   const [stepState, setStep] = useState(Infinity);
-  const [landed, setLanded] = useState(true);
+  // Both belong to one beat: keyed by its step, so the first frame of the next beat never shows
+  // the numbers it has yet to reach (or the last beat's hits).
+  const [landedAt, setLandedAt] = useState(-1);
   /** Damage already shown mid-event, one gem per hit. */
-  const [ticks, setTicks] = useState<[number, number]>([0, 0]);
+  const [tick, setTick] = useState<{ at: number; n: [number, number] }>({ at: -1, n: [0, 0] });
   const playedRound = useRef<number>(-1);
   const resolving = state.phase === 'resolve';
 
@@ -408,7 +422,8 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
     if (playedRound.current === state.round) return;
     playedRound.current = state.round;
     setStep(-1);
-    setLanded(true);
+    setLandedAt(-1);
+    setTick({ at: -1, n: [0, 0] });
     sfx.horn();
   }, [resolving, state.round]);
 
@@ -422,15 +437,13 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
     }
     const b = beats[step];
     const tm = beatTiming(b, speed);
-    setLanded(false);
-    setTicks([0, 0]);
-    const l = setTimeout(() => setLanded(true), tm.land);
+    const l = setTimeout(() => setLandedAt(step), tm.land);
     for (const e of b.events)
       scene.current?.playEvent(e, state, (seat) =>
-        setTicks((t) => {
-          const c: [number, number] = [t[0], t[1]];
+        setTick((t) => {
+          const c: [number, number] = t.at === step ? [t.n[0], t.n[1]] : [0, 0];
           c[seat] += 1;
-          return c;
+          return { at: step, n: c };
         }),
       );
     const timer = setTimeout(() => setStep((x) => x + 1), tm.total);
@@ -446,6 +459,8 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
   const fresh = resolving && playedRound.current !== state.round;
   const step = fresh ? -1 : stepState;
   const playing = resolving && step < beats.length;
+  const landed = step < 0 || landedAt === step;
+  const ticks: [number, number] = tick.at === step ? tick.n : [0, 0];
   const curBeat = playing && step >= 0 ? beats[step] : null;
   const curEvents = curBeat?.events ?? [];
   const lastOf = (b: Beat | undefined) => (b ? state.events[b.last] : null);
@@ -556,8 +571,11 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
       show = fresh || local;
       if (human !== null && state.turn === human) sfx.turn();
     } else if (state.phase === 'favor') text = t('banner.runes');
-    else if (state.phase === 'resolve') text = t('banner.battle');
-    else return;
+    else if (state.phase === 'resolve') {
+      text = t('banner.battle');
+      // with runes on both or one side the reveal opens the battle, without them this does
+      show = state.players.every((p) => !p.pick);
+    } else return;
     setBanner({ key: `${state.phase}-${state.round}-${state.turn}-${Date.now()}`, text, show });
     const timer = setTimeout(() => setBanner(null), 1700);
     return () => clearTimeout(timer);
@@ -711,8 +729,10 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
     const d = p.dice[i];
     return state.phase === 'roll' && state.turn === s && canAct(s) && p.hasRolled && !d.kept && p.rolls < ROLLS_PER_ROUND && !rollBusy;
   };
-  const latest = useRef({ clickable, toggleDie, setViewCard });
-  latest.current = { clickable, toggleDie, setViewCard };
+  /** Before a throw a tap on your own bowl throws too, like the roll button. */
+  const canThrow = myTurn && !turnP.hasRolled && !rollBusy;
+  const latest = useRef({ clickable, toggleDie, setViewCard, canThrow, doRoll });
+  latest.current = { clickable, toggleDie, setViewCard, canThrow, doRoll };
 
   const firstSync = useRef(true);
   useEffect(() => {
@@ -725,6 +745,11 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
       onTabletClick: (s, id) => {
         sfx.page();
         latest.current.setViewCard({ seat: s, id });
+      },
+      onBowlTap: () => {
+        if (!latest.current.canThrow) return false;
+        latest.current.doRoll();
+        return true;
       },
     });
     sc.skipRoll(state.rollAnim?.id);
@@ -778,6 +803,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
   // that sit over the table (footer on phones, action panel or picker on wider screens) are
   // passed as insets so the framed part stays visible.
   const pickerEl = useRef<HTMLDivElement>(null);
+  const revealEl = useRef<HTMLDivElement>(null);
   const footEl = useRef<HTMLDivElement>(null);
   const dockEl = useRef<HTMLDivElement>(null);
   const rolling = state.phase === 'roll' && (turnP.hasRolled || rollBusy);
@@ -954,6 +980,10 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
         if (level !== sel.level) sfx.select();
         setSel({ ...sel, level });
       } else if ((b === 'a' || b === 'y') && sel) {
+        if (lacking > 0) {
+          sfx.ui();
+          return true;
+        }
         sfx.power();
         dispatch({ type: 'pick', by: pickerSeat, pick: sel });
       } else if (b === 'a' && !sel) {
@@ -1084,13 +1114,17 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
             <span className="st hp" title={t('plate.hp')}>
               <i className="gem-ico" />
               {h}
+              <Delta value={h} knock />
             </span>
             <div className="pl-track" title={t('plate.hpTitle', { h, max: maxHp })}>
+              {/* what was just lost stays lit for a moment behind the bar */}
+              <b style={{ width: `${(Math.max(0, Math.min(h, maxHp)) / maxHp) * 100}%` }} />
               <i style={{ width: `${(Math.max(0, Math.min(h, maxHp)) / maxHp) * 100}%` }} />
             </div>
             <span className="st tk" title={t('plate.tokens')}>
               <TokenGlyph />
               {tokens(s)}
+              <Delta value={tokens(s)} />
             </span>
           </div>
           {p.powers.length > 0 && (
@@ -1216,6 +1250,16 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
                     </div>
                   );
                 })()}
+                <DiceTray
+                  dice={turnP.dice}
+                  busy={rollBusy}
+                  open={canPick}
+                  cursor={cur}
+                  onSet={(i, on) => {
+                    haptic.tap();
+                    toggleDie(state.turn, i, on);
+                  }}
+                />
                 {(() => {
                   const l = endLabel(turnP.dice);
                   return (
@@ -1234,7 +1278,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
                     </button>
                   );
                 })()}
-                {!rollBusy && !lastRoll && <div className="hint">{pad ? t('dock.padHint') : t('dock.tapHint')}</div>}
+                {!rollBusy && !lastRoll && pad && <div className="hint">{t('dock.padHint')}</div>}
                 {!rollBusy && !lastRoll && !pad && (
                   <span className="key-hint">
                     {tx('dock.keys', { left: <kbd>←</kbd>, right: <kbd>→</kbd>, up: <kbd>↑</kbd>, down: <kbd>↓</kbd>, nums: <kbd>1-6</kbd> })}
@@ -1308,6 +1352,8 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
   // runes are bought with the tokens held at the start of the round
   const projected = pickerP ? pickerP.tokens : 0;
   const selDef = sel ? POWERS[sel.power] : null;
+  /** Tokens still missing for the chosen level: the engine would refuse it, so the button says so. */
+  const lacking = sel && selDef ? Math.max(0, selDef.costs[sel.level] - projected) : 0;
   /** No rune of the picker's is affordable: skipping is the only real choice. */
   const broke = !!pickerP && pickerP.powers.every((id) => POWERS[id].costs[0] > projected);
   const vcPick = viewCard ? state.players[viewCard.seat].pick : null;
@@ -1359,21 +1405,24 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
       {/* the open rune picker already says what to do, and the banner would sit right over it */}
       {banner?.show && !pickerShown && (
         <div key={banner.key} className="turn-banner" aria-hidden>
-          {banner.text}
+          <span>{banner.text}</span>
         </div>
       )}
 
       {reveal && (
-        <div className="reveal">
+        <div className="reveal" ref={revealEl}>
           {[top, view].map((s) => {
             const pk = state.players[s].pick;
             return (
-              <div key={s} className={`reveal-side ${s === view ? 'b' : 't'}`}>
+              <div key={s} className={`reveal-side ${s === view ? 'b' : 't'} ${pk ? '' : 'none'}`}>
                 <div className="reveal-name">{names[s]}</div>
                 {pk ? (
                   <FavorCard id={pk.power} level={pk.level} compact />
                 ) : (
-                  <div className="reveal-none">{t('plate.noRune')}</div>
+                  <div className="reveal-none">
+                    <i aria-hidden />
+                    {t('plate.noRune')}
+                  </div>
                 )}
               </div>
             );
@@ -1382,7 +1431,8 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
       )}
 
       {pickerShown && pickerP && pickerSeat !== null && (
-        <div className="picker" ref={pickerEl}>
+        <PickerSheet boxRef={pickerEl} onHide={() => setPickerOpen(false)}>
+          <div className="sheet-grip" data-grip aria-hidden />
           <button className="picker-hide" title={t('picker.peek')} aria-label={t('picker.hide')} onClick={() => setPickerOpen(false)}>
             ▾
           </button>
@@ -1445,15 +1495,20 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
             {!broke && (
               <button
                 className="btn primary"
-                disabled={!sel}
+                disabled={!sel || lacking > 0}
                 onClick={() => {
                   sfx.power();
                   haptic.tap();
                   dispatch({ type: 'pick', by: pickerSeat, pick: sel });
                 }}
               >
-                {t('hint.cast')}
-                {sel && (
+                {lacking > 0 ? t('card.short', { n: lacking }) : t('hint.cast')}
+                {lacking > 0 && (
+                  <span className="cast-cost">
+                    <TokenGlyph />
+                  </span>
+                )}
+                {sel && lacking <= 0 && (
                   <span className="cast-cost">
                     · {POWERS[sel.power].costs[sel.level]}
                     <TokenGlyph />
@@ -1462,7 +1517,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
               </button>
             )}
           </div>
-        </div>
+        </PickerSheet>
       )}
 
       {viewCard && (

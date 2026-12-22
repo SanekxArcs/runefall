@@ -8,7 +8,7 @@ interface CardProps {
   selected?: boolean;
   level?: number | null;
   onPickLevel?: (lvl: 0 | 1 | 2) => void;
-  onClick?: () => void;
+  onClick?: (e?: React.MouseEvent) => void;
   affordable?: number;
   compact?: boolean;
   dense?: boolean;

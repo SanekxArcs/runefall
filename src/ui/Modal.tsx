@@ -1,4 +1,5 @@
 import { ReactNode, useEffect, useRef } from 'react';
+import { useExit, useSheetDrag } from './transitions';
 
 // Shared dialog shell: role="dialog" + aria-modal, labelled by its title, Esc closes,
 // focus moves in, Tab stays inside, and focus goes back where it was on close.
@@ -45,6 +46,9 @@ interface Props {
 
 export function Modal({ onClose, labelledBy, label, className = 'modal', cardClassName = 'modal-card', children }: Props) {
   const box = useRef<HTMLDivElement>(null);
+  const shade = useRef<HTMLDivElement>(null);
+  useExit(shade);
+  useSheetDrag(box, onClose);
   const close = useRef(onClose);
   close.current = onClose;
 
@@ -89,7 +93,7 @@ export function Modal({ onClose, labelledBy, label, className = 'modal', cardCla
   }, []);
 
   return (
-    <div className={className} onClick={() => close.current()}>
+    <div className={className} ref={shade} onClick={() => close.current()}>
       <div
         ref={box}
         className={cardClassName}
@@ -100,6 +104,7 @@ export function Modal({ onClose, labelledBy, label, className = 'modal', cardCla
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
       >
+        {className === 'modal' && <div className="sheet-grip" data-grip aria-hidden />}
         {children}
       </div>
     </div>

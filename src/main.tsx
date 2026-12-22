@@ -6,6 +6,7 @@ import './hud.css';
 import './nav.css';
 import './plate.css';
 import './hall.css';
+import './feel.css';
 
 watchChunkErrors();
 

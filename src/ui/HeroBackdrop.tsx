@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { HeroScene } from '../three/HeroScene';
+import { HeroScene, type Shot } from '../three/HeroScene';
 
 /**
- * The table behind the menu. `front`: the main menu, where it is alive; behind the other setup
- * screens it stays as a dim, still backdrop. Fades in once it is ready.
+ * The table behind every menu screen, one continuous shot: a step of the menu moves the camera
+ * (`shot`) instead of replacing the picture. Behind the Saga list it is dim and holds still.
  */
-export function HeroBackdrop({ front }: { front: boolean }) {
+export function HeroBackdrop({ shot }: { shot: Shot }) {
   const host = useRef<HTMLDivElement>(null);
   const scene = useRef<HeroScene | null>(null);
-  const isFront = useRef(front);
+  const front = shot !== 'saga';
+  const now = useRef(shot);
   const [ready, setReady] = useState(false);
   useEffect(() => {
     const rm = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -20,7 +21,7 @@ export function HeroBackdrop({ front }: { front: boolean }) {
       } catch {
         return; // no WebGL: the painted backdrop is enough
       }
-      scene.current.setFront(isFront.current);
+      scene.current.setShot(now.current, false);
       setReady(true);
     }, 120);
     rm.addEventListener('change', onRm);
@@ -32,11 +33,11 @@ export function HeroBackdrop({ front }: { front: boolean }) {
     };
   }, []);
   useEffect(() => {
-    isFront.current = front;
-    scene.current?.setFront(front);
-  }, [front]);
+    now.current = shot;
+    scene.current?.setShot(shot);
+  }, [shot]);
   return (
-    <div className={`hero ${ready ? 'ready' : ''} ${front ? 'front' : ''}`}>
+    <div className={`hero ${ready ? 'ready' : ''} ${front ? 'front' : ''} shot-${shot}`}>
       <div className="hero-canvas" ref={host} aria-hidden onClick={() => scene.current?.throwDice()} />
     </div>
   );

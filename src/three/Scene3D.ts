@@ -129,6 +129,8 @@ export interface SceneHandlers {
   onDieClick: (seat: Seat, i: number) => void;
   onTabletClick: (seat: Seat, id: PowerId) => void;
   isDieClickable: (seat: Seat, i: number) => boolean;
+  /** A tap on the viewer's own bowl; true when it meant something (a throw), so no close-up. */
+  onBowlTap?: () => boolean;
 }
 
 export interface SyncInfo {
@@ -1093,9 +1095,17 @@ export class Scene3D {
       return;
     }
     this.lastTap = mark;
+    if (!onDie && this.ownBowlTap(ev) && this.handlers.onBowlTap?.()) return;
     if (!this.closeupOn) return;
     const want = tapCloseup({ die: onDie, ...this.tableTap(ev) });
     if (want !== undefined) this.setCloseup(toggleCloseup(this.closeup, want));
+  }
+  private ownBowlTap(ev: PointerEvent) {
+    const r = this.renderer.domElement.getBoundingClientRect();
+    this.pointer.set(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    const p = this.raycaster.ray.intersectPlane(new THREE.Plane(UP, 0), new THREE.Vector3());
+    return !!p && p.distanceTo(this.bowlCenter(this.viewSeat)) < 1.7;
   }
   /** What lies under a tap on the table: a gem or token pile (generously), and which half. */
   private tableTap(ev: PointerEvent) {

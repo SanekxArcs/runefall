@@ -12,6 +12,31 @@ import { rng } from './paint';
 // The table behind the main menu: the player's own table and dice by firelight. The dice are
 // thrown once when it appears (the real physics) and again whenever someone taps the bowl.
 
+/** Where the camera stands: each step of the menu looks at its own corner of the table. */
+export type Shot = 'menu' | 'saga' | 'bot' | 'local' | 'net';
+/** Camera place, look-at point, field of view, and the picture's shift in parts of the screen. */
+type Pose = [px: number, py: number, pz: number, lx: number, ly: number, lz: number, fov: number, ox: number, oy: number];
+const TALL: Record<Shot, Pose> = {
+  // the bowl sits in the gap between the logo and the menu
+  menu: [0.6, 9.4, 9.6, 0, 0, 0.35, 38, 0, 0.105],
+  // down by the rim, face to face with the dice
+  bot: [1.5, 4.3, 7.4, 0, 0.25, 0, 40, 0, 0.2],
+  // straight down: two people share this table
+  local: [0, 12.6, 1.6, 0, 0, 0.1, 38, 0, 0.2],
+  // the rune stones: a sign sent to someone far away
+  net: [-1.5, 6.6, 7.4, -0.85, 0, 1.75, 38, 0, 0.13],
+  saga: [2.6, 6.4, 8.4, 0.8, 0, 0.6, 38, 0, 0.1],
+};
+const WIDE: Record<Shot, Pose> = {
+  menu: [-1.2, 5.6, 7.4, 0, 0.1, 0.35, 30, -0.2, 0],
+  bot: [1.7, 3.1, 5.6, 0, 0.2, 0.1, 30, -0.2, 0],
+  local: [0, 9.6, 1.4, 0, 0, 0.1, 30, -0.2, 0],
+  net: [-3.2, 4, 5.6, -0.6, 0, 1.3, 30, -0.2, 0],
+  saga: [2.6, 4.4, 6.6, 0.6, 0, 0.5, 30, 0, 0],
+};
+const MOVE_MS = 1050;
+const ease = (u: number) => (u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2);
+
 const STONES: PowerId[] = ['thunder', 'apple', 'might'];
 
 export class HeroScene {
@@ -31,6 +56,9 @@ export class HeroScene {
   private off: (() => void)[] = [];
   /** In front (main menu) or dimmed behind another screen: then it holds still. */
   private front = true;
+  private shot: Shot = 'menu';
+  private pose: Pose = TALL.menu;
+  private move: { from: Pose; start: number } | null = null;
 
   constructor(
     private host: HTMLElement,
@@ -146,9 +174,41 @@ export class HeroScene {
     this.start();
   }
 
-  setFront(on: boolean) {
-    this.front = on;
+  /** Moves the camera to a menu step's place; mid-move it turns from wherever it is. */
+  setShot(shot: Shot, glide = true) {
+    this.front = shot !== 'saga';
     this.dirty = true;
+    if (shot === this.shot && glide) return;
+    this.shot = shot;
+    if (glide && !this.still) this.move = { from: [...this.pose] as Pose, start: performance.now() };
+    else this.resize();
+  }
+  /** The current shot for this window's shape. */
+  private target(): Pose {
+    const { aspect } = this.camera;
+    if (aspect < 0.9) return TALL[this.shot];
+    const pull = Math.max(1, 1.55 / aspect);
+    return WIDE[this.shot].map((v, i) => (i < 3 ? v * pull : v)) as Pose;
+  }
+  private place(p: Pose) {
+    this.pose = p;
+    const cam = this.camera;
+    const w = this.host.clientWidth || 1;
+    const h = this.host.clientHeight || 1;
+    cam.position.set(p[0], p[1], p[2]);
+    cam.lookAt(p[3], p[4], p[5]);
+    cam.fov = p[6];
+    cam.setViewOffset(w, h, p[7] * w, p[8] * h, w, h);
+    cam.updateProjectionMatrix();
+    this.dirty = true;
+  }
+  private stepMove(now: number) {
+    if (!this.move) return;
+    const u = Math.min(1, Math.max(0, (now - this.move.start) / MOVE_MS));
+    const to = this.target();
+    const k = ease(u);
+    this.place(this.move.from.map((v, i) => v + (to[i] - v) * k) as Pose);
+    if (u >= 1) this.move = null;
   }
   setStill(on: boolean) {
     this.still = on;
@@ -186,24 +246,9 @@ export class HeroScene {
     const w = this.host.clientWidth || 1;
     const h = this.host.clientHeight || 1;
     this.renderer.setSize(w, h);
-    const cam = this.camera;
-    cam.aspect = w / h;
-    if (w / h < 0.9) {
-      // phones: the bowl sits in the gap between the logo and the menu
-      cam.fov = 38;
-      cam.position.set(0.6, 9.4, 9.6);
-      cam.lookAt(0, 0, 0.35);
-      cam.setViewOffset(w, h, 0, h * 0.105, w, h);
-    } else {
-      // wide: the menu takes the left, the table the right
-      const pull = Math.max(1, 1.55 / (w / h));
-      cam.fov = 30;
-      cam.position.set(-1.2 * pull, 5.6 * pull, 7.4 * pull);
-      cam.lookAt(0, 0.1, 0.35);
-      cam.setViewOffset(w, h, -w * 0.2, 0, w, h);
-    }
-    cam.updateProjectionMatrix();
-    this.dirty = true;
+    this.camera.aspect = w / h;
+    this.move = null;
+    this.place(this.target());
   }
 
   private onVisibility = () => {
@@ -220,6 +265,7 @@ export class HeroScene {
     if (this.disposed) return;
     this.raf = requestAnimationFrame(this.loop);
     this.stepRoll(now);
+    this.stepMove(now);
     const alive = this.front && !this.still;
     // idle: firelight and motes at ~30 fps, nothing at all behind other screens
     if (!this.dirty && (!alive || now - this.lastRender < 32)) return;

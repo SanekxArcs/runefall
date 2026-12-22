@@ -31,7 +31,8 @@ import { sfx } from './ui/sound';
 import { recordForfeit, recordResignWin, watchGame } from './ui/achievements';
 import { ErrorBoundary } from './ui/ErrorBoundary';
 import { Modal } from './ui/Modal';
-import { nav } from './ui/transitions';
+import { haptic } from './ui/haptics';
+import { Morph, nav } from './ui/transitions';
 import { isAppReloading } from './reload';
 import { AchievementToasts, ImportFromLink, InstallButton, Progress } from './ui/Progress';
 import { checkCosmeticUnlocks } from './ui/cosmetics';
@@ -102,7 +103,13 @@ function NameChip({ name, onChange }: { name: string; onChange: (v: string) => v
 /** A big entry of the main menu: title and a short line on what it is. */
 function MenuEntry({ title, hint, icon, main, onClick }: { title: string; hint: string; icon: IconName; main?: boolean; onClick: () => void }) {
   return (
-    <button className={`menu-entry ${main ? 'main' : ''}`} onClick={onClick}>
+    <button
+      className={`menu-entry ${main ? 'main' : ''}`}
+      onClick={() => {
+        haptic.tap();
+        onClick();
+      }}
+    >
       <Icon name={icon} className="menu-entry-icon" />
       <b>{title}</b>
       <small>{hint}</small>
@@ -158,7 +165,8 @@ const LENGTH_ORDER: Variant[] = ['short', 'normal', 'long'];
 
 function VariantPick({ value, onPick }: { value: Variant; onPick: (v: Variant) => void }) {
   return (
-    <div className="variant-pick" role="radiogroup" aria-label={t('menu.variant')}>
+    <div className="variant-pick seg" role="radiogroup" aria-label={t('menu.variant')}>
+      <i className="seg-thumb" style={{ ['--i' as string]: LENGTH_ORDER.indexOf(value) }} aria-hidden />
       {LENGTH_ORDER.map((v) => (
         <button
           key={v}
@@ -172,6 +180,7 @@ function VariantPick({ value, onPick }: { value: Variant; onPick: (v: Variant) =
           onClick={() => {
             if (v === value) return;
             sfx.select();
+            haptic.tap();
             onPick(v);
           }}
         >
@@ -675,8 +684,9 @@ export default function App() {
       <div className="screen pick">
         <h2 className="title-sm pick-head">{t('menu.bot.title')}</h2>
         <section className="menu-card">
-          <div className="level-pick" role="radiogroup" aria-label={t('menu.difficulty')}>
-            {BOT_LEVELS.map((l) => (
+          <div className="level-pick seg" role="radiogroup" aria-label={t('menu.difficulty')}>
+            <i className="seg-thumb" style={{ ['--i' as string]: BOT_LEVELS.indexOf(botLevel) }} aria-hidden />
+            {BOT_LEVELS.map((l, i) => (
               <button
                 key={l}
                 role="radio"
@@ -684,14 +694,23 @@ export default function App() {
                 className={`btn small ${botLevel === l ? 'on' : 'ghost'}`}
                 onClick={() => {
                   sfx.select();
+                  haptic.tap();
                   setBotLevel(l);
                 }}
               >
-                {botInfo(l).label}
+                <span>{botInfo(l).label}</span>
+                {/* one, two, three axes: the strength at a glance */}
+                <span className="level-axes" aria-hidden>
+                  {Array.from({ length: i + 1 }, (_, k) => (
+                    <Icon key={k} name="axe" />
+                  ))}
+                </span>
               </button>
             ))}
           </div>
-          <p className="level-hint">{botInfo(botLevel).hint}</p>
+          <p className="level-hint">
+            <Morph k={botLevel}>{botInfo(botLevel).hint}</Morph>
+          </p>
           <VariantPick value={variant} onPick={pickVariant} />
           <button className="btn primary big" onClick={nav(startBot)}>
             {t('menu.bot.play')}
@@ -943,7 +962,7 @@ export default function App() {
       {!game && (
         <ErrorBoundary quiet>
           <Suspense fallback={null}>
-            <HeroBackdrop front={mode === 'menu'} />
+            <HeroBackdrop shot={mode === 'pick-bot' ? 'bot' : mode === 'pick-local' ? 'local' : mode === 'pick-net' || mode === 'host' || mode === 'guest' ? 'net' : mode === 'menu' ? 'menu' : 'saga'} />
           </Suspense>
         </ErrorBoundary>
       )}
@@ -953,14 +972,14 @@ export default function App() {
           <Suspense fallback={<p className="waiting">{t('common.loading')}</p>}>{body}</Suspense>
         </ErrorBoundary>
         {toolbar}
-        {rules && <Rules onClose={nav(() => setRules(false))} />}
-        {progress && <Progress onClose={nav(() => setProgress(false))} />}
+        {rules && <Rules onClose={() => setRules(false)} />}
+        {progress && <Progress onClose={() => setProgress(false)} />}
         {/* notices wait while a round plays back, so they never give its outcome away */}
         <AchievementToasts hold={phase === 'resolve'} />
         <ImportFromLink />
         {settings && (
           <Settings
-            onClose={nav(() => setSettings(false))}
+            onClose={() => setSettings(false)}
             onRules={() => {
               setSettings(false);
               setRules(true);

@@ -9,7 +9,7 @@ import { Modal } from './Modal';
 import { FavorCard } from './parts';
 import { ShareResultButton } from './ShareCardButton';
 import { sfx } from './sound';
-import { nav } from './transitions';
+import { flyTo, nav, reducedMotion } from './transitions';
 import { haptic } from './haptics';
 import { rich, t, tx } from '../i18n/react';
 
@@ -96,8 +96,12 @@ export function Draft({
       </div>
     );
   }
-  const toggle = (id: PowerId) => {
+  const toggle = (id: PowerId, card?: Element) => {
     sfx.card();
+    if (chosen.includes(id) || chosen.length < POWERS_PER_PLAYER) haptic.tap();
+    // the picked rune flies from its card to the first free slot
+    if (card && !chosen.includes(id) && chosen.length < POWERS_PER_PLAYER)
+      flyTo(card.querySelector('.card-rune'), document.querySelectorAll('.draft-slot')[chosen.length]);
     setChosen((c) => (c.includes(id) ? c.filter((x) => x !== id) : c.length >= POWERS_PER_PLAYER ? c : [...c, id]));
   };
   const full = chosen.length === POWERS_PER_PLAYER;
@@ -129,18 +133,25 @@ export function Draft({
               selected={n >= 0}
               badge={n >= 0 ? n + 1 : undefined}
               dim={n < 0 && chosen.length >= POWERS_PER_PLAYER}
-              onClick={() => toggle(id)}
+              onClick={(e) => toggle(id, e?.currentTarget)}
             />
           );
         })}
       </div>
       <div className="draft-footer">
-        {/* once three are picked, the save button takes the counter's place */}
-        {!(full && !saved) && (
-          <span className="count">
-            {chosen.length}/{POWERS_PER_PLAYER}
-          </span>
-        )}
+        {/* your hand so far: tap a stone to put it back */}
+        <div className="draft-slots">
+          {Array.from({ length: POWERS_PER_PLAYER }, (_, i) => {
+            const id = chosen[i];
+            return id ? (
+              <button key={id} className="draft-slot on" style={{ ['--hue' as string]: POWERS[id].hue }} aria-label={t('draft.slot', { name: powerName(id) })} title={powerName(id)} onClick={() => toggle(id)}>
+                <span>{POWERS[id].rune}</span>
+              </button>
+            ) : (
+              <span key={i} className="draft-slot" role="img" aria-label={t('draft.slotEmpty')} />
+            );
+          })}
+        </div>
         {full && !saved && (
           <button
             className="btn ghost rune-set-save"
@@ -156,7 +167,7 @@ export function Draft({
           </button>
         )}
         <button
-          className="btn primary big"
+          className={`btn primary big ${full ? 'go' : ''}`}
           disabled={chosen.length !== POWERS_PER_PLAYER}
           onClick={() => {
             sfx.power();
@@ -212,6 +223,13 @@ export function Coin({
 }) {
   const [landed, setLanded] = useState(false);
   const [called, setCalled] = useState<CoinSide | null>(null);
+  /** The side just tapped: it lifts off the table for a moment, then the toss begins. */
+  const [taken, setTaken] = useState<CoinSide | null>(null);
+  useEffect(() => {
+    if (taken === null) return;
+    const id = setTimeout(() => setCalled(taken), reducedMotion() ? 0 : 420);
+    return () => clearTimeout(id);
+  }, [taken]);
   const [faces, setFaces] = useState<[string, string] | null>(null);
   const host = useRef<HTMLDivElement>(null);
   const r = (state.coinResult ?? state.first) as Seat;
@@ -277,18 +295,19 @@ export function Coin({
     <div className="coin-screen3d">
       <div className="scene-host" ref={host} />
       {!tossing ? (
-        <div className="coin-pick" role="group" aria-labelledby="coin-pick-title">
+        <div className={`coin-pick ${taken !== null ? 'done' : ''}`} role="group" aria-labelledby="coin-pick-title">
           <h2 id="coin-pick-title">{t('coin.pickTitle')}</h2>
           <p className="muted">{t('coin.pickText')}</p>
           <div className="coin-pick-row">
             {([0, 1] as CoinSide[]).map((s) => (
               <button
                 key={s}
-                className={`coin-side ${s === 0 ? 'heads' : 'tails'}`}
+                className={`coin-side ${s === 0 ? 'heads' : 'tails'} ${taken === s ? 'taken' : ''}`}
+                disabled={taken !== null}
                 onClick={() => {
                   sfx.select();
                   haptic.tap();
-                  setCalled(s);
+                  setTaken(s);
                 }}
               >
                 <span className="coin-face" aria-hidden>
@@ -320,6 +339,9 @@ export function Coin({
     </div>
   );
 }
+
+/** Sparks over the end screen: where, when, how long and how far each one drifts. */
+const EMBERS = Array.from({ length: 16 }, (_, i) => ({ x: (i * 37 + 9) % 100, d: -((i * 1.7) % 7), t: 5 + ((i * 13) % 5), s: ((i * 29) % 60) - 30 }));
 
 export function GameOver({
   state,
@@ -369,10 +391,25 @@ export function GameOver({
     </button>
   );
   return (
-    <div className="screen over">
+    <div className={`screen over ${w === 'draw' ? 'tie' : lost ? 'loss' : 'win'}`}>
+      {!lost && w !== 'draw' && <div className="over-rays" aria-hidden />}
+      <div className="over-embers" aria-hidden>
+        {EMBERS.map((e, i) => (
+          <i key={i} style={{ left: `${e.x}%`, animationDelay: `${e.d}s`, animationDuration: `${e.t}s`, ['--drift' as string]: `${e.s}px` }} />
+        ))}
+      </div>
       <div className="over-card">
-        <div className="over-rune">{w === 'draw' ? 'ᛞ' : 'ᛏ'}</div>
-        <h1 className="title-sm">{title}</h1>
+        {/* Tiwaz, the rune of victory; upside down it is the rune of defeat */}
+        <div className="over-stone" aria-hidden>
+          <span className="over-rune">{w === 'draw' ? 'ᛞ' : 'ᛏ'}</span>
+        </div>
+        <h1 className="title-sm" aria-label={title}>
+          {title.split(' ').map((word, i) => (
+            <span key={i} style={{ ['--i' as string]: i }} aria-hidden>
+              {word}
+            </span>
+          ))}
+        </h1>
         <div className="over-score" aria-label={t('over.score', { n1: state.players[0].name, h1: state.players[0].hp, n2: state.players[1].name, h2: state.players[1].hp, r: state.round })}>
           {state.players.map((p, i) => (
             <span key={i} className={!local && i === bottom ? 'own' : ''} aria-hidden>

@@ -200,3 +200,162 @@ export function useFlip(ref: RefObject<HTMLElement>, duration = 220) {
     });
   });
 }
+
+/**
+ * Exit animation for a panel React is about to remove: once it is gone, an inert copy of it takes
+ * its place for a moment and plays `.leaving` (feel.css). The real element is already out of the
+ * page, so nothing waits for the animation. Skipped while a view transition fades the old screen.
+ */
+export function useExit(ref: RefObject<HTMLElement>, ms = 240) {
+  useLayoutEffect(() => {
+    const el = ref.current;
+    const parent = el?.parentElement;
+    if (!el || !parent) return;
+    return () => {
+      const top = el.scrollTop;
+      // after this commit: React has removed the element by then (or kept it: then do nothing)
+      queueMicrotask(() => {
+        if (el.isConnected || !parent.isConnected || reducedMotion() || document.hidden || running) return;
+        const ghost = el.cloneNode(true) as HTMLElement;
+        for (const n of [ghost, ...ghost.querySelectorAll<HTMLElement>('[id], [role], [aria-live]')])
+          for (const a of ['id', 'role', 'aria-modal', 'aria-live', 'data-vt-hero']) n.removeAttribute(a);
+        ghost.classList.add('leaving');
+        ghost.setAttribute('aria-hidden', 'true');
+        ghost.setAttribute('inert', '');
+        parent.appendChild(ghost);
+        ghost.scrollTop = top;
+        setTimeout(() => ghost.remove(), ms);
+      });
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+}
+
+/**
+ * Bottom sheets on phones follow the finger: drag the grip (any `[data-grip]` inside) down to
+ * close, let go early and the sheet springs back. Uses the `translate` property, so it adds up
+ * with the sheet's own transform animations.
+ */
+export function useSheetDrag(ref: RefObject<HTMLElement>, onClose: () => void) {
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    let from: { id: number; y: number; t: number } | null = null;
+    let dy = 0;
+    const down = (e: PointerEvent) => {
+      if (from || !(e.target as Element).closest('[data-grip]') || (e.target as Element).closest('button, a, input')) return;
+      if (!matchMedia('(max-width: 720px)').matches) return;
+      from = { id: e.pointerId, y: e.clientY, t: performance.now() };
+      dy = 0;
+      try {
+        el.setPointerCapture(e.pointerId);
+      } catch {
+        /* pointer already gone */
+      }
+    };
+    const move = (e: PointerEvent) => {
+      if (!from || e.pointerId !== from.id) return;
+      const d = e.clientY - from.y;
+      // pulling up gives a little, like a stop
+      dy = d > 0 ? d : d / 6;
+      el.style.translate = `0 ${dy}px`;
+    };
+    const up = (e: PointerEvent) => {
+      if (!from || e.pointerId !== from.id) return;
+      const speed = dy / Math.max(1, performance.now() - from.t);
+      from = null;
+      if (e.type === 'pointerup' && (dy > 110 || (dy > 24 && speed > 0.5))) {
+        close.current();
+        return;
+      }
+      if (!reducedMotion()) el.animate([{ translate: `0 ${dy}px` }, { translate: '0 0' }], { duration: 260, easing: EASE_RUNE });
+      el.style.translate = '';
+    };
+    el.addEventListener('pointerdown', down);
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
+    return () => {
+      el.removeEventListener('pointerdown', down);
+      el.removeEventListener('pointermove', move);
+      el.removeEventListener('pointerup', up);
+      el.removeEventListener('pointercancel', up);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+}
+
+/**
+ * A number that just changed: the difference floats up next to it ("−3"), hits landing in a row
+ * add up in one float, and a loss of health knocks the player's plate.
+ */
+export function Delta({ value, knock = false }: { value: number; knock?: boolean }) {
+  const el = useRef<HTMLSpanElement>(null);
+  const prev = useRef(value);
+  const [f, setF] = useState<{ n: number; id: number; at: number } | null>(null);
+  useEffect(() => {
+    const d = value - prev.current;
+    prev.current = value;
+    if (!d) return;
+    const now = performance.now();
+    setF((old) => (old && now - old.at < 650 && Math.sign(old.n) === Math.sign(d) ? { ...old, n: old.n + d, at: now } : { n: d, id: now, at: now }));
+    if (knock && d < 0 && !reducedMotion())
+      el.current?.closest('.plate')?.animate(
+        [{ translate: '0' }, { translate: '-5px 1px' }, { translate: '4px -1px' }, { translate: '-2px' }, { translate: '0' }],
+        { duration: 260, easing: 'ease-out' },
+      );
+  }, [value, knock]);
+  useEffect(() => {
+    if (!f) return;
+    const t = setTimeout(() => setF(null), 1100);
+    return () => clearTimeout(t);
+  }, [f]);
+  return (
+    <span className="delta" ref={el} aria-hidden>
+      {f && (
+        <b key={f.id} className={f.n < 0 ? 'down' : 'up'}>
+          {f.n < 0 ? '−' : '+'}
+          {Math.abs(f.n)}
+        </b>
+      )}
+    </span>
+  );
+}
+
+/** A copy of `from` flies to `to` and shrinks into it (a picked rune going to its slot). */
+export function flyTo(from: Element | null | undefined, to: Element | null | undefined) {
+  if (!from || !to || reducedMotion()) return;
+  const a = from.getBoundingClientRect();
+  const b = to.getBoundingClientRect();
+  if (!a.width || !b.width) return;
+  const g = from.cloneNode(true) as HTMLElement;
+  const cs = getComputedStyle(from);
+  g.setAttribute('aria-hidden', 'true');
+  Object.assign(g.style, {
+    position: 'fixed',
+    left: `${a.left}px`,
+    top: `${a.top}px`,
+    width: `${a.width}px`,
+    height: `${a.height}px`,
+    margin: '0',
+    zIndex: '90',
+    pointerEvents: 'none',
+    color: cs.color,
+    font: cs.font,
+    textAlign: 'center',
+  });
+  document.body.appendChild(g);
+  const dx = b.left + b.width / 2 - a.left - a.width / 2;
+  const dy = b.top + b.height / 2 - a.top - a.height / 2;
+  const anim = g.animate(
+    [
+      { transform: 'none', opacity: 1 },
+      { transform: `translate(${dx * 0.35}px, ${dy * 0.35 - 46}px) scale(1.9)`, opacity: 1, offset: 0.4 },
+      { transform: `translate(${dx}px, ${dy}px) scale(1)`, opacity: 0.2 },
+    ],
+    { duration: 380, easing: EASE_RUNE },
+  );
+  anim.onfinish = anim.oncancel = () => g.remove();
+}
