@@ -66,6 +66,19 @@ The game speaks Ukrainian. All UI text lives in `src/i18n/uk.ts`; runes and foes
 (`src/i18n/game.ts`), so the engine stays language-agnostic. `i18n.test.ts` checks the texts. The `Lang` type and
 `useLang()` are kept so another language can be added as one more dictionary with the same keys.
 
+## Looks and paid packs
+
+Tables, dice skins and dice bowls only change how the game looks. All of them can be earned (Saga foes and achievements,
+`src/ui/cosmetics.ts`); bowls are always free. Two one-time packs open all dice or all tables at once.
+
+![The dice bowls](docs/screenshots/bowls/all.webp)
+
+- Payments and tips live on a separate site, [pay.o-d.dev](https://pay.o-d.dev). The game only links to it and checks the
+  purchase code it gets back in `/#unlock=CODE` (`src/ui/purchases.ts`, windows in `src/ui/Shop.tsx`).
+- Purchases are kept in `rf-purchases`: a progress export carries them, and an import or a reset never removes them.
+- To test against a local copy of the payment site: `VITE_PAY_URL=http://localhost:3210 npm run dev`.
+- Every bowl has the same inside, which matches the physics walls (`src/three/bowls.ts`), so a look never changes a throw.
+
 ## Hosting
 
 - **Vercel**: import the repo, framework preset Vite. `vercel.json` is included.
@@ -89,9 +102,9 @@ that still asks for an old chunk gets a 404 (the SPA rewrite skips `/assets/`) a
 - `src/engine` – pure rules (`apply(state, action)`), dice and rune data, tests
 - `src/net` – host/guest link (PeerJS, MQTT relay fallback); the host is authoritative and sends state to the guest
 - `src/three` – the 3D table (three.js): dice physics (cannon-es), bowls, emerald gems, gold token stacks, rune tablets, battle animations
-  - `paint.ts` paints materials at runtime (noise, normal maps, the plait ornament), `props.ts` builds what lies on the
-    table (bowls, rune stones, gems, the woven band, reflections), `HeroScene.ts` is the live table behind the menu;
-    each menu step moves its camera
+  - `paint.ts` paints materials at runtime (noise, normal maps, the plait ornament), `bowls.ts` builds the dice bowls and
+    `props.ts` what else lies on the table (rune stones, gems, the woven band, reflections), `HeroScene.ts` is the live
+    table behind the menu; each menu step moves its camera
 - `src/ui` – HUD and screens over the 3D table, cards, sounds; `transitions.tsx` holds the motion helpers (sheets, exits,
   FLIP), `DiceTray.tsx` the dice in the action panel. `src/feel.css` and `src/hall.css` load last and win
   - `Coach.tsx` and `lesson.ts` are the training match (what to say and when), `back.ts` the Back button, `About.tsx` the

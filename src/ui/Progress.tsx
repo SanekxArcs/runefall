@@ -1,4 +1,5 @@
-import { onCosmeticUnlock } from './cosmetics';
+import { onCosmeticUnlock, type CosmeticKind } from './cosmetics';
+import { onPackOpened } from './purchases';
 import { useEffect, useId, useRef, useState } from 'react';
 import { SAGA, resetCampaignProgress, sagaBeaten, sanitize } from '../engine/campaign';
 import { POWERS } from '../engine/data';
@@ -297,7 +298,7 @@ function ImportConfirm({ payload, onCancel }: { payload: ProgressPayload; onCanc
   );
 }
 
-async function copyText(text: string, field: HTMLTextAreaElement | null): Promise<boolean> {
+export async function copyText(text: string, field: HTMLTextAreaElement | HTMLInputElement | null): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text);
     return true;
@@ -509,6 +510,8 @@ export function ImportFromLink() {
 /** Small corner note for each newly unlocked achievement, one at a time. */
 type Toast = { id: string; label: string; name: string };
 
+const TOAST_LABEL: Record<CosmeticKind, Key> = { table: 'toast.table', dice: 'toast.dice', bowl: 'toast.bowl' };
+
 /** How long a notice stays up. */
 const TOAST_MS = 3500;
 /** A notice resumed after a hold stays at least this long, so it can still be read. */
@@ -527,11 +530,18 @@ export function AchievementToasts({ hold = false }: { hold?: boolean }) {
   useEffect(() => onUnlock((a) => setQueue((q) => [...q, { id: `a-${a.id}`, label: t('toast.ach'), name: a.name }])), []);
   useEffect(
     () =>
-      onCosmeticUnlock((c) =>
-        setQueue((q) => [...q, { id: `c-${c.id}`, label: c.kind === 'table' ? t('toast.table') : t('toast.dice'), name: c.name }]),
+      onCosmeticUnlock((fresh) =>
+        setQueue((q) => [
+          ...q,
+          // many at once (an update brought looks for old achievements): one notice, not a parade
+          ...(fresh.length > 2
+            ? [{ id: `c-${fresh[0].id}-${fresh.length}`, label: t('toast.looks'), name: t('toast.looksN', { n: fresh.length }) }]
+            : fresh.map((c) => ({ id: `c-${c.id}`, label: t(TOAST_LABEL[c.kind]), name: c.name }))),
+        ]),
       ),
     [],
   );
+  useEffect(() => onPackOpened((pack) => setQueue((q) => [...q, { id: `c-pack-${pack}`, label: t('shop.confirmed'), name: t(`shop.${pack}`) }])), []);
   // a short pause right after a hold ends (the sting)
   const [gap, setGap] = useState(false);
   const wasHeld = useRef(hold);

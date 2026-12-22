@@ -24,8 +24,6 @@ import {
   RUNE_CAST,
   RUNE_CHOSEN,
   RUNE_IDLE,
-  bowlKit,
-  buildBowl,
   contactShadowTexture,
   gemGeometries,
   gemMaterial,
@@ -54,7 +52,9 @@ import {
   tapCloseup,
   toggleCloseup,
 } from './cameraCtl';
-import { getDice, getTable, onDice, onTable } from '../ui/prefs';
+import { getBowl, getDice, getTable, onBowl, onDice, onTable } from '../ui/prefs';
+import type { BowlId } from './bowlLooks';
+import { bowlKit, buildBowl } from './bowls';
 
 // ---------- Layout ----------
 // Positions are given for seat 0 (the near side, +z); seat 1 is mirrored through the centre.
@@ -480,6 +480,7 @@ export class Scene3D {
     this.raf = 0;
     this.unTable?.();
     this.unDice?.();
+    this.unBowl?.();
     this.resizeObs.disconnect();
     document.removeEventListener('visibilitychange', this.onVisibility);
     this.renderer.domElement.removeEventListener('pointerdown', this.onPointer);
@@ -535,6 +536,7 @@ export class Scene3D {
     this.setSurface(getTable());
     this.unTable = onTable((t) => this.setSurface(t));
     this.unDice = onDice((d) => this.setSkin(d));
+    this.unBowl = onBowl((b) => this.setBowl(b));
     this.scene.add(tableShade());
     this.scene.add(wovenBand(30, 0.5));
   }
@@ -555,7 +557,26 @@ export class Scene3D {
 
   // a soft contact shadow under each bowl; placed per seat, follows the layout
   private bowlShadows: THREE.Mesh[] = [];
-  private kit = bowlKit();
+  private bowlId: BowlId = getBowl();
+  private kit = bowlKit(this.bowlId);
+  private unBowl?: () => void;
+  /** Swaps both bowls live; the old ones free their shapes and textures. */
+  private setBowl(id: BowlId) {
+    if (id === this.bowlId) return;
+    this.bowlId = id;
+    this.kit = bowlKit(id);
+    for (const s of [0, 1] as Seat[]) {
+      const old = this.bowls[s];
+      const g = buildBowl(this.kit, s);
+      g.position.copy(old.position);
+      g.quaternion.copy(old.quaternion);
+      this.scene.remove(old);
+      disposeTree(old);
+      this.scene.add(g);
+      this.bowls[s] = g;
+    }
+    this.dirty = true;
+  }
   private buildBowl(seat: Seat) {
     const g = buildBowl(this.kit, seat);
     this.scene.add(g);

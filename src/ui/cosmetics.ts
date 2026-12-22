@@ -1,19 +1,30 @@
-// Table surfaces and dice skins. Two tables and the bone dice are there from the start; every
-// Saga foe awards one more look the first time it falls, and a few achievements award the rest.
+// Table surfaces, dice skins and dice bowls. Two tables, the bone dice and the ash bowl are there
+// from the start; every Saga foe awards one more table or dice skin the first time it falls, and
+// achievements award the rest, all the bowls among them.
 // Unlocks are never stored separately: they are read from the Saga progress ('rf-campaign') and
-// the achievements ('rf-achievements'), so a progress reset locks them again.
+// the achievements ('rf-achievements'), so a progress reset locks them again. A paid pack
+// (./purchases) is one more way to open every look of its kind; no reset touches it.
 //
 // "New" notices: `onCosmeticUnlock(cb)` + `checkCosmeticUnlocks()`. The check runs by itself
 // after every newly unlocked achievement; the App should also call it right after a Saga result
 // is saved (Saga wins raise no event). Each cosmetic is announced once per device.
 import { DICE_SKINS, DiceSkinId } from '../three/diceSkins';
+import { BOWL_LOOKS, type BowlId } from '../three/bowlLooks';
 import type { TableKind } from '../three/textures';
 import { SAGA, loadProgress } from '../engine/campaign';
 import { ACHIEVEMENTS, loadUnlocked, onUnlock } from './achievements';
+import { ownsPack, type PackId } from './purchases';
 import { t, tKey } from '../i18n';
 import { foeName } from '../i18n/game';
 
-export type CosmeticKind = 'table' | 'dice';
+export type CosmeticKind = 'table' | 'dice' | 'bowl';
+
+/** The paid pack that opens every look of a kind; bowls are only earned. */
+export const PACK_OF: Record<CosmeticKind, PackId | null> = { table: 'tables', dice: 'dice', bowl: null };
+const bought = (kind: CosmeticKind) => {
+  const pack = PACK_OF[kind];
+  return !!pack && ownsPack(pack);
+};
 
 export interface Cosmetic {
   id: string;
@@ -22,7 +33,7 @@ export interface Cosmetic {
   readonly name: string;
   /** How to get it, in the current language ("Saga: Ragna Oakshield"). Empty for starter items. */
   readonly source: string;
-  /** CSS background for a small preview (tables: the surface; dice: the face). */
+  /** CSS background for a small preview (tables: the surface; dice: the face; bowls: from above). */
   swatch: string;
 }
 
@@ -34,11 +45,13 @@ export const dieSwatch = (id: DiceSkinId) => {
 
 type Unlock = { foe: string } | { ach: string } | null;
 interface Def {
-  id: TableKind | DiceSkinId;
+  id: TableKind | DiceSkinId | BowlId;
   kind: CosmeticKind;
   swatch: string;
   by: Unlock;
 }
+
+const bowl = (id: BowlId, by: Unlock): Def => ({ id, kind: 'bowl', by, swatch: BOWL_LOOKS[id].swatch });
 
 const DEFS: Def[] = [
   // ---- tables ----
@@ -76,6 +89,14 @@ const DEFS: Def[] = [
   { id: 'frost', kind: 'dice', by: { foe: 'hrimgar' }, swatch: dieSwatch('frost') },
   { id: 'pearl', kind: 'dice', by: { ach: 'flawless' }, swatch: dieSwatch('pearl') },
   { id: 'gold', kind: 'dice', by: { ach: 'streak-10' }, swatch: dieSwatch('gold') },
+  // ---- bowls: for achievements that fit them ----
+  bowl('bowl-ash', null),
+  bowl('bowl-clay', { ach: 'hotseat' }),
+  bowl('bowl-bronze', { ach: 'hoard' }),
+  bowl('bowl-shield', { ach: 'shield-wall' }),
+  bowl('bowl-ember', { ach: 'phoenix' }),
+  bowl('bowl-bone', { ach: 'wins-10' }),
+  bowl('bowl-rune', { ach: 'all-runes' }),
 ];
 
 function sourceText(by: Unlock): string {
@@ -88,7 +109,7 @@ function sourceText(by: Unlock): string {
   return a ? t('cos.fromAch', { name: a.name }) : t('cos.ach');
 }
 
-const UNLOCK = new Map<string, Unlock>(DEFS.map((d) => [d.id, d.by]));
+const BY_ID = new Map<string, Def>(DEFS.map((d) => [d.id, d]));
 
 // name and source are getters: they follow the current language
 export const COSMETICS: Cosmetic[] = DEFS.map((d) => ({
@@ -106,6 +127,7 @@ export const COSMETICS: Cosmetic[] = DEFS.map((d) => ({
 /** Starting looks: always unlocked, used whenever a saved choice is locked. */
 export const STARTER_TABLE: TableKind = 'cloth';
 export const STARTER_DICE: DiceSkinId = 'bone';
+export const STARTER_BOWL: BowlId = 'bowl-ash';
 
 /** Saga foe id → the cosmetic it awards. The final boss gives the frost dice. */
 export const SAGA_REWARDS: Record<string, string> = Object.fromEntries(
@@ -120,9 +142,10 @@ export function rewardFor(foeId: string): Cosmetic | undefined {
 
 /** Unknown ids are locked; starters always open. Reads storage each call (cheap, tolerant). */
 export function isUnlocked(id: string): boolean {
-  if (!UNLOCK.has(id)) return false;
-  const by = UNLOCK.get(id);
-  if (!by) return true;
+  const def = BY_ID.get(id);
+  if (!def) return false;
+  const { by, kind } = def;
+  if (!by || bought(kind)) return true;
   try {
     if ('foe' in by) return (loadProgress().wins[by.foe] ?? 0) > 0;
     return Boolean(loadUnlocked()[by.ach]);
@@ -147,14 +170,15 @@ function readSeen(): Set<string> {
 /**
  * Unlocked, non-starter cosmetics not announced yet on this device. Marks them as announced.
  * Items that got locked again (progress reset) are forgotten, so earning them again announces
- * them again.
+ * them again. Looks of a bought pack are marked without announcing: the purchase itself is
+ * confirmed once, and a buyer has nothing new to hear about them later.
  */
 export function newlyUnlocked(): Cosmetic[] {
   const seen = readSeen();
   const open = COSMETICS.filter((c) => c.source && isUnlocked(c.id));
-  const fresh = open.filter((c) => !seen.has(c.id));
+  const fresh = open.filter((c) => !seen.has(c.id) && !bought(c.kind));
   const next = open.map((c) => c.id);
-  if (fresh.length || next.length !== seen.size) {
+  if (next.length !== seen.size || next.some((id) => !seen.has(id))) {
     try {
       localStorage.setItem(SEEN_KEY, JSON.stringify(next));
     } catch {
@@ -164,10 +188,10 @@ export function newlyUnlocked(): Cosmetic[] {
   return fresh;
 }
 
-const listeners = new Set<(c: Cosmetic) => void>();
+const listeners = new Set<(fresh: Cosmetic[]) => void>();
 
-/** Called once per newly unlocked cosmetic (after `checkCosmeticUnlocks`). Returns unsubscribe. */
-export function onCosmeticUnlock(f: (c: Cosmetic) => void) {
+/** Called with the newly unlocked cosmetics (after `checkCosmeticUnlocks`). Returns unsubscribe. */
+export function onCosmeticUnlock(f: (fresh: Cosmetic[]) => void) {
   listeners.add(f);
   return () => {
     listeners.delete(f);
@@ -181,7 +205,7 @@ export function onCosmeticUnlock(f: (c: Cosmetic) => void) {
 export function checkCosmeticUnlocks(): Cosmetic[] {
   if (!listeners.size) return [];
   const fresh = newlyUnlocked();
-  fresh.forEach((c) => listeners.forEach((f) => f(c)));
+  if (fresh.length) listeners.forEach((f) => f(fresh));
   return fresh;
 }
 

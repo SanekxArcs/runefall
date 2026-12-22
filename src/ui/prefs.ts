@@ -1,11 +1,13 @@
 import { isVariant, type Variant } from '../engine/engine';
+import type { BowlId } from '../three/bowlLooks';
 import type { DiceSkinId } from '../three/diceSkins';
 import type { TableKind } from '../three/textures';
 import { onUnlock } from './achievements';
-import { COSMETICS, STARTER_DICE, STARTER_TABLE, isUnlocked } from './cosmetics';
+import { COSMETICS, STARTER_BOWL, STARTER_DICE, STARTER_TABLE, isUnlocked } from './cosmetics';
+import { onPurchases } from './purchases';
 
 // Per-device look settings. Each player picks their own: nothing here is synced online.
-// Tables and dice skins are cosmetics (see ./cosmetics): a saved choice that is locked (e.g. after
+// Tables, dice skins and bowls are cosmetics (see ./cosmetics): a saved choice that is locked (e.g. after
 // a progress reset) reads as the starter look, and locked looks cannot be chosen.
 
 export const TABLES: { id: TableKind; name: string; swatch: string }[] = COSMETICS.filter((c) => c.kind === 'table').map((c) => ({
@@ -18,6 +20,7 @@ export const DICE_LOOKS: { id: DiceSkinId; name: string; swatch: string }[] = CO
   name: c.name,
   swatch: c.swatch,
 }));
+const BOWLS = COSMETICS.filter((c) => c.kind === 'bowl').map((c) => c.id as BowlId);
 
 /** A remembered, listenable look preference that falls back to its starter while locked. */
 function lookPref<T extends string>(key: string, ids: readonly T[], starter: T) {
@@ -71,18 +74,26 @@ export const getDice = dicePref.get;
 export const setDice = dicePref.set;
 export const onDice = dicePref.on;
 
+const bowlPref = lookPref<BowlId>('runefall-bowl', BOWLS, STARTER_BOWL);
+export const getBowl = bowlPref.get;
+export const setBowl = bowlPref.set;
+export const onBowl = bowlPref.on;
+
 /**
- * Call after progress was reset or replaced (or on startup): a saved table or dice look that is
- * now locked falls back to the starter, and onTable/onDice listeners (the 3D scene) hear of it.
+ * Call after progress was reset or replaced (or on startup): a saved look that is now
+ * locked falls back to the starter, and onTable/onDice/onBowl listeners (the 3D scene) hear of it.
  */
 export function revalidateLooks() {
   tablePref.revalidate();
   dicePref.revalidate();
+  bowlPref.revalidate();
 }
 // An achievement can award a look (and a saved look that was locked comes back): re-check after
 // every unlock, whatever path unlocked it. Deferred so the achievement is stored first.
 // (Not via onCosmeticUnlock: listening there would mark news as seen even with no one to show it.)
 onUnlock(() => setTimeout(revalidateLooks, 0));
+// a purchase can open a saved look too
+onPurchases(revalidateLooks);
 
 // ---------- battle speed ----------
 // 1x/2x/3x. Against the computer everything speeds up; between two people only the

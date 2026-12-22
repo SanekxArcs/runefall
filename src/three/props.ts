@@ -1,9 +1,8 @@
 import * as THREE from 'three';
-import { BOWL_INNER_R, FLOOR_Y } from './physics';
 import { RELIEF, canvas, colorTex, dataTex, fbm, heightOf, noise2, normalCanvas, paintPixels, plait, rng } from './paint';
 
 // The things on the table, shared by the match (Scene3D), the menu backdrop (HeroScene) and the
-// coin toss: the light they reflect, bowls, rune stones, cut gems and the woven centre band.
+// coin toss: the light they reflect, rune stones, cut gems and the woven centre band (bowls: ./bowls).
 
 // ---------- light ----------
 
@@ -140,126 +139,6 @@ export function wovenBand(length: number, width: number) {
   m.position.y = 0.012;
   m.receiveShadow = true;
   return m;
-}
-
-// ---------- bowl ----------
-
-/** A slab of ash wood seen from the side of the grain; the bowl is "turned" out of it. */
-function slab() {
-  const S = 512;
-  const p = paintPixels(S, S, (u, v, out) => {
-    // rings of a trunk cut lengthwise: long ovals stretched along u
-    const warp = fbm(u, v, 2, 4, 4, 3) * 0.32;
-    const d = Math.hypot((u - 0.42) * 0.42, v - 0.55 + warp * 0.5);
-    const ring = (d * 24 + warp * 3) % 1;
-    const late = Math.pow(ring, 3.2);
-    const fibre = noise2(u, v, 10, 220, 5) * 0.6 + noise2(u, v, 24, 250, 9) * 0.4;
-    const pore = noise2(u, v, 40, 250, 13) > 0.8 ? 0.16 : 0;
-    const tone = 0.9 - late * 0.27 + (fibre - 0.5) * 0.24 - pore + (fbm(u, v, 3, 3, 3, 21) - 0.5) * 0.3;
-    out[0] = 158 * tone;
-    out[1] = 108 * tone;
-    out[2] = 68 * tone;
-    out[3] = 0.5 + (fibre - 0.5) * 0.3 - late * 0.08 - pore * 0.6;
-  });
-  return { map: colorTex(p.canvas, true), normalMap: dataTex(normalCanvas(p.height, S, S, 1.3), true) };
-}
-
-function rimMaps() {
-  const W = 512;
-  const H = 128;
-  const [hc, hx] = canvas(W, H);
-  void hc;
-  hx.fillStyle = '#4a4a4a';
-  hx.fillRect(0, 0, W, H);
-  hx.fillStyle = '#e0e0e0';
-  hx.fillRect(0, 0, W, 13);
-  hx.fillRect(0, H - 13, W, 13);
-  plait(hx, W, H / 2, 27, 4, RELIEF(14));
-  const height = heightOf(hx, W, H);
-  // colour follows the relief: worn bright on top, dark patina in the grooves
-  const p = paintPixels(W, H, (u, v, out) => {
-    const h = height[Math.min(H - 1, Math.floor(v * H)) * W + Math.min(W - 1, Math.floor(u * W))];
-    const wear = 0.75 + fbm(u, v, 8, 2, 4, 31) * 0.5;
-    const k = (0.16 + h * h * 0.95) * wear;
-    out[0] = Math.min(255, 214 * k);
-    out[1] = Math.min(255, 158 * k);
-    out[2] = Math.min(255, 84 * k);
-    out[3] = h;
-  });
-  return { map: colorTex(p.canvas, true), normalMap: dataTex(normalCanvas(height, W, H, 3), true) };
-}
-
-export interface BowlKit {
-  wood: THREE.MeshStandardMaterial;
-  bronze: THREE.MeshStandardMaterial;
-}
-export function bowlKit(): BowlKit {
-  const w = slab();
-  const rim = rimMaps();
-  rim.map.repeat.set(9, 1);
-  rim.normalMap.repeat.set(9, 1);
-  return {
-    wood: new THREE.MeshStandardMaterial({ ...w, roughness: 0.52, vertexColors: true, side: THREE.DoubleSide, envMapIntensity: 0.6 }),
-    bronze: new THREE.MeshStandardMaterial({ ...rim, metalness: 0.95, roughness: 0.38, envMapIntensity: 2.6 }),
-  };
-}
-
-/** Turned bowl with a bronze band let into its rim. Its inside matches the physics walls. */
-export function buildBowl(kit: BowlKit, seed = 0) {
-  const g = new THREE.Group();
-  const R = BOWL_INNER_R;
-  const ca = Math.cos(seed * 0.5);
-  const sa = Math.sin(seed * 0.5);
-  const v = (r: number, y: number) => new THREE.Vector2(r, y);
-  /** Lathe whose texture is projected from above (one slab of wood) and darkened by `shade(y, r)`. */
-  const turned = (pts: THREE.Vector2[], shade: (y: number, r: number) => number) => {
-    const geo = new THREE.LatheGeometry(new THREE.SplineCurve(pts).getPoints(20), 96);
-    const pos = geo.attributes.position as THREE.BufferAttribute;
-    const uv = geo.attributes.uv as THREE.BufferAttribute;
-    const col = new Float32Array(pos.count * 3);
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i);
-      const y = pos.getY(i);
-      const z = pos.getZ(i);
-      // stays inside one slab (its grain does not tile); each bowl is cut at another angle
-      uv.setXY(i, (x * ca - z * sa) * 0.26 + 0.5, (x * sa + z * ca) * 0.26 + y * 0.2 + 0.5);
-      col.fill(shade(y, Math.hypot(x, z)), i * 3, i * 3 + 3);
-    }
-    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    return geo;
-  };
-  // the floor and the wall are one curve; corners and the foot of the wall sit in shade
-  const inside = turned(
-    [v(0.001, FLOOR_Y), v(R * 0.45, FLOOR_Y), v(R * 0.84, FLOOR_Y + 0.002), v(R - 0.04, FLOOR_Y + 0.05), v(R + 0.045, 0.3), v(R + 0.1, 0.585)],
-    (y, r) => {
-      const wall = Math.min(1, Math.max(0, (y - FLOOR_Y) / 0.45));
-      const corner = Math.exp(-Math.pow((r - R) / 0.24, 2)) * (1 - wall);
-      return 0.92 - corner * 0.62 - (wall > 0 ? 0.12 * (1 - wall) : 0);
-    },
-  );
-  const outside = turned(
-    [v(R + 0.265, 0.575), v(R + 0.3, 0.46), v(R + 0.27, 0.27), v(R + 0.14, 0.09), v(R - 0.02, 0.03), v(R - 0.05, 0)],
-    (y) => 0.38 + 0.6 * Math.min(1, y / 0.45),
-  );
-  const lip = new THREE.LatheGeometry([v(R + 0.268, 0.572), v(R + 0.255, 0.612), v(R + 0.112, 0.612), v(R + 0.1, 0.58)], 96);
-  // the ornament belongs on the flat top only: stretch it there, plain edge on the sides
-  const uv = lip.attributes.uv as THREE.BufferAttribute;
-  const pos = lip.attributes.position as THREE.BufferAttribute;
-  for (let i = 0; i < uv.count; i++) {
-    const r = Math.hypot(pos.getX(i), pos.getZ(i));
-    uv.setY(i, Math.min(1, Math.max(0, (r - (R + 0.105)) / 0.157)));
-  }
-  for (const [geo, mat] of [
-    [inside, kit.wood],
-    [outside, kit.wood],
-    [lip, kit.bronze],
-  ] as const) {
-    const m = new THREE.Mesh(geo, mat);
-    m.castShadow = true;
-    m.receiveShadow = true;
-    g.add(m);
-  }
-  return g;
 }
 
 // ---------- gems ----------

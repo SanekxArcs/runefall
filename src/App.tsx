@@ -28,6 +28,7 @@ import { PadBar } from './ui/PadBar';
 import { QrCode, Scanner } from './ui/Qr';
 import { Settings } from './ui/Settings';
 import { About } from './ui/About';
+import { PurchaseReturn } from './ui/Shop';
 import { holdBack, isInstalled, leavePage, releaseBack, startBack, useBack } from './ui/back';
 import { LEARN_TOKENS, hasLearned, setLearned } from './ui/lesson';
 import { setUpdateIdle } from './update';
@@ -1091,6 +1092,7 @@ export default function App() {
         {/* notices wait while a round plays back, so they never give its outcome away */}
         <AchievementToasts hold={phase === 'resolve'} />
         <ImportFromLink />
+        <PurchaseReturn onLooks={() => setSettings(true)} />
         {settings && (
           <Settings
             onClose={() => setSettings(false)}

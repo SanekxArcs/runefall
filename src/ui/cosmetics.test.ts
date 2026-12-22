@@ -14,6 +14,7 @@ Object.assign(globalThis, {
 const { SAGA, STORAGE_KEY } = await import('../engine/campaign');
 const { ACHIEVEMENTS, ACH_KEY } = await import('./achievements');
 const { DICE_SKINS } = await import('../three/diceSkins');
+const { BOWL_LOOKS } = await import('../three/bowlLooks');
 const C = await import('./cosmetics');
 const P = await import('./prefs');
 
@@ -49,7 +50,7 @@ describe('cosmetics catalogue', () => {
 
 describe('unlocking', () => {
   it('starters are open, the rest locked on a fresh device', () => {
-    expect(C.COSMETICS.filter((c) => C.isUnlocked(c.id)).map((c) => c.id).sort()).toEqual(['bone', 'cloth', 'oak']);
+    expect(C.COSMETICS.filter((c) => C.isUnlocked(c.id)).map((c) => c.id).sort()).toEqual(['bone', 'bowl-ash', 'cloth', 'oak']);
     expect(C.isUnlocked('nope')).toBe(false);
   });
 
@@ -80,9 +81,35 @@ describe('unlocking', () => {
     win('eyolf');
     expect(C.checkCosmeticUnlocks()).toEqual([]);
     const got: string[] = [];
-    const off = C.onCosmeticUnlock((c) => got.push(c.name));
+    const off = C.onCosmeticUnlock((fresh) => got.push(...fresh.map((c) => c.name)));
     expect(C.checkCosmeticUnlocks().map((c) => c.id)).toEqual(['fur']);
     expect(got).toEqual(['Ведмеже хутро']);
+    off();
+  });
+});
+
+describe('bowls', () => {
+  it('are all free: a starter and one per achievement, none shared with another look', () => {
+    const bowls = C.COSMETICS.filter((c) => c.kind === 'bowl');
+    expect(bowls.map((c) => c.id).sort()).toEqual(Object.keys(BOWL_LOOKS).sort());
+    expect(bowls.filter((c) => !c.source).map((c) => c.id)).toEqual([C.STARTER_BOWL]);
+    const sources = C.COSMETICS.map((c) => c.source).filter(Boolean);
+    expect(new Set(sources).size).toBe(sources.length);
+    expect(C.PACK_OF.bowl).toBeNull();
+  });
+
+  it('opens by its achievement; a saved bowl falls back to the starter when it locks', () => {
+    P.setBowl('bowl-shield');
+    expect(P.getBowl()).toBe('bowl-ash');
+    mem.set(ACH_KEY, JSON.stringify({ 'shield-wall': '2026-01-01' }));
+    const heard: string[] = [];
+    const off = P.onBowl((b) => heard.push(b));
+    P.setBowl('bowl-shield');
+    expect(P.getBowl()).toBe('bowl-shield');
+    mem.delete(ACH_KEY);
+    P.revalidateLooks();
+    expect(P.getBowl()).toBe('bowl-ash');
+    expect(heard).toEqual(['bowl-shield', 'bowl-ash']);
     off();
   });
 });

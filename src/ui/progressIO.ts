@@ -5,6 +5,7 @@
 import { Key, t } from '../i18n';
 import { STATS_KEY } from './stats';
 import { ACH_KEY } from './achievements';
+import { PURCHASES_KEY, mergePurchases } from './purchases';
 
 export const IO_VERSION = 1;
 const MAGIC = 'RF' + IO_VERSION;
@@ -171,12 +172,19 @@ export async function unpackProgress(input: string): Promise<ProgressPayload> {
   return validatePayload(json);
 }
 
-/** Replaces every saved game key with the imported ones. Returns false if storage refused. */
+/**
+ * Replaces every saved game key with the imported ones; purchases of both are kept. Returns false
+ * if storage refused.
+ */
 export function applyProgress(p: ProgressPayload, store: Storage = localStorage): boolean {
   const old = collectKeys(store);
+  const data = { ...p.data };
+  const purchases = mergePurchases(old[PURCHASES_KEY], data[PURCHASES_KEY]);
+  if (purchases) data[PURCHASES_KEY] = purchases;
+  else delete data[PURCHASES_KEY];
   try {
     for (const k of Object.keys(old)) store.removeItem(k);
-    for (const [k, v] of Object.entries(p.data)) store.setItem(k, v);
+    for (const [k, v] of Object.entries(data)) store.setItem(k, v);
     return true;
   } catch {
     // e.g. storage full halfway through: put the old saves back

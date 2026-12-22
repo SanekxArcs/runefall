@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { hasUnlockHash } from './purchases';
 
 // The phone's Back button (and Back in any browser). The app is one page, so Back would close it.
 // A few spare history entries sit on top of the real one; each press uses one up and we decide
@@ -38,6 +39,12 @@ export function startBack(onBack: () => void) {
   root = onBack;
   depth = current();
   const onPop = () => {
+    // a purchase link opened over a running game adds an entry of its own: that is not Back.
+    // Count it as one more of ours (./purchases then clears the address)
+    if (hasUnlockHash()) {
+      history.replaceState({ ...history.state, [KEY]: ++depth }, '');
+      return;
+    }
     const d = current();
     const wentBack = d < depth;
     depth = d;

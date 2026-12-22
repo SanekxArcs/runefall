@@ -80,6 +80,33 @@ export function fbm(u: number, v: number, px: number, py: number, octaves = 4, s
 }
 
 /**
+ * Cell noise on 0..1 coordinates, tileable, `n` cells across: distance to the nearest cell centre
+ * (hammer dents) and to the border between two cells (cracks), both in cells.
+ */
+export function cells(n: number, seed: number) {
+  const r = rng(seed);
+  const at = Float32Array.from({ length: n * n * 2 }, () => 0.15 + r() * 0.7);
+  return (u: number, v: number): [centre: number, border: number] => {
+    const x = u * n;
+    const y = v * n;
+    const xi = Math.floor(x);
+    const yi = Math.floor(y);
+    let a = 9;
+    let b = 9;
+    for (let j = yi - 1; j <= yi + 1; j++)
+      for (let i = xi - 1; i <= xi + 1; i++) {
+        const k = ((((j % n) + n) % n) * n + (((i % n) + n) % n)) * 2;
+        const d = Math.hypot(i + at[k] - x, j + at[k + 1] - y);
+        if (d < a) {
+          b = a;
+          a = d;
+        } else if (d < b) b = d;
+      }
+    return [a, b - a];
+  };
+}
+
+/**
  * Paints colour and height per pixel. `at` gets 0..1 coordinates and writes r, g, b (0..255) and
  * height (0..1) into `out`.
  */

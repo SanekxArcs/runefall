@@ -3,13 +3,13 @@ import '../about.css';
 import { t } from '../i18n/react';
 import { BUILD, checkBuild, reinstall } from '../update';
 import { Modal } from './Modal';
+import { tipUrl } from './purchases';
 import { sfx } from './sound';
 
 const LINKS = {
   github: 'https://github.com/SanekxArcs',
   site: 'https://o-d.dev/',
   telegram: 'https://t.me/Sanekx_Arcs',
-  coffee: 'https://buymeacoffee.com/sanekxarcs',
 };
 
 const Out = ({ href, className = 'btn ghost', children }: { href: string; className?: string; children: string }) => (
@@ -74,11 +74,11 @@ export function About({ onClose, inGame }: { onClose: () => void; inGame: boolea
       </section>
 
       <section>
-        <h4>{t('about.support')}</h4>
-        <p>{t('about.supportText')}</p>
+        <h4>{t('about.tipTitle')}</h4>
+        <p>{t('about.tipText')}</p>
         <div className="about-links">
-          <Out href={LINKS.coffee} className="btn primary">
-            {t('about.coffee')}
+          <Out href={tipUrl()} className="btn primary">
+            {t('about.tip')}
           </Out>
         </div>
       </section>

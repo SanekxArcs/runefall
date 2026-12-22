@@ -7,6 +7,7 @@ import { Modal } from './Modal';
 import {
   SPEEDS,
   getBattleSpeed,
+  getBowl,
   getDice,
   getHaptics,
   getShowEmotes,
@@ -14,6 +15,7 @@ import {
   getShowTray,
   getTable,
   onBattleSpeed,
+  onBowl,
   onDice,
   onHaptics,
   onShowEmotes,
@@ -21,6 +23,7 @@ import {
   onShowTray,
   onTable,
   setBattleSpeed,
+  setBowl,
   setDice,
   setHaptics,
   setShowEmotes,
@@ -33,11 +36,13 @@ import { SpeechIcon } from './icons';
 import { getSound, onSound, setSound, sfx } from './sound';
 import { t } from '../i18n/react';
 import { InstallButton } from './Progress';
+import { PackOffer, PurchaseBox, usePurchases } from './Shop';
 
 /** A grid of looks of one kind: open ones pick on tap, locked ones show how to earn them. */
 function LookPicker({ kind, label, value, onPick }: { kind: CosmeticKind; label: string; value: string; onPick: (id: string) => void }) {
-  // unlocks only change between games, so reading them once per opening is enough
-  const items = useMemo(() => COSMETICS.filter((c) => c.kind === kind).map((c) => ({ c, open: isUnlocked(c.id) })), [kind]);
+  // unlocks change between games or with a purchase, so reading them once per opening is enough
+  const bought = usePurchases();
+  const items = useMemo(() => COSMETICS.filter((c) => c.kind === kind).map((c) => ({ c, open: isUnlocked(c.id) })), [kind, bought]);
   const [hint, setHint] = useState('');
   const pick = (c: Cosmetic, open: boolean) => {
     if (!open) {
@@ -67,7 +72,7 @@ function LookPicker({ kind, label, value, onPick }: { kind: CosmeticKind; label:
                 {open && <Icon name="axe" />}
               </i>
             ) : (
-              <i style={{ background: c.swatch }} />
+              <i className={kind === 'bowl' ? 'bowl-swatch' : undefined} style={{ background: c.swatch }} />
             )}
             {!open && <LockIcon className="look-lock" />}
             <span className="look-name">{c.name}</span>
@@ -109,7 +114,10 @@ export function Settings({
   useEffect(() => onTable(setT), []);
   const [dice, setD] = useState(getDice());
   useEffect(() => onDice(setD), []);
-  const counts = useMemo(() => ({ table: openCount('table'), dice: openCount('dice') }), []);
+  const [bowl, setB] = useState(getBowl());
+  useEffect(() => onBowl(setB), []);
+  const bought = usePurchases();
+  const counts = useMemo(() => ({ table: openCount('table'), dice: openCount('dice'), bowl: openCount('bowl') }), [bought]);
   const [speed, setSpeed] = useState(getBattleSpeed());
   useEffect(() => onBattleSpeed(setSpeed), []);
   const [showEmotes, setSE] = useState(getShowEmotes());
@@ -194,6 +202,7 @@ export function Settings({
           {t('set.table')} <span className="look-count">{counts.table}</span>
         </h4>
         <LookPicker kind="table" label={t('set.table')} value={table} onPick={(id) => setTable(id as typeof table)} />
+        <PackOffer kind="table" />
       </section>
 
       <section>
@@ -201,8 +210,18 @@ export function Settings({
           {t('set.dice')} <span className="look-count">{counts.dice}</span>
         </h4>
         <LookPicker kind="dice" label={t('set.dice')} value={dice} onPick={(id) => setDice(id as typeof dice)} />
+        <PackOffer kind="dice" />
+      </section>
+
+      <section>
+        <h4>
+          {t('set.bowl')} <span className="look-count">{counts.bowl}</span>
+        </h4>
+        <LookPicker kind="bowl" label={t('set.bowl')} value={bowl} onPick={(id) => setBowl(id as typeof bowl)} />
         <p className="muted small">{t('set.looksNote')}</p>
       </section>
+
+      <PurchaseBox />
 
       <section>
         <h4>{t('set.speed')}</h4>

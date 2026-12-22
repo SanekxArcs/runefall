@@ -1,10 +1,12 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { POWERS, type PowerId } from '../engine/data';
-import { getTable, onDice, onTable, getDice } from '../ui/prefs';
+import { getBowl, getDice, getTable, onBowl, onDice, onTable } from '../ui/prefs';
 import { sfx } from '../ui/sound';
 import { DIE, simulateRoll, type RollAnim } from './physics';
-import { Motes, bowlKit, buildBowl, contactShadowTexture, gemGeometries, gemMaterial, hallEnvironment, runeStoneGeometry, runeStoneMaterial, stoneSideMaterial, tableShade } from './props';
+import type { BowlId } from './bowlLooks';
+import { bowlKit, buildBowl } from './bowls';
+import { Motes, contactShadowTexture, gemGeometries, gemMaterial, hallEnvironment, runeStoneGeometry, runeStoneMaterial, stoneSideMaterial, tableShade } from './props';
 import { dieMats, isSmallScreen, resetDieMats } from './Scene3D';
 import { applySurface, disposeTree, glowTexture, tableSurface, tokenMaps } from './textures';
 import { rng } from './paint';
@@ -115,7 +117,13 @@ export class HeroScene {
       s.add(o);
       return o;
     };
-    put(buildBowl(bowlKit(), 1), 0, 0, 0);
+    let bowl = put(buildBowl(bowlKit(getBowl()), 1), 0, 0, 0);
+    const setBowl = (id: BowlId) => {
+      s.remove(bowl);
+      disposeTree(bowl);
+      bowl = put(buildBowl(bowlKit(id), 1), 0, 0, 0);
+      this.dirty = true;
+    };
     const shadow = new THREE.Mesh(
       new THREE.PlaneGeometry(3.7, 3.7),
       new THREE.MeshBasicMaterial({ map: contactShadowTexture(), transparent: true, opacity: 0.62, depthWrite: false, toneMapped: false }),
@@ -161,6 +169,7 @@ export class HeroScene {
 
     this.off = [
       onTable(surface),
+      onBowl(setBowl),
       onDice((d) => {
         this.dice.forEach((m, i) => (m.material = dieMats(i, d)));
         this.dirty = true;
