@@ -69,13 +69,15 @@ The game speaks Ukrainian. All UI text lives in `src/i18n/uk.ts`; runes and foes
 ## Looks and paid packs
 
 Tables, dice skins and dice bowls only change how the game looks. All of them can be earned (Saga foes and achievements,
-`src/ui/cosmetics.ts`); bowls are always free. Two one-time packs open all dice or all tables at once.
+`src/ui/cosmetics.ts`); one-time packs open all dice ($5), all
+tables ($5) or everything, bowls included ($10).
 
 ![The dice bowls](docs/screenshots/bowls/all.webp)
 
 - Payments and tips live on a separate site, [pay.o-d.dev](https://pay.o-d.dev). The game only links to it and checks the
   purchase code it gets back in `/#unlock=CODE` (`src/ui/purchases.ts`, windows in `src/ui/Shop.tsx`).
 - Purchases are kept in `rf-purchases`: a progress export carries them, and an import or a reset never removes them.
+- The offers are hidden until the payment site can sell the packs: `ON_SALE` in `src/ui/purchases.ts`.
 - To test against a local copy of the payment site: `VITE_PAY_URL=http://localhost:3210 npm run dev`.
 - Every bowl has the same inside, which matches the physics walls (`src/three/bowls.ts`), so a look never changes a throw.
 

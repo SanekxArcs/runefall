@@ -1,4 +1,4 @@
-// The two paid packs (all dice, all tables): one-time purchases on the shared payment page
+// The paid packs (all dice, all tables, or every look at once): one-time purchases on the shared payment page
 // (pay.o-d.dev). There are no accounts, so the code from the payment page is the proof of purchase.
 //
 // The way back: the buyer returns to `/#unlock=CODE`. The code is stored first, then taken out of
@@ -11,11 +11,20 @@ import { getLang } from '../i18n';
 /** The payment site; another address (a local copy) for development: VITE_PAY_URL. */
 export const PAY_URL = String(import.meta.env.VITE_PAY_URL || 'https://pay.o-d.dev').replace(/\/+$/, '');
 
-export type PackId = 'dice' | 'tables';
+/**
+ * False hides the offers: the live payment site cannot sell the packs yet. Turn it on once
+ * pay.o-d.dev has /api/purchase and all three items. Offers always show with a custom VITE_PAY_URL.
+ */
+const ON_SALE = false;
+export const packsOnSale = () => ON_SALE || !!import.meta.env.VITE_PAY_URL;
+
+/** `all` opens tables, dice and bowls. */
+export type PackId = 'dice' | 'tables' | 'all';
 /** What a pack is called on the payment site and its price there, in US dollars. */
 export const PACKS: Record<PackId, { item: string; price: number }> = {
   dice: { item: 'runefall-dice', price: 5 },
   tables: { item: 'runefall-tables', price: 5 },
+  all: { item: 'runefall-all', price: 10 },
 };
 const PACK_IDS = Object.keys(PACKS) as PackId[];
 const packOfItem = (item: unknown) => PACK_IDS.find((p) => PACKS[p].item === item);
@@ -104,7 +113,11 @@ function update(f: (p: Purchases) => void) {
 /** False when the browser refused to store the purchases: the player has to keep the code. */
 export const isStored = () => memory === null;
 
-export const ownsPack = (pack: PackId) => !!loadPurchases().owned[pack];
+/** True when the pack itself, or the one with everything, was bought. */
+export const ownsPack = (pack: PackId) => {
+  const { owned } = loadPurchases();
+  return !!(owned[pack] || owned.all);
+};
 /** The pack a code has already opened here. */
 export const packOfCode = (code: string) => PACK_IDS.find((p) => loadPurchases().owned[p] === code);
 

@@ -66,6 +66,15 @@ describe('packs', () => {
     expect(S.loadPurchases()).toEqual({ owned: { dice: DICE, tables: TABLES }, waiting: [] });
   });
 
+  it('the one with everything opens tables, dice and bowls', async () => {
+    paid('runefall-all');
+    expect(await S.redeem('cs_test_allALLall00000003')).toEqual({ status: 'paid', pack: 'all' });
+    expect([locked('dice'), locked('table'), locked('bowl')]).toEqual([0, 0, 0]);
+    expect(C.newlyUnlocked()).toEqual([]);
+    P.setBowl('bowl-rune');
+    expect(P.getBowl()).toBe('bowl-rune');
+  });
+
   it('asks the payment site once per code, then never again', async () => {
     paid('runefall-dice');
     await Promise.all([S.redeem(DICE), S.redeem(DICE)]);

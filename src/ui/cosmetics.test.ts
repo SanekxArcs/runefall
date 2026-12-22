@@ -95,7 +95,6 @@ describe('bowls', () => {
     expect(bowls.filter((c) => !c.source).map((c) => c.id)).toEqual([C.STARTER_BOWL]);
     const sources = C.COSMETICS.map((c) => c.source).filter(Boolean);
     expect(new Set(sources).size).toBe(sources.length);
-    expect(C.PACK_OF.bowl).toBeNull();
   });
 
   it('opens by its achievement; a saved bowl falls back to the starter when it locks', () => {

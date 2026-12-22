@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import '../shop.css';
 import { t } from '../i18n/react';
-import { COSMETICS, type CosmeticKind, PACK_OF, isUnlocked } from './cosmetics';
+import { COSMETICS, PACK_OF, isUnlocked } from './cosmetics';
 import { Modal } from './Modal';
 import { copyText } from './Progress';
 import {
@@ -18,6 +18,7 @@ import {
   onPurchases,
   packOfCode,
   packUrl,
+  packsOnSale,
   redeem,
 } from './purchases';
 import { sfx } from './sound';
@@ -25,7 +26,7 @@ import { sfx } from './sound';
 // The paid packs in the menus: a calm offer under a look picker, the owner's codes with "Restore
 // purchase", and the window that greets a buyer who comes back from the payment page.
 
-const PACK_NAME = { dice: 'shop.dice', tables: 'shop.tables' } as const;
+const PACK_NAME = { dice: 'shop.dice', tables: 'shop.tables', all: 'shop.all' } as const;
 
 /** Re-renders when a purchase changes; the value is good as a memo key. */
 export const usePurchases = () => useSyncExternalStore(onPurchases, () => JSON.stringify(loadPurchases()));
@@ -34,22 +35,51 @@ const outcomeText = (r: Outcome) => (r.status === 'paid' ? t('shop.s.paid', { na
 /** Asking again may help. */
 const canRetry = (r: Outcome) => r.status === 'pending' || r.status === 'error' || r.status === 'offline';
 
-/** The pack that opens every look of this kind; nothing once it is owned or nothing is locked. */
-export function PackOffer({ kind }: { kind: CosmeticKind }) {
+/**
+ * One pack with its price; nothing once it has nothing left to open. The pack with everything is
+ * not offered to an owner of a smaller one, who would pay twice for the same looks. The first
+ * press tells what the buyer has to know, the link to the payment page comes after that.
+ */
+export function PackOffer({ pack }: { pack: PackId }) {
   usePurchases();
-  const pack = PACK_OF[kind];
-  if (!pack || COSMETICS.every((c) => c.kind !== kind || isUnlocked(c.id))) return null;
+  const [asked, setAsked] = useState(false);
+  const { owned } = loadPurchases();
+  if (!packsOnSale() || (pack === 'all' && (owned.dice || owned.tables))) return null;
+  if (COSMETICS.every((c) => (pack !== 'all' && PACK_OF[c.kind] !== pack) || isUnlocked(c.id))) return null;
   const { price } = PACKS[pack];
   const name = t(PACK_NAME[pack]);
   return (
     <div className="pack-offer">
       <p>
         <b>{name}</b>
-        <span className="muted small">{t('shop.note')}</span>
+        <span className="muted small">{t(pack === 'all' ? 'shop.noteAll' : 'shop.note')}</span>
       </p>
-      <a className="btn small" href={packUrl(pack)} target="_blank" rel="noopener noreferrer" aria-label={t('shop.buyLabel', { name, price })}>
-        {t('shop.buy', { price })}
-      </a>
+      {!asked && (
+        <button className="btn small" aria-label={t('shop.buyLabel', { name, price })} onClick={() => setAsked(true)}>
+          {t('shop.buy', { price })}
+        </button>
+      )}
+      {asked && <BeforeBuying pack={pack} onCancel={() => setAsked(false)} />}
+    </div>
+  );
+}
+
+function BeforeBuying({ pack, onCancel }: { pack: PackId; onCancel: () => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  // the button just pressed is gone: keep the focus here, so the notice is read out
+  useEffect(() => box.current?.focus(), []);
+  return (
+    <div className="pack-ask" ref={box} tabIndex={-1} role="group" aria-label={t('shop.askTitle')}>
+      <b>{t('shop.askTitle')}</b>
+      <span>{t('shop.askText')}</span>
+      <div className="shop-btns">
+        <a className="btn small primary" href={packUrl(pack)} target="_blank" rel="noopener noreferrer">
+          {t('shop.pay', { price: PACKS[pack].price })}
+        </a>
+        <button className="btn small ghost" onClick={onCancel}>
+          {t('shop.cancel')}
+        </button>
+      </div>
     </div>
   );
 }
@@ -98,7 +128,8 @@ export function PurchaseBox() {
       setInput('');
     }
   };
-  const all = packs.length === Object.keys(PACKS).length;
+  const all = !!owned.all;
+  if (!packsOnSale() && !packs.length && !waiting.length) return null;
   return (
     <section className="shop-box">
       <h4>{t('shop.title')}</h4>

@@ -202,7 +202,7 @@ export function Settings({
           {t('set.table')} <span className="look-count">{counts.table}</span>
         </h4>
         <LookPicker kind="table" label={t('set.table')} value={table} onPick={(id) => setTable(id as typeof table)} />
-        <PackOffer kind="table" />
+        <PackOffer pack="tables" />
       </section>
 
       <section>
@@ -210,7 +210,7 @@ export function Settings({
           {t('set.dice')} <span className="look-count">{counts.dice}</span>
         </h4>
         <LookPicker kind="dice" label={t('set.dice')} value={dice} onPick={(id) => setDice(id as typeof dice)} />
-        <PackOffer kind="dice" />
+        <PackOffer pack="dice" />
       </section>
 
       <section>
@@ -218,6 +218,7 @@ export function Settings({
           {t('set.bowl')} <span className="look-count">{counts.bowl}</span>
         </h4>
         <LookPicker kind="bowl" label={t('set.bowl')} value={bowl} onPick={(id) => setBowl(id as typeof bowl)} />
+        <PackOffer pack="all" />
         <p className="muted small">{t('set.looksNote')}</p>
       </section>
 

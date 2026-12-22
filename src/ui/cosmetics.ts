@@ -19,12 +19,9 @@ import { foeName } from '../i18n/game';
 
 export type CosmeticKind = 'table' | 'dice' | 'bowl';
 
-/** The paid pack that opens every look of a kind; bowls are only earned. */
-export const PACK_OF: Record<CosmeticKind, PackId | null> = { table: 'tables', dice: 'dice', bowl: null };
-const bought = (kind: CosmeticKind) => {
-  const pack = PACK_OF[kind];
-  return !!pack && ownsPack(pack);
-};
+/** The smallest paid pack that opens every look of a kind; bowls come only with everything. */
+export const PACK_OF: Record<CosmeticKind, PackId> = { table: 'tables', dice: 'dice', bowl: 'all' };
+const bought = (kind: CosmeticKind) => ownsPack(PACK_OF[kind]);
 
 export interface Cosmetic {
   id: string;
