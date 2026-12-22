@@ -3,6 +3,48 @@
 Two-player Norse dice duel for the browser: bone dice, rune powers, 15 health stones.
 Play on one screen (hotseat) or online peer-to-peer (WebRTC via PeerJS).
 
+![Main menu: a live 3D table](docs/screenshots/after/desk-01-menu.webp)
+
+## Screenshots
+
+<p>
+  <img src="docs/screenshots/after/phone-01-menu.webp" width="24%" alt="Main menu">
+  <img src="docs/screenshots/after/phone-03-bot.webp" width="24%" alt="Game against the bot: setup">
+  <img src="docs/screenshots/after/phone-07-draft.webp" width="24%" alt="Picking three runes">
+  <img src="docs/screenshots/after/phone-10b-kept.webp" width="24%" alt="Keeping dice in the tray">
+</p>
+<p>
+  <img src="docs/screenshots/after/phone-12-picked.webp" width="24%" alt="Choosing a rune for the round">
+  <img src="docs/screenshots/after/phone-13-reveal.webp" width="24%" alt="Runes revealed">
+  <img src="docs/screenshots/after/phone-14-battle.webp" width="24%" alt="Battle">
+  <img src="docs/screenshots/after/phone-17-win.webp" width="24%" alt="Victory">
+</p>
+<p>
+  <img src="docs/screenshots/after/desk-10b-kept.webp" width="49%" alt="A throw on desktop">
+  <img src="docs/screenshots/after/desk-13-reveal.webp" width="49%" alt="Runes revealed on desktop">
+</p>
+
+<details>
+<summary>Before and after the visual and UI rework</summary>
+
+![Menus on a phone](docs/screenshots/compare-phone-menus.webp)
+![A match on a phone](docs/screenshots/compare-phone-match.webp)
+![Desktop](docs/screenshots/compare-desktop.webp)
+![Landscape phone](docs/screenshots/compare-landscape.webp)
+![The 3D table on a phone](docs/screenshots/3d-round/compare-phone.webp)
+![The 3D table on desktop](docs/screenshots/3d-round/compare-desktop.webp)
+
+</details>
+
+Every screen in three sizes (`phone`, `land`, `desk`) is in [`docs/screenshots/`](docs/screenshots/): `before/` and `after/`.
+
+## Controls
+
+- **Throw**: the button, a tap on your bowl, Space, or A on a gamepad.
+- **Keep dice**: tap them in the bowl or in the tray, or slide along the tray to take several. Keys: 1-6, arrows.
+- **Look around**: drag the table; tap a player's plate for a close-up, double-tap to reset.
+- **Sheets** (settings, rules, rune picker) on phones: pull down to close.
+
 ## Run
 
 ```bash
@@ -12,14 +54,11 @@ npm test           # rules engine tests
 npm run build      # static build in dist/
 ```
 
-## Languages
+## Language
 
-The game speaks Ukrainian and English. The first visit picks Ukrainian for uk/ru/be browsers and English
-otherwise; Settings → "Мова / Language" switches live (saved in `localStorage` as `rf-lang`). All UI text lives
-in `src/i18n`: `uk.ts` is the source of truth, `en.ts` must have the same keys (the compiler checks it, and
-`i18n.test.ts` checks placeholders and that every rune, achievement and Saga foe has text). The engine stays
-language-agnostic: runes and foes are looked up by id (`src/i18n/game.ts`). The PWA manifest description and
-`index.html` meta stay Ukrainian; `<html lang>` follows the chosen language at runtime.
+The game speaks Ukrainian. All UI text lives in `src/i18n/uk.ts`; runes and foes are looked up by id
+(`src/i18n/game.ts`), so the engine stays language-agnostic. `i18n.test.ts` checks the texts. The `Lang` type and
+`useLang()` are kept so another language can be added as one more dictionary with the same keys.
 
 ## Hosting
 
@@ -43,9 +82,11 @@ that still asks for an old chunk gets a 404 (the SPA rewrite skips `/assets/`) a
 - `src/net` – host/guest link (PeerJS, MQTT relay fallback); the host is authoritative and sends state to the guest
 - `src/three` – the 3D table (three.js): dice physics (cannon-es), bowls, emerald gems, gold token stacks, rune tablets, battle animations
   - `paint.ts` paints materials at runtime (noise, normal maps, the plait ornament), `props.ts` builds what lies on the
-    table (bowls, rune stones, gems, the woven band, reflections), `HeroScene.ts` is the live table behind the menu
-- `src/ui` – HUD and screens over the 3D table, cards, procedural sounds
-- `src/i18n` – Ukrainian and English dictionaries, `t()` / plural helpers, `useLang()`
+    table (bowls, rune stones, gems, the woven band, reflections), `HeroScene.ts` is the live table behind the menu;
+    each menu step moves its camera
+- `src/ui` – HUD and screens over the 3D table, cards, sounds; `transitions.tsx` holds the motion helpers (sheets, exits,
+  FLIP), `DiceTray.tsx` the dice in the action panel. `src/feel.css` and `src/hall.css` load last and win
+- `src/i18n` – the Ukrainian dictionary, `t()` / plural helpers, `useLang()`
 
 Dice are thrown with real physics: the rolling player's browser simulates the throw, the face that ends on top is the
 result, and dice that land cocked or stacked get flipped again. The recorded throw is sent with the action, so both
