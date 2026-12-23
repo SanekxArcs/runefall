@@ -55,6 +55,8 @@ export type NetMsg =
   | { k: 'action'; action: Action }
   /** A quick reaction (index into the reaction list). Not part of the game state. */
   | { k: 'emote'; e: number }
+  /** The sender's table, dice and bowl, for their side of the table. Older versions ignore it. */
+  | { k: 'looks'; looks: { table: string; dice: string; bowl: string } }
   /** The sender left a running game on purpose (a forfeit), not a lost connection. */
   | { k: 'resign' }
   | { k: 'bye' };
@@ -85,6 +87,10 @@ export function isNetMsg(x: unknown): x is NetMsg {
       return true;
     case 'emote':
       return Number.isInteger(m.e) && (m.e as number) >= 0 && (m.e as number) < EMOTE_COUNT;
+    case 'looks': {
+      const l = m.looks as Record<string, unknown> | null;
+      return !!l && typeof l === 'object' && [l.table, l.dice, l.bowl].every((x) => typeof x === 'string');
+    }
     case 'action': {
       const a = m.action as Record<string, unknown> | null;
       return !!a && typeof a === 'object' && typeof a.type === 'string';

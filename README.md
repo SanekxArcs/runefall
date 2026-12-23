@@ -120,5 +120,6 @@ that still asks for an old chunk gets a 404 (the SPA rewrite skips `/assets/`) a
 
 Dice are thrown with real physics: the rolling player's browser simulates the throw, the face that ends on top is the
 result, and dice that land cocked or stacked get flipped again. The recorded throw is sent with the action, so both
-players see the same roll. In hotseat the table turns to whoever is acting; online each player keeps their own side.
+players see the same roll. In hotseat the table turns to whoever is acting; online each player keeps their own side,
+and each side wears the table, dice and bowl its owner picked (sent once on joining and again on a change).
 The camera zooms in on the bowl while someone rolls and on the kept dice while runes are chosen.

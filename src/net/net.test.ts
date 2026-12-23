@@ -21,6 +21,12 @@ describe('isNetMsg', () => {
     expect(isNetMsg({ k: 'emote' })).toBe(false);
   });
 
+  it('accepts looks only as three ids', () => {
+    expect(isNetMsg({ k: 'looks', looks: { table: 'oak', dice: 'bone', bowl: 'bowl-ash' } })).toBe(true);
+    for (const looks of [undefined, null, 'oak', {}, { table: 'oak', dice: 'bone' }, { table: 'oak', dice: 1, bowl: 'bowl-ash' }])
+      expect(isNetMsg({ k: 'looks', looks })).toBe(false);
+  });
+
   it('rejects junk', () => {
     for (const x of [null, undefined, 0, 'emote', [], {}, { k: 'nope' }, { k: 'hello' }, { k: 'action', action: null }, { k: 'state', state: {} }])
       expect(isNetMsg(x)).toBe(false);

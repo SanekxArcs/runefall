@@ -133,3 +133,15 @@ describe('look prefs', () => {
     expect(P.getTable()).toBe('oak');
   });
 });
+
+describe("the online opponent's looks", () => {
+  it('shows what they own even if it is locked here', () => {
+    const theirs = { table: 'aurora', dice: 'polar', bowl: 'bowl-serpent' };
+    expect(C.isUnlocked('aurora')).toBe(false);
+    expect(P.readLooks(theirs)).toEqual(theirs);
+  });
+
+  it('turns unknown ids into the starter looks', () => {
+    expect(P.readLooks({ table: 'constructor', dice: '__proto__', bowl: '' })).toEqual({ table: C.STARTER_TABLE, dice: C.STARTER_DICE, bowl: C.STARTER_BOWL });
+  });
+});

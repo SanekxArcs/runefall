@@ -52,10 +52,9 @@ import {
   tapCloseup,
   toggleCloseup,
 } from './cameraCtl';
-import { getBowl, getDice, getTable, onBowl, onDice, onTable } from '../ui/prefs';
-import type { BowlId } from './bowlLooks';
+import { type Looks, getLooks, onLooks } from '../ui/prefs';
 import { auroraTime, setAurora } from './aurora';
-import { bowlKit, buildBowl } from './bowls';
+import { type BowlKit, bowlKit, buildBowl } from './bowls';
 
 // ---------- Layout ----------
 // Positions are given for seat 0 (the near side, +z); seat 1 is mirrored through the centre.
@@ -132,6 +131,12 @@ export interface SceneHandlers {
   isDieClickable: (seat: Seat, i: number) => boolean;
   /** A tap on the viewer's own bowl; true when it meant something (a throw), so no close-up. */
   onBowlTap?: () => boolean;
+}
+
+/** What the online opponent's side of the table looks like. */
+export interface FoeLooks {
+  seat: Seat;
+  looks: Looks;
 }
 
 export interface SyncInfo {
@@ -412,7 +417,10 @@ export class Scene3D {
   constructor(
     private host: HTMLElement,
     private handlers: SceneHandlers,
+    foe: FoeLooks | null = null,
   ) {
+    this.foe = foe;
+    this.looks = [this.looksOf(0), this.looksOf(1)];
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     const small = isSmallScreen();
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, small ? 1.5 : 2));
@@ -480,9 +488,7 @@ export class Scene3D {
     this.disposed = true;
     cancelAnimationFrame(this.raf);
     this.raf = 0;
-    this.unTable?.();
-    this.unDice?.();
-    this.unBowl?.();
+    this.unLooks?.();
     this.resizeObs.disconnect();
     document.removeEventListener('visibilitychange', this.onVisibility);
     this.renderer.domElement.removeEventListener('pointerdown', this.onPointer);
@@ -528,59 +534,78 @@ export class Scene3D {
 
   // ---------- building ----------
 
-  private table!: THREE.Mesh;
-  private unTable?: () => void;
-  private buildTable() {
-    this.table = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.MeshStandardMaterial());
-    this.table.rotation.x = -Math.PI / 2;
-    this.table.receiveShadow = true;
-    this.scene.add(this.table);
-    this.setSurface(getTable());
-    this.unTable = onTable((t) => this.setSurface(t));
-    this.unDice = onDice((d) => this.setSkin(d));
-    this.unBowl = onBowl((b) => this.setBowl(b));
-    this.scene.add(tableShade());
-    this.scene.add(wovenBand(30, 0.5));
+  // Each seat has its own half of the table, dice and bowl. All of it wears this device's looks,
+  // except the side of an online opponent whose looks are known.
+  private looks!: [Looks, Looks];
+  private foe: FoeLooks | null = null;
+  private unLooks?: () => void;
+  private looksOf(seat: Seat): Looks {
+    return this.foe?.seat === seat ? this.foe.looks : getLooks();
   }
-  private setSurface(kind: TableKind) {
-    applySurface(this.table.material as THREE.MeshStandardMaterial, tableSurface(kind));
+  /** Null: no online opponent, or one who did not say. */
+  setFoeLooks(foe: FoeLooks | null) {
+    this.foe = foe;
+    this.dress();
+  }
+  /** Swaps live whatever differs from the looks in effect. */
+  private dress() {
+    for (const s of [0, 1] as Seat[]) {
+      const was = this.looks[s];
+      const now = this.looksOf(s);
+      this.looks[s] = now;
+      if (now.table !== was.table) this.setSurface(s);
+      if (now.dice !== was.dice) this.dice[s].forEach((d, i) => (d.mesh.material = dieMats(i, now.dice)));
+      if (now.bowl !== was.bowl) this.swapBowl(s);
+    }
     this.dirty = true;
   }
 
-  // dice skin: every die swaps its face materials live
-  private skin: DiceSkinId = getDice();
-  private unDice?: () => void;
-  private setSkin(skin: DiceSkinId) {
-    if (skin === this.skin) return;
-    this.skin = skin;
-    for (const row of this.dice) row.forEach((d, i) => (d.mesh.material = dieMats(i, skin)));
-    this.dirty = true;
+  private tables: THREE.Mesh[] = [];
+  private buildTable() {
+    for (const s of [0, 1] as Seat[]) {
+      const geo = new THREE.PlaneGeometry(40, 20);
+      // half of one big sheet: with the same look on both sides the pattern runs on under the band
+      const uv = geo.attributes.uv as THREE.BufferAttribute;
+      for (let i = 0; i < uv.count; i++) uv.setY(i, (uv.getY(i) + s) / 2);
+      const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial());
+      m.rotation.x = -Math.PI / 2;
+      m.position.z = s === 0 ? 10 : -10;
+      m.receiveShadow = true;
+      this.scene.add(m);
+      this.tables[s] = m;
+      this.setSurface(s);
+    }
+    this.unLooks = onLooks(() => this.dress());
+    this.scene.add(tableShade());
+    this.scene.add(wovenBand(30, 0.5));
+  }
+  private setSurface(seat: Seat) {
+    applySurface(this.tables[seat].material as THREE.MeshStandardMaterial, tableSurface(this.looks[seat].table));
   }
 
   // a soft contact shadow under each bowl; placed per seat, follows the layout
   private bowlShadows: THREE.Mesh[] = [];
-  private bowlId: BowlId = getBowl();
-  private kit = bowlKit(this.bowlId);
-  private unBowl?: () => void;
-  /** Swaps both bowls live; the old ones free their shapes and textures. */
-  private setBowl(id: BowlId) {
-    if (id === this.bowlId) return;
-    this.bowlId = id;
-    this.kit = bowlKit(id);
-    for (const s of [0, 1] as Seat[]) {
-      const old = this.bowls[s];
-      const g = buildBowl(this.kit, s);
-      g.position.copy(old.position);
-      g.quaternion.copy(old.quaternion);
-      this.scene.remove(old);
-      disposeTree(old);
-      this.scene.add(g);
-      this.bowls[s] = g;
-    }
-    this.dirty = true;
+  /** The painted materials of each seat's bowl; two bowls of one kind share them. */
+  private kits: BowlKit[] = [];
+  private kitFor(seat: Seat) {
+    const id = this.looks[seat].bowl;
+    return (this.kits[seat] = this.kits.find((k) => k?.id === id) ?? bowlKit(id));
+  }
+  /** Replaces a bowl live; the old one frees its shapes, and its materials unless the other bowl uses them. */
+  private swapBowl(seat: Seat) {
+    const old = this.bowls[seat];
+    const kit = this.kits[seat];
+    const g = buildBowl(this.kitFor(seat), seat);
+    g.position.copy(old.position);
+    g.quaternion.copy(old.quaternion);
+    this.scene.remove(old);
+    if (this.kits.includes(kit)) old.children.forEach((m) => (m as THREE.Mesh).geometry.dispose());
+    else disposeTree(old);
+    this.scene.add(g);
+    this.bowls[seat] = g;
   }
   private buildBowl(seat: Seat) {
-    const g = buildBowl(this.kit, seat);
+    const g = buildBowl(this.kitFor(seat), seat);
     this.scene.add(g);
     this.bowls[seat] = g;
     const shadow = new THREE.Mesh(
@@ -595,7 +620,7 @@ export class Scene3D {
 
   private buildDice(seat: Seat) {
     for (let i = 0; i < 6; i++) {
-      const mesh = new THREE.Mesh(this.geo.die, dieMats(i, this.skin));
+      const mesh = new THREE.Mesh(this.geo.die, dieMats(i, this.looks[seat].dice));
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       mesh.userData = { kind: 'die', seat, i };

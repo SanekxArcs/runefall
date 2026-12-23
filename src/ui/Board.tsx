@@ -11,7 +11,7 @@ import { FavorCard } from './parts';
 import { useBack } from './back';
 import { Coach } from './Coach';
 import { boardStep } from './lesson';
-import { getBattleSpeed, getShowTally, getShowTray, nextSpeed, onBattleSpeed, onShowTally, onShowTray, setBattleSpeed } from './prefs';
+import { type Looks, getBattleSpeed, getShowTally, getShowTray, nextSpeed, onBattleSpeed, onShowTally, onShowTray, setBattleSpeed } from './prefs';
 import { duckMusic, sfx } from './sound';
 import { haptic } from './haptics';
 import { DiceTray } from './DiceTray';
@@ -31,6 +31,8 @@ interface Props {
   netNote?: string;
   /** Seat played by the computer, if any. */
   bot?: { seat: Seat; profile: BotProfile };
+  /** The online opponent's table, dice and bowl; without them both sides wear this device's looks. */
+  foeLooks?: Looks | null;
   /** Online quick reactions: send one, and the opponent's latest (a new `id` shows it again). */
   emotes?: { send: (e: number) => void; incoming: { e: number; id: number } | null };
   /** The training match: hints on, until the first round is over or the learner turns them off. */
@@ -376,7 +378,7 @@ function PickerSheet({ boxRef, onHide, children }: { boxRef: RefObject<HTMLDivEl
   );
 }
 
-export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, emotes, coach }: Props) {
+export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, foeLooks = null, emotes, coach }: Props) {
   const names: [string, string] = [state.players[0].name, state.players[1].name];
   const maxHp = maxHpOf(state);
   const hostEl = useRef<HTMLDivElement>(null);
@@ -762,7 +764,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
         latest.current.doRoll();
         return true;
       },
-    });
+    }, foeLooks && { seat: other(bottom), looks: foeLooks });
     sc.skipRoll(state.rollAnim?.id);
     sc.setView(view, false);
     sc.setSpeed(speed);
@@ -788,6 +790,9 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, em
   useEffect(() => {
     scene.current?.setView(view);
   }, [view]);
+  useEffect(() => {
+    scene.current?.setFoeLooks(foeLooks && { seat: other(bottom), looks: foeLooks });
+  }, [foeLooks, bottom]);
 
   // Player camera: drag to look around on your own turn (rolling or picking a rune), tap
   // close-ups whenever the battle isn't playing. Any change of turn, phase or round eases back.

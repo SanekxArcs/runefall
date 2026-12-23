@@ -6,7 +6,8 @@ import { onUnlock } from './achievements';
 import { COSMETICS, STARTER_BOWL, STARTER_DICE, STARTER_TABLE, isUnlocked } from './cosmetics';
 import { onPurchases } from './purchases';
 
-// Per-device look settings. Each player picks their own: nothing here is synced online.
+// Per-device look settings. Each player picks their own. Online the two devices tell each other
+// their table, dice and bowl (Looks), so each side of the table looks the way its owner set it up.
 // Tables, dice skins and bowls are cosmetics (see ./cosmetics): a saved choice that is locked (e.g. after
 // a progress reset) reads as the starter look, and locked looks cannot be chosen.
 
@@ -78,6 +79,29 @@ const bowlPref = lookPref<BowlId>('runefall-bowl', BOWLS, STARTER_BOWL);
 export const getBowl = bowlPref.get;
 export const setBowl = bowlPref.set;
 export const onBowl = bowlPref.on;
+
+/** Everything one side of the table is dressed in. */
+export interface Looks {
+  table: TableKind;
+  dice: DiceSkinId;
+  bowl: BowlId;
+}
+export const getLooks = (): Looks => ({ table: getTable(), dice: getDice(), bowl: getBowl() });
+/** Hears of any change of this device's looks. */
+export function onLooks(f: (l: Looks) => void) {
+  const tell = () => f(getLooks());
+  const off = [onTable(tell), onDice(tell), onBowl(tell)];
+  return () => off.forEach((x) => x());
+}
+/**
+ * Looks that came from the online opponent. They may own what is locked here, so only the ids are
+ * checked: one this version does not know (an older or newer game) becomes the starter look.
+ */
+export const readLooks = (raw: { table: string; dice: string; bowl: string }): Looks => ({
+  table: TABLES.find((x) => x.id === raw.table)?.id ?? STARTER_TABLE,
+  dice: DICE_LOOKS.find((x) => x.id === raw.dice)?.id ?? STARTER_DICE,
+  bowl: BOWLS.find((x) => x === raw.bowl) ?? STARTER_BOWL,
+});
 
 /**
  * Call after progress was reset or replaced (or on startup): a saved look that is now

@@ -41,7 +41,7 @@ import { Morph, nav } from './ui/transitions';
 import { isAppReloading } from './reload';
 import { AchievementToasts, ImportFromLink, InstallButton, Progress } from './ui/Progress';
 import { checkCosmeticUnlocks } from './ui/cosmetics';
-import { getShowEmotes, getVariant, revalidateLooks, setVariant as saveVariant } from './ui/prefs';
+import { type Looks, getLooks, getShowEmotes, getVariant, onLooks, readLooks, revalidateLooks, setVariant as saveVariant } from './ui/prefs';
 import { EMOTE_GAP, rateGate } from './ui/emotes';
 import { t } from './i18n/react';
 import { foeName, foeText } from './i18n/game';
@@ -377,6 +377,12 @@ export default function App() {
     sfx.leave();
     setNet(t('net.oppResigned'));
   };
+  // ---------- online looks ----------
+  // the opponent's table, dice and bowl; null until they arrive (or for good, from an older version)
+  const [foeLooks, setFoeLooks] = useState<Looks | null>(null);
+  const sendLooks = () => link.current?.send({ k: 'looks', looks: getLooks() });
+  // changed in the settings mid-game: the other side sees it too
+  useEffect(() => onLooks(sendLooks), []);
   const sendEmote = useCallback((e: number) => link.current?.send({ k: 'emote', e }), []);
 
   const commit = useCallback((n: GameState) => {
@@ -421,6 +427,7 @@ export default function App() {
     setError('');
     setCode('');
     setEmoteIn(null);
+    setFoeLooks(null);
     setMode('menu');
     setCoaching(null);
     // the state marks our Back entries (ui/back.ts): keep it
@@ -532,11 +539,13 @@ export default function App() {
           }
           commit(n);
         }
+        sendLooks();
         setNet('');
       },
       onMsg: (m: NetMsg) => {
         if (!live()) return;
         if (m.k === 'emote') return onEmote(m);
+        if (m.k === 'looks') return setFoeLooks(readLooks(m.looks));
         if (m.k === 'resign') return onResign();
         if (m.k !== 'action') return;
         const g = gameRef.current;
@@ -574,12 +583,14 @@ export default function App() {
       onOpen: () => {
         if (!live()) return;
         sfx.join();
+        sendLooks();
         setNet('');
       },
       onStatus: (s) => live() && setNet(s),
       onMsg: (m) => {
         if (!live()) return;
         if (m.k === 'emote') return onEmote(m);
+        if (m.k === 'looks') return setFoeLooks(readLooks(m.looks));
         if (m.k === 'resign') return onResign();
         if (m.k !== 'state') return;
         const cur = gameRef.current;
@@ -1063,6 +1074,7 @@ export default function App() {
         dispatch={dispatch}
         local={local}
         netNote={net || error}
+        foeLooks={mode === 'host' || mode === 'guest' ? foeLooks : null}
         emotes={mode === 'host' || mode === 'guest' ? { send: sendEmote, incoming: emoteIn } : undefined}
         coach={coaching === 'on' ? { onDone: () => endCoaching('done'), onSkip: () => endCoaching(null) } : undefined}
         bot={mode === 'learn' ? { seat: BOT_SEAT, profile: BOT_PROFILES.easy } : mode === 'bot' ? { seat: BOT_SEAT, profile: BOT_PROFILES[botLevel] } : mode === 'campaign' && foe ? { seat: BOT_SEAT, profile: foe.profile } : undefined}
