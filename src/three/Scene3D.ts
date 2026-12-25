@@ -1899,9 +1899,10 @@ export class Scene3D {
     const m = this.tablets.get(`${seat}:${id}`);
     const def = POWERS[id];
     if (!m) return;
-    const home: THREE.Vector3 = m.userData.home.clone();
+    // read live: a resize during the cast moves the stone's place
+    const home = (): THREE.Vector3 => m.userData.home;
     const front = (m.material as THREE.Material[])[0] as THREE.MeshStandardMaterial;
-    const up = home.clone().lerp(new THREE.Vector3(0, 0, 0), 0.25);
+    const up = home().clone().lerp(new THREE.Vector3(0, 0, 0), 0.25);
     up.y = 1.4;
     m.userData.casting = true;
     const camQ = new THREE.Quaternion();
@@ -1909,7 +1910,7 @@ export class Scene3D {
       1600,
       (_k, raw) => {
         const a = raw < 0.35 ? ease.outCubic(raw / 0.35) : raw > 0.8 ? 1 - ease.inOutCubic((raw - 0.8) / 0.2) : 1;
-        m.position.lerpVectors(home, up, a);
+        m.position.lerpVectors(home(), up, a);
         // face the camera while raised
         camQ.copy(this.camera.quaternion);
         m.quaternion.slerpQuaternions(m.userData.homeQ, camQ, a);
@@ -1918,7 +1919,7 @@ export class Scene3D {
       {
         ease: ease.linear,
         done: () => {
-          m.position.copy(home);
+          m.position.copy(home());
           m.quaternion.copy(m.userData.homeQ);
           m.userData.casting = false;
           if (this.state && this.lastInfo) this.sync(this.state, this.lastInfo);
