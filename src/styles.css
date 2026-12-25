@@ -1304,7 +1304,10 @@ button.card-lvl:hover {
   .coin-legend {
     top: 60px;
     font-size: 13px;
-    gap: 12px;
+    /* one side per line: two long names do not fit a phone in a row */
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
   }
   .coin-screen3d .coin-result {
     font-size: 24px;
@@ -2125,16 +2128,6 @@ body.pad-mode .card:has(.card-main:focus) {
     max-width: 220px;
   }
 }
-/* picker level buttons: finger-sized everywhere */
-.picker-cards .card-lvl {
-  min-height: 44px;
-}
-.picker-cards .card-text,
-.picker-cards .card-lvl,
-.picker-cards .card-prio {
-  font-size: 12px;
-}
-.picker-cards .card-prio small {
 /* the health slider of a sacrifice rune sits with the buttons, so it is never scrolled out of sight */
 .picker-actions {
   flex-wrap: wrap;
@@ -2189,6 +2182,16 @@ body.pad-mode .card:has(.card-main:focus) {
     font-size: 13px;
   }
 }
+/* picker level buttons: finger-sized everywhere */
+.picker-cards .card-lvl {
+  min-height: 44px;
+}
+.picker-cards .card-text,
+.picker-cards .card-lvl,
+.picker-cards .card-prio {
+  font-size: 12px;
+}
+.picker-cards .card-prio small {
   font-size: 12px;
   letter-spacing: 0.04em;
 }
