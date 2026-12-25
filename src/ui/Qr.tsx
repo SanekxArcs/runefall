@@ -87,6 +87,8 @@ export function Scanner({ onCode, onClose }: { onCode: (code: string) => void; o
             ctx.drawImage(v, 0, 0, w, h);
             text = jsQR(ctx.getImageData(0, 0, w, h).data, w, h, { inversionAttempts: 'dontInvert' })?.data ?? null;
           }
+          // closed while the detector was still looking at the last frame
+          if (stopped) return;
           const code = text ? codeFromScan(text) : null;
           if (code) {
             stopped = true;
