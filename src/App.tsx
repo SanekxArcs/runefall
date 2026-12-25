@@ -2,13 +2,8 @@ import { ReactNode, Suspense, lazy, useCallback, useEffect, useId, useLayoutEffe
 import { BOT_LEVELS, BOT_PROFILES, BotLevel, botDraft } from './engine/bot';
 import {
   CampaignOutcome,
-  DAILY_FIGHTS,
   Foe,
-  SAGA,
-  currentDaily,
   currentTrial,
-  dailyStreak,
-  dailyWins,
   foeGameOptions,
   loadDaily,
   loadProgress,
@@ -17,7 +12,6 @@ import {
 } from './engine/campaign';
 import { Campaign, foeKicker, foeRewardLine } from './ui/Campaign';
 import { FoeIntro } from './ui/FoeIntro';
-import { rewardFor } from './ui/cosmetics';
 import { Action, GameState, Seat, VARIANTS, VARIANT_HP, Variant, apply, newGame, redactFor, variantOptions } from './engine/engine';
 import { CODE_LEN, Link, NetMsg, host, join, normalizeCode } from './net/net';
 import { Coin, Draft, GameOver, Rules } from './ui/Screens';
@@ -30,6 +24,7 @@ import { Settings } from './ui/Settings';
 import { About } from './ui/About';
 import { PurchaseReturn } from './ui/Shop';
 import { holdBack, isInstalled, leavePage, releaseBack, startBack, useBack } from './ui/back';
+import { campaignEnd } from './ui/campaignEnd';
 import { leaveCost, picksSide } from './ui/leave';
 import { LEARN_TOKENS, hasLearned, setLearned } from './ui/lesson';
 import { setUpdateIdle } from './update';
@@ -45,7 +40,7 @@ import { checkCosmeticUnlocks } from './ui/cosmetics';
 import { type Looks, getLooks, getShowEmotes, getVariant, onLooks, readLooks, revalidateLooks, setVariant as saveVariant } from './ui/prefs';
 import { EMOTE_GAP, rateGate } from './ui/emotes';
 import { t } from './i18n/react';
-import { foeName, foeText } from './i18n/game';
+import { foeName } from './i18n/game';
 
 // the 3D board pulls in three.js and the physics engine: load it only when a game starts
 const Board = lazy(() => import('./ui/Board').then((m) => ({ default: m.Board })));
@@ -943,104 +938,34 @@ export default function App() {
   } else if (game.phase === 'over') {
     const rematch = () => dispatch({ type: 'rematch', by: seat });
     if (mode === 'campaign' && foe) {
-      const r = sagaResult;
-      const won = r ? r.won : game.winner === 0;
-      if (foe.kind === 'saga') {
-        // after a win: straight on to the next foe's intro, if the ladder goes on
-        const after = r?.after ?? loadProgress();
-        const next = won && SAGA[foe.index + 1] && after.unlocked > foe.index ? SAGA[foe.index + 1] : null;
-        const prize = rewardFor(foe.id);
-        const firstWin = !!r && r.won && !(r.before.wins[foe.id] ?? 0);
-        const note = !won ? undefined : prize && firstWin ? t('over.reward', { name: prize.name }) : t('over.trophy', { name: foeText(foe).reward });
-        body = next ? (
-          <GameOver
-            state={game}
-            bottom={seat}
-            local={false}
-            onRematch={() => showIntro(next)}
-            rematchLabel={t('over.next', { name: foeName(next) })}
-            rematchMain
-            onMenu={leave}
-            onSaga={backToSaga}
-            sagaLabel={t('over.toSaga')}
-            note={note}
-          />
-        ) : (
-          <GameOver
-            state={game}
-            bottom={seat}
-            local={false}
-            onRematch={rematch}
-            onMenu={leave}
-            onSaga={backToSaga}
-            sagaLabel={won ? t('over.onSaga') : t('over.toSaga')}
-            note={note}
-          />
-        );
-      } else if (foe.kind === 'daily') {
-        // daily: each slot is fought once; go on to the next one or back to the Saga
-        const d = r?.daily;
-        const counted = !!d && d.after !== d.before;
-        const today = loadDaily();
-        const next = currentDaily(today);
-        let note: string;
-        if (!counted) note = t('over.dailyNotCounted');
-        else {
-          const streak = dailyStreak(d.after, d.after.date);
-          const newDay = d.after.streak !== d.before.streak || d.after.lastWin !== d.before.lastWin;
-          note = t('over.dailyToday', {
-            wins: dailyWins(d.after),
-            fought: d.after.results.length,
-            extra: newDay ? t('over.dailyDayCounted') : '',
-            streak,
-          });
-        }
-        body = (
-          <GameOver
-            state={game}
-            bottom={seat}
-            local={false}
-            onRematch={next ? () => showIntro(next) : backToSaga}
-            rematchLabel={next ? t('over.dailyNext', { i: next.index + 1, n: DAILY_FIGHTS }) : t('over.toSaga')}
-            rematchMain
-            onMenu={leave}
-            onSaga={next ? backToSaga : undefined}
-            sagaLabel={t('over.toSaga')}
-            note={note}
-          />
-        );
-      } else {
-        // trials: no rematch of the same foe. A win moves on to the next generated foe, a loss
-        // starts a new run. The note says what was actually recorded.
-        const after = r?.after ?? loadProgress();
-        const counted = !!r && foe.index === r.before.streak;
-        let note: string | undefined;
-        if (counted && won)
-          note = t('over.trialStreak', {
-            n: after.streak,
-            rec: after.streak > r.before.bestStreak ? t('over.trialNewRecord') : '',
-          });
-        else if (counted && r.before.streak > 0)
-          note = t('over.trialBroken', {
-            n: r.before.streak,
-            best: after.bestStreak,
-          });
-        else if (counted) note = t('over.trialRecord', { best: after.bestStreak });
-        body = (
-          <GameOver
-            state={game}
-            bottom={seat}
-            local={false}
-            onRematch={() => showIntro(currentTrial(loadProgress()))}
-            rematchLabel={won ? t('over.trialNext') : t('over.trialNew')}
-            rematchMain
-            onMenu={leave}
-            onSaga={backToSaga}
-            sagaLabel={t('over.toSaga')}
-            note={note}
-          />
-        );
-      }
+      const end = campaignEnd({
+        foe,
+        won: sagaResult ? sagaResult.won : game.winner === 0,
+        outcome: sagaResult,
+        progress: sagaResult?.after ?? loadProgress(),
+        daily: loadDaily(),
+      });
+      const { main } = end;
+      const onMain = () => {
+        if (main.to === 'foe') showIntro(main.foe);
+        else if (main.to === 'trial') showIntro(currentTrial(loadProgress()));
+        else if (main.to === 'saga') backToSaga();
+        else rematch();
+      };
+      body = (
+        <GameOver
+          state={game}
+          bottom={seat}
+          local={false}
+          onRematch={onMain}
+          rematchLabel={end.mainLabel}
+          rematchMain={main.to !== 'rematch'}
+          onMenu={leave}
+          onSaga={end.sagaLabel === null ? undefined : backToSaga}
+          sagaLabel={end.sagaLabel ?? undefined}
+          note={end.note}
+        />
+      );
     } else body = <GameOver state={game} bottom={seat} local={local} onRematch={rematch} onMenu={leave} />;
   } else {
     body = (
