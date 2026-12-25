@@ -1,4 +1,5 @@
 import { POWERS, PowerId, isPreCombat } from '../engine/data';
+import { tokensShort } from '../engine/engine';
 import { TokenGlyph } from './icons';
 import { t } from '../i18n';
 import { powerLevel, powerName, powerText } from '../i18n/game';
@@ -26,8 +27,8 @@ interface CardProps {
  */
 export function FavorCard(p: CardProps) {
   const def = POWERS[p.id];
-  // tokens still missing for the cheapest level (picker only: `affordable` is the projected purse)
-  const short = p.affordable !== undefined ? Math.max(0, def.costs[0] - p.affordable) : 0;
+  // tokens still missing for the cheapest level (picker only: `affordable` is the tokens held)
+  const short = p.affordable !== undefined ? tokensShort(p.affordable, p.id, 0) : 0;
   const body = (
     <>
       <div className="card-head">
@@ -76,7 +77,7 @@ export function FavorCard(p: CardProps) {
       <div className="card-levels">
         {def.costs.map((c, i) => {
           const lvl = i as 0 | 1 | 2;
-          const too = p.affordable !== undefined && c > p.affordable;
+          const too = p.affordable !== undefined && tokensShort(p.affordable, p.id, lvl) > 0;
           const Tag = p.onPickLevel ? 'button' : 'div';
           return (
             <Tag

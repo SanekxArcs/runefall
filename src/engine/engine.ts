@@ -231,6 +231,15 @@ export function face(dieIndex: number, d: Die) {
   return d.face < 0 ? null : DICE[dieIndex][d.face];
 }
 
+/** Indexes of the dice still free to roll. */
+export const freeDice = (dice: Die[]): number[] => dice.map((d, i) => (d.kept ? -1 : i)).filter((i) => i >= 0);
+
+/** Tokens missing to buy this rune level (0 = affordable). Only the tokens held count, not this round's gold. */
+export const tokensShort = (tokens: number, power: PowerId, level: Pick['level']): number => Math.max(0, POWERS[power].costs[level] - tokens);
+
+/** The most health a sacrifice rune may take: at least 1 has to stay. */
+export const maxSacrifice = (hp: number): number => Math.max(0, hp - 1);
+
 const clone = (s: GameState): GameState => structuredClone(s);
 
 export type Rng = () => number;
@@ -302,7 +311,7 @@ function applyUnsafe(prev: GameState, action: Action, rng: Rng): GameState {
     }
     case 'roll': {
       if (s.phase !== 'roll' || s.turn !== a.by || me.hasRolled) return prev;
-      const free = me.dice.map((d, i) => (d.kept ? -1 : i)).filter((i) => i >= 0);
+      const free = freeDice(me.dice);
       const r = a.result;
       const valid =
         !!r &&
@@ -368,11 +377,11 @@ function applyUnsafe(prev: GameState, action: Action, rng: Rng): GameState {
         if (!Number.isInteger(pk.level) || ![0, 1, 2].includes(pk.level)) return prev;
         // a rune is bought with the tokens held when the round started; gold faces rolled this
         // round only count when the rune is paid in battle (and steals can still make it fail)
-        if (POWERS[pk.power].costs[pk.level] > me.tokens) return prev;
+        if (tokensShort(me.tokens, pk.power, pk.level) > 0) return prev;
         if (pk.x !== undefined && !isFiniteNum(pk.x)) return prev;
         if (POWERS[pk.power].sacrifice) {
           const x = Math.floor(pk.x ?? 0);
-          if (x < 0 || x > me.hp - 1) return prev;
+          if (x < 0 || x > maxSacrifice(me.hp)) return prev;
           a = { ...a, pick: { power: pk.power, level: pk.level, x } };
         } else a = { ...a, pick: { power: pk.power, level: pk.level } };
       }

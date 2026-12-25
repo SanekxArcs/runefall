@@ -2,7 +2,7 @@
 // The bot never looks at the other player's secret rune pick.
 // Every bot is described by a BotProfile; the three menu levels are just presets.
 import { DICE, Face, FaceKind, POWERS, POWERS_PER_PLAYER, POWER_IDS, PowerId, ROLLS_PER_ROUND } from './data';
-import { GameState, Pick, Rng, Seat, face, other, resolveRound } from './engine';
+import { GameState, Pick, Rng, Seat, face, freeDice, other, resolveRound, tokensShort } from './engine';
 import { forecast } from './forecast';
 
 export type BotLevel = 'easy' | 'normal' | 'hard';
@@ -211,7 +211,7 @@ function diceValue(s: GameState, seat: Seat, mine: Counts, opp: Counts): number 
 export function botKeep(s: GameState, seat: Seat, who: BotLevel | BotProfile, rng: Rng = Math.random): number[] {
   const prof = toProfile(who);
   const me = s.players[seat];
-  const free = me.dice.map((d, i) => (d.kept ? -1 : i)).filter((i) => i >= 0);
+  const free = freeDice(me.dice);
   if (me.rolls >= ROLLS_PER_ROUND) return free;
 
   let keep: number[];
@@ -295,7 +295,7 @@ function runePlans(s: GameState, seat: Seat): (Pick | null)[] {
     // runes are bought with the tokens held at the start of the round
     const budget = p.tokens;
     for (const level of [2, 1, 0] as const) {
-      if (def.costs[level] > budget) continue;
+      if (tokensShort(budget, power, level) > 0) continue;
       if (def.sacrifice && p.hp - 2 < 9) continue;
       out.push(def.sacrifice ? { power, level, x: 2 } : { power, level });
       break;
@@ -342,7 +342,7 @@ function options(s: GameState, seat: Seat): (Pick | null)[] {
   for (const power of p.powers) {
     const def = POWERS[power];
     for (const level of [0, 1, 2] as const) {
-      if (def.costs[level] > budget) continue;
+      if (tokensShort(budget, power, level) > 0) continue;
       if (def.sacrifice) {
         // never bleed so much that the next blow could finish the bot
         for (const x of SACRIFICES) if (x <= 2 && p.hp - x >= 9) out.push({ power, level, x });

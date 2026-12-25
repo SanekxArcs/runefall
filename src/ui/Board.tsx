@@ -1,7 +1,7 @@
 import { ReactNode, RefObject, useEffect, useMemo, useRef, useState } from 'react';
 import { FaceKind, POWERS, PowerId, ROLLS_PER_ROUND } from '../engine/data';
 import { BotProfile, botKeep, botPick } from '../engine/bot';
-import { Action, Die, GameState, Pick, ResolveEvent, Seat, face, maxHpOf, other } from '../engine/engine';
+import { Action, Die, GameState, Pick, ResolveEvent, Seat, face, freeDice, maxHpOf, maxSacrifice, other, tokensShort } from '../engine/engine';
 import { forecast } from '../engine/forecast';
 import { Focus, Insets, Mark, Scene3D, SyncInfo, sceneEndMs, sceneLandMs } from '../three/Scene3D';
 import { simulateRoll } from '../three/physics';
@@ -660,7 +660,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, fo
   const doRoll = () => {
     if (rollBusy) return;
     if (human === null || state.turn === human) haptic.roll();
-    const free = turnP.dice.map((d, i) => (d.kept ? -1 : i)).filter((i) => i >= 0);
+    const free = freeDice(turnP.dice);
     const out = simulateRoll(state.turn, free);
     dispatch({ type: 'roll', by: state.turn, result: { faces: out.faces, poses: out.poses }, anim: out.anim });
   };
@@ -902,11 +902,11 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, fo
   const [cursor, setCursor] = useState<number | null>(null);
   useEffect(() => setCursor(null), [state.turn, turnP.rolls, state.phase]);
   const canPick = state.phase === 'roll' && myTurn && turnP.hasRolled && !lastRoll && !rollBusy;
-  const freeDice = canPick ? turnP.dice.map((d, i) => (d.kept ? -1 : i)).filter((i) => i >= 0) : [];
+  const loose = canPick ? freeDice(turnP.dice) : [];
   /** Free dice from left to right as they lie on screen. */
   const byScreen = () =>
-    [...freeDice].sort((a, b) => (scene.current?.dieScreen(state.turn, a).x ?? a) - (scene.current?.dieScreen(state.turn, b).x ?? b));
-  const cur = (!pad && !kbCursor) || !canPick ? null : cursor !== null && freeDice.includes(cursor) ? cursor : (byScreen()[0] ?? null);
+    [...loose].sort((a, b) => (scene.current?.dieScreen(state.turn, a).x ?? a) - (scene.current?.dieScreen(state.turn, b).x ?? b));
+  const cur = (!pad && !kbCursor) || !canPick ? null : cursor !== null && loose.includes(cursor) ? cursor : (byScreen()[0] ?? null);
   const moveCursor = (dir: -1 | 1) => {
     const ord = byScreen();
     if (!ord.length) return;
@@ -1004,7 +1004,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, fo
         setSel({ ...sel, level });
       } else if ((b === 'lb' || b === 'rb') && sel && selDef?.sacrifice) {
         const was = sel.x ?? 0;
-        const x = Math.max(0, Math.min(maxSacrifice, was + (b === 'rb' ? 1 : -1)));
+        const x = Math.max(0, Math.min(sacrificeMax, was + (b === 'rb' ? 1 : -1)));
         if (x !== was) sfx.select();
         setSel({ ...sel, x });
       } else if ((b === 'a' || b === 'y') && sel) {
@@ -1382,14 +1382,13 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, fo
   const reveal = resolving && step < 0 && !noRunes;
   const pickerP = pickerSeat !== null ? state.players[pickerSeat] : null;
   // runes are bought with the tokens held at the start of the round
-  const projected = pickerP ? pickerP.tokens : 0;
+  const purse = pickerP ? pickerP.tokens : 0;
   const selDef = sel ? POWERS[sel.power] : null;
-  /** The most health a sacrifice rune may take: at least 1 has to stay. */
-  const maxSacrifice = pickerP ? Math.max(0, Math.min(maxHp, pickerP.hp - 1)) : 0;
+  const sacrificeMax = pickerP ? maxSacrifice(pickerP.hp) : 0;
   /** Tokens still missing for the chosen level: the engine would refuse it, so the button says so. */
-  const lacking = sel && selDef ? Math.max(0, selDef.costs[sel.level] - projected) : 0;
+  const lacking = sel ? tokensShort(purse, sel.power, sel.level) : 0;
   /** No rune of the picker's is affordable: skipping is the only real choice. */
-  const broke = !!pickerP && pickerP.powers.every((id) => POWERS[id].costs[0] > projected);
+  const broke = !!pickerP && pickerP.powers.every((id) => tokensShort(purse, id, 0) > 0);
   const vcPick = viewCard ? state.players[viewCard.seat].pick : null;
   const vcLevel = viewCard && revealed && vcPick?.power === viewCard.id ? vcPick.level : viewCard && sel?.power === viewCard.id && viewCard.seat === pickerSeat ? sel.level : null;
   const pickerShown = pickerSeat !== null && !!pickerP && pickerOpen;
@@ -1498,7 +1497,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, fo
             {tx('picker.projected', {
               n: (
                 <b>
-                  {projected}
+                  {purse}
                   <TokenGlyph />
                 </b>
               ),
@@ -1513,7 +1512,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, fo
                 compact
                 selected={sel?.power === id}
                 level={sel?.power === id ? sel.level : null}
-                affordable={projected}
+                affordable={purse}
                 onClick={() => {
                   if (sel?.power !== id) {
                     sfx.card();
@@ -1533,7 +1532,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, fo
               <input
                 type="range"
                 min={0}
-                max={maxSacrifice}
+                max={sacrificeMax}
                 value={sel.x ?? 0}
                 onChange={(e) => setSel({ ...sel, x: Number(e.target.value) })}
               />

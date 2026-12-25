@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { apply, maxHpOf, newGame, redactFor, surgeHits, variantOf, variantOptions, Action, GameState, Seat } from './engine';
+import { apply, freeDice, maxHpOf, maxSacrifice, newGame, redactFor, surgeHits, tokensShort, variantOf, variantOptions, Action, GameState, Seat } from './engine';
 import { DICE, FaceKind, MAX_HP, POWERS, PowerId, SURGE_FROM_ROUND } from './data';
 
 const seq = (vals: number[]) => {
@@ -116,6 +116,60 @@ function setFaces(s: GameState, seat: Seat, kinds: FaceKind[]) {
 
 const pick = (s: GameState, by: Seat, power: PowerId | null, level: 0 | 1 | 2 = 0) =>
   apply(s, { type: 'pick', by, pick: power ? { power, level } : null });
+
+describe('free dice', () => {
+  it('are the ones not kept yet, by index', () => {
+    const { dice } = newGame(['A', 'B']).players[0];
+    expect(freeDice(dice)).toEqual([0, 1, 2, 3, 4, 5]);
+    dice[1].kept = true;
+    dice[4].kept = true;
+    // picked but not locked in yet: still free
+    dice[2].selected = true;
+    expect(freeDice(dice)).toEqual([0, 2, 3, 5]);
+  });
+});
+
+describe('buying a rune', () => {
+  /** Seat 0 in the rune phase with these runes, tokens and health. */
+  const buyer = (powers: PowerId[], tokens: number, hp = 9) => {
+    const s = toFavor(seq([0.7]));
+    Object.assign(s.players[0], { powers, tokens, hp });
+    return s;
+  };
+
+  it('costs exactly the tokens held at most', () => {
+    for (const level of [0, 1, 2] as const) {
+      const cost = POWERS.thunder.costs[level];
+      const exact = buyer(['thunder', 'apple', 'fury'], cost);
+      expect(pick(exact, 0, 'thunder', level).players[0].pick).toEqual({ power: 'thunder', level });
+      const short = buyer(['thunder', 'apple', 'fury'], cost - 1);
+      expect(pick(short, 0, 'thunder', level)).toBe(short);
+    }
+  });
+
+  it.each(['offering', 'bloodpledge'] as PowerId[])('%s takes a whole amount of health and leaves at least 1', (power) => {
+    const s = buyer([power, 'apple', 'fury'], 0, 9);
+    const sacrifice = (x?: number) => apply(s, { type: 'pick', by: 0, pick: { power, level: 0, x } });
+    expect(sacrifice(8).players[0].pick?.x).toBe(8);
+    expect(sacrifice(9)).toBe(s);
+    expect(sacrifice(-1)).toBe(s);
+    expect(sacrifice().players[0].pick?.x).toBe(0);
+    expect(sacrifice(2.7).players[0].pick?.x).toBe(2);
+  });
+
+  it('tells how many tokens a rune level still needs', () => {
+    const cost = POWERS.thunder.costs[1];
+    expect(tokensShort(cost - 3, 'thunder', 1)).toBe(3);
+    expect(tokensShort(cost, 'thunder', 1)).toBe(0);
+    expect(tokensShort(cost + 5, 'thunder', 1)).toBe(0);
+  });
+
+  it('a sacrifice can take all health but 1', () => {
+    expect(maxSacrifice(9)).toBe(8);
+    expect(maxSacrifice(1)).toBe(0);
+    expect(maxSacrifice(0)).toBe(0);
+  });
+});
 
 describe('vengeance', () => {
   it('the vengeance heal comes before the rune it answers, so snapshots never dip below the real HP', () => {
