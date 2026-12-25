@@ -214,7 +214,8 @@ button.plate-sub.link {
   right: calc(16px + env(safe-area-inset-right));
   top: calc(72px + env(safe-area-inset-top));
   transform: none;
-  width: min(330px, 24vw);
+  /* never so narrow that the main button's text or the dice no longer fit (tablets) */
+  width: clamp(318px, 24vw, 330px);
   max-height: calc(100% - 90px);
   overflow-y: auto;
   display: flex;
