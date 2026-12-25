@@ -53,7 +53,7 @@ export function PackOffer({ pack }: { pack: PackId }) {
   const { price } = PACKS[pack];
   const name = t(PACK_NAME[pack]);
   return (
-    <div className={`pack-offer ${pack}`}>
+    <div className={pack === 'support' ? 'pack-offer support' : 'pack-offer'}>
       {pack === 'support' && <img src="/support-set.webp" width={880} height={440} alt={t('shop.supportAlt')} loading="lazy" />}
       <p>
         <b>{name}</b>
