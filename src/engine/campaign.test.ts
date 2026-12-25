@@ -225,6 +225,18 @@ describe('daily challenge', () => {
     expect(shiftDateKey('2027-01-01', -1)).toBe('2026-12-31');
   });
 
+  it('foes made from a big seed do not repeat', () => {
+    const look = (f: ReturnType<typeof dailyFoe>) => JSON.stringify([f.gen, f.runes]);
+    const days = Array.from({ length: 365 }, (_, i) => shiftDateKey('2026-01-01', i));
+    for (const d of days) expect(new Set(dailyFoes(d).map(look)).size).toBe(DAILY_FIGHTS);
+    for (const seed of [874776006, 999999999, 1e9]) {
+      expect(new Set(Array.from({ length: 13 }, (_, s) => look(trialFoe(seed, s)))).size).toBe(13);
+    }
+    // the slots of a day are not tied to each other: all themes follow each other
+    const pairs = days.map((d) => dailyFoes(d).map((f) => f.gen?.theme));
+    expect(pairs.filter(([a, b]) => a === b).length).toBeLessThan(365 / 3);
+  });
+
   it('the same date gives the same three foes everywhere, other dates differ', () => {
     const key = '2026-12-09';
     expect(dateSeed(key)).toBe(dateSeed(key));

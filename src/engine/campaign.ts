@@ -139,9 +139,19 @@ interface GenSpec {
   edges: Edge[];
 }
 
+/**
+ * Mixes a seed and a salt into one 32-bit rng seed. Integer maths only: a plain product of a big
+ * seed loses its low digits, and with them the salt, so neighbouring foes came out the same.
+ */
+function mixSeed(seed: number, salt: number) {
+  let h = Math.imul(seed, 0x9e3779b1) ^ Math.imul(salt + 1, 0x85ebca6b);
+  h = Math.imul(h ^ (h >>> 16), 0xc2b2ae35);
+  return (h ^ (h >>> 13)) >>> 0;
+}
+
 /** One generated foe: theme, runes, name and lines picked by an rng made from `seed` and `salt`. */
 function generate(seed: number, salt: number, spec: GenSpec) {
-  const rng = seeded(seed * 2654435761 + salt * 97 + 17);
+  const rng = seeded(mixSeed(seed, salt));
   const theme = pickIndex(THEME_POOLS.length, rng);
   const pool = [...THEME_POOLS[theme]];
   const runes: PowerId[] = [];
