@@ -909,6 +909,12 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, fo
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  // a pad cannot scroll the picker: the level it picks comes into view by itself
+  useEffect(() => {
+    if (pad && sel) pickerEl.current?.querySelector('.card-lvl.on')?.scrollIntoView({ block: 'nearest' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pad, sel?.power, sel?.level]);
+
   // ---------- Gamepad ----------
   const padRef = useRef<(b: PadBtn) => boolean>(() => false);
   padRef.current = (b) => {
@@ -1472,19 +1478,19 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, fo
               />
             ))}
           </div>
-          {selDef?.sacrifice && sel && (
-            <label className="sacrifice">
-              {tx('picker.sacrifice', { n: <b>{sel.x ?? 0}</b> })}
-              <input
-                type="range"
-                min={0}
-                max={sacrificeMax}
-                value={sel.x ?? 0}
-                onChange={(e) => setSel({ ...sel, x: Number(e.target.value) })}
-              />
-            </label>
-          )}
           <div className="picker-actions">
+            {selDef?.sacrifice && sel && (
+              <label className="sacrifice">
+                {tx('picker.sacrifice', { n: <b>{sel.x ?? 0}</b> })}
+                <input
+                  type="range"
+                  min={0}
+                  max={sacrificeMax}
+                  value={sel.x ?? 0}
+                  onChange={(e) => setSel({ ...sel, x: Number(e.target.value) })}
+                />
+              </label>
+            )}
             <button
               className={`btn ${broke ? 'primary' : 'ghost'}`}
               onClick={() => {

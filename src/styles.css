@@ -2128,6 +2128,60 @@ body.pad-mode .card:has(.card-main:focus) {
   font-size: 12px;
 }
 .picker-cards .card-prio small {
+/* the health slider of a sacrifice rune sits with the buttons, so it is never scrolled out of sight */
+.picker-actions {
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.picker-actions .sacrifice {
+  flex: 1 0 100%;
+  width: auto;
+  flex-flow: row wrap;
+  justify-content: center;
+  align-items: center;
+  column-gap: 6px;
+}
+.picker-actions .sacrifice input {
+  flex: 1 0 100%;
+  min-width: 0;
+}
+/* the input is taller than its track: the ring stays inside, off the label */
+.picker-actions .sacrifice input:focus-visible {
+  outline-offset: -8px;
+  box-shadow: none;
+}
+@media (max-width: 720px), (max-height: 500px) {
+  /* a focused or pad-picked level never stops behind the sticky buttons */
+  .board3d .picker {
+    scroll-padding: 30px 0 170px;
+  }
+  .board3d.has-pad .picker {
+    scroll-padding-bottom: 230px;
+  }
+  .picker-actions:has(.sacrifice) {
+    background: linear-gradient(#1c110800, #1c1108 12px);
+  }
+}
+@media (max-height: 500px) {
+  .board3d .picker,
+  .board3d.has-pad .picker {
+    scroll-padding-bottom: 80px;
+  }
+}
+@media (min-width: 721px) and (max-height: 500px) {
+  .picker-actions:has(.sacrifice) {
+    flex-wrap: nowrap;
+    align-items: center;
+  }
+  .picker-actions:has(.sacrifice) .btn {
+    flex: 0 0 auto;
+  }
+  .picker-actions .sacrifice {
+    flex: 1 1 200px;
+    row-gap: 0;
+    font-size: 13px;
+  }
+}
   font-size: 12px;
   letter-spacing: 0.04em;
 }
