@@ -139,6 +139,26 @@ describe('vengeance', () => {
     for (const e of s.events) expect(e.hp[1]).toBeGreaterThan(0);
   });
 
+  it('shows the heal on its own before the rune does its damage', () => {
+    let s = toFavor(seq([0.7]));
+    s.first = 1;
+    s.players[0].powers = ['thunder', 'might', 'fury'];
+    s.players[1].powers = ['vengeance', 'apple', 'fury'];
+    s.players[0].tokens = 20;
+    s.players[1].tokens = 20;
+    s.players[1].hp = 8;
+    s = pick(s, 1, 'vengeance');
+    s = pick(s, 0, 'thunder', 2);
+    const i = s.events.findIndex((e) => e.t === 'effect' && e.power === 'vengeance');
+    const heal = s.events[i] as { amount: number; hp: [number, number] };
+    const rune = s.events[i + 1] as { t: string; amount: number; hp: [number, number] };
+    expect(rune.t).toBe('power');
+    expect(heal.amount).toBeGreaterThan(0);
+    expect(rune.amount).toBeGreaterThan(0);
+    expect(heal.hp[1]).toBe(s.events[i - 1].hp[1] + heal.amount);
+    expect(rune.hp[1]).toBe(heal.hp[1] - rune.amount);
+  });
+
   it('heals its level in health for every full pair of tokens the opponent spends', () => {
     const healFor = (level: 0 | 1 | 2, power: PowerId, theirLevel: 0 | 1 | 2) => {
       let s = toFavor(seq([0.7]));

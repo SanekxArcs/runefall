@@ -555,7 +555,7 @@ export function resolveRound(s: GameState) {
   /** Levels a thief takes off each seat's rune, applied when that rune is paid. */
   const cuts: [number, number] = [0, 0];
 
-  const pay = (p: Seat): { v: number; cost: number; pick: Pick; from?: number; healed: number } | null => {
+  const pay = (p: Seat): { v: number; cost: number; pick: Pick; from?: number } | null => {
     const pick = picks[p];
     if (!pick) return null;
     const def = POWERS[pick.power];
@@ -574,59 +574,53 @@ export function resolveRound(s: GameState) {
     const cost = def.costs[level];
     s.players[p].tokens -= cost;
     const o = other(p);
-    // the opponent's vengeance heals v per full pair of tokens spent; its event follows the rune's own
+    // the opponent's vengeance heals v per full pair of tokens spent. Its event goes out here, before
+    // the rune acts: its snapshot shows the heal alone, and the rune's own never shows a fake 0 HP
     const healed = mods[o].vengeance ? heal(o, Math.floor(cost / 2) * mods[o].vengeance) : 0;
+    if (healed) push({ t: 'effect', p: o, power: 'vengeance', kind: 'heal', amount: healed });
     const paid: Pick = { ...pick, level: level as Pick['level'] };
-    return { v: def.values[level], cost, pick: paid, healed, ...(cuts[p] ? { from: pick.level } : {}) };
+    return { v: def.values[level], cost, pick: paid, ...(cuts[p] ? { from: pick.level } : {}) };
   };
 
   const applyPower = (p: Seat) => {
     const paid = pay(p);
     if (!paid) return;
-    const { v, cost, pick, from, healed } = paid;
+    const { v, cost, pick, from } = paid;
     const o = other(p);
     const m = mods[p];
-    /**
-     * The opponent's vengeance heals at payment, so its event comes first; the rune's own snapshot
-     * then already includes the heal and never shows a fake 0 HP.
-     */
-    const pushRune = (e: DistOmit<ResolveEvent>) => {
-      if (healed) push({ t: 'effect', p: o, power: 'vengeance', kind: 'heal', amount: healed });
-      push(e);
-    };
     const base = { t: 'power' as const, p, power: pick.power, level: pick.level, ok: true, cost, ...(from !== undefined ? { from } : {}) };
     switch (pick.power) {
       case 'thief': {
         // the cut lands when the opponent pays for their rune (now, or after combat)
         if (!picks[o]) {
-          pushRune({ ...base, amount: 0, text: 'nothing to steal' });
+          push({ ...base, amount: 0, text: 'nothing to steal' });
           break;
         }
         cuts[o] += v;
-        pushRune({ ...base, amount: v, text: `cut ${v}` });
+        push({ ...base, amount: v, text: `cut ${v}` });
         break;
       }
       case 'vengeance':
         m.vengeance = v;
-        pushRune({ ...base, text: 'vengeance' });
+        push({ ...base, text: 'vengeance' });
         break;
       case 'trick': {
         const pool = KINDS.flatMap((k) => diceOfKind(s, o, k));
         const targets = pool.slice(0, v);
         s.shattered[o].push(...targets);
-        pushRune({ ...base, targets, amount: targets.length, text: 'ban' });
+        push({ ...base, targets, amount: targets.length, text: 'ban' });
         break;
       }
       case 'doom': {
         const n = burn(o, v * diceOfKind(s, p, 'arrow').length);
-        pushRune({ ...base, amount: n, text: 'burn' });
+        push({ ...base, amount: n, text: 'burn' });
         break;
       }
       case 'bloodpledge': {
         const x = Math.min(pick.x ?? 0, s.players[p].hp - 1);
         s.players[p].hp -= Math.max(0, x);
         const n = burn(o, v * Math.max(0, x));
-        pushRune({ ...base, amount: n, sacrificed: x, text: 'pledge' });
+        push({ ...base, amount: n, sacrificed: x, text: 'pledge' });
         break;
       }
       case 'plenty': {
@@ -640,56 +634,56 @@ export function resolveRound(s: GameState) {
           }
         }
         m.extra[best] += v;
-        pushRune({ ...base, amount: v, face: best, text: 'plenty' });
+        push({ ...base, amount: v, face: best, text: 'plenty' });
         break;
       }
       case 'skald': {
         const n = v * diceOfKind(s, p, 'hand').length;
         s.players[p].tokens += n;
-        pushRune({ ...base, amount: n, text: 'skald' });
+        push({ ...base, amount: n, text: 'skald' });
         break;
       }
       case 'watch':
         m.watch = v;
-        pushRune({ ...base, text: 'watch' });
+        push({ ...base, text: 'watch' });
         break;
       case 'wisdom':
         m.wisdom = v;
-        pushRune({ ...base, text: 'wisdom' });
+        push({ ...base, text: 'wisdom' });
         break;
       case 'might':
         mods[o].helmRemoved += v;
-        pushRune({ ...base, amount: v, text: 'might' });
+        push({ ...base, amount: v, text: 'might' });
         break;
       case 'fury':
         m.axeMult = v;
-        pushRune({ ...base, text: 'fury' });
+        push({ ...base, text: 'fury' });
         break;
       case 'grip':
         m.grip = v;
-        pushRune({ ...base, text: 'grip' });
+        push({ ...base, text: 'grip' });
         break;
       case 'hunt':
         m.arrowPerDie = v;
-        pushRune({ ...base, text: 'hunt' });
+        push({ ...base, text: 'hunt' });
         break;
       case 'unbroken':
         m.blockPerDie = v;
-        pushRune({ ...base, text: 'unbroken' });
+        push({ ...base, text: 'unbroken' });
         break;
       case 'aim':
         m.pierce = v;
-        pushRune({ ...base, amount: v, text: 'aim' });
+        push({ ...base, amount: v, text: 'aim' });
         break;
       case 'thunder': {
         const d = damage(o, v);
-        pushRune({ ...base, amount: d, text: 'thunder' });
+        push({ ...base, amount: d, text: 'thunder' });
         stopIfOver();
         break;
       }
       case 'apple': {
         const h = heal(p, v);
-        pushRune({ ...base, amount: h, text: 'apple' });
+        push({ ...base, amount: h, text: 'apple' });
         break;
       }
       case 'offering': {
@@ -697,7 +691,7 @@ export function resolveRound(s: GameState) {
         s.players[p].hp -= Math.max(0, x);
         const n = v * Math.max(0, x);
         s.players[p].tokens += n;
-        pushRune({ ...base, amount: n, sacrificed: x, text: 'offering' });
+        push({ ...base, amount: n, sacrificed: x, text: 'offering' });
         break;
       }
     }
