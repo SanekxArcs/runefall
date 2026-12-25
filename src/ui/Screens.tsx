@@ -7,7 +7,7 @@ import { Coach } from './Coach';
 import { FIRST_HAND, ROLE, draftStep } from './lesson';
 import { usePadHandler, usePadHints } from './gamepad';
 import { FaceGlyph, TokenGlyph } from './icons';
-import { Modal } from './Modal';
+import { Modal, isModalOpen } from './Modal';
 import { FavorCard } from './parts';
 import { ShareResultButton } from './ShareCardButton';
 import { sfx } from './sound';
@@ -90,7 +90,7 @@ export function Draft({
         ],
   );
   usePadHandler((b) => {
-    if (b !== 'y') return false;
+    if (b !== 'y' || isModalOpen()) return false;
     document.querySelector<HTMLButtonElement>('.draft-footer .btn.primary:not([disabled])')?.click();
     return true;
   }, []);

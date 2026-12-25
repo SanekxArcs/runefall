@@ -969,6 +969,8 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, fo
       if (b === 'a' || b === 'b') setViewCard(null);
       return true;
     }
+    // an open window (settings, rules, leaving) gets the presses, never the table behind it
+    if (isModalOpen()) return false;
     if (state.phase === 'roll') {
       if (!myTurn || rollBusy) return true;
       if (!turnP.hasRolled) {
