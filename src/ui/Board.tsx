@@ -2,6 +2,7 @@ import { ReactNode, RefObject, useEffect, useMemo, useRef, useState } from 'reac
 import { FaceKind, POWERS, PowerId, ROLLS_PER_ROUND } from '../engine/data';
 import { BotProfile, botKeep, botPick } from '../engine/bot';
 import { Action, Die, GameState, Pick, ResolveEvent, Seat, face, maxHpOf, other } from '../engine/engine';
+import { forecast } from '../engine/forecast';
 import { Focus, Insets, Mark, Scene3D, SyncInfo, sceneEndMs, sceneLandMs } from '../three/Scene3D';
 import { simulateRoll } from '../three/physics';
 import { Hint, PadBtn, usePad, usePadHandler, usePadHints } from './gamepad';
@@ -9,7 +10,6 @@ import { FaceGlyph, Icon, SpeechIcon, TokenGlyph } from './icons';
 import { Modal, isModalOpen } from './Modal';
 import { FavorCard } from './parts';
 import { useBack } from './back';
-import { forecast } from './forecast';
 import { Coach } from './Coach';
 import { boardStep } from './lesson';
 import { type Looks, getBattleSpeed, getShowTally, getShowTray, nextSpeed, onBattleSpeed, onShowTally, onShowTray, setBattleSpeed } from './prefs';
@@ -298,14 +298,13 @@ function caption(beat: Beat, names: [string, string], prev: { hp: [number, numbe
   );
 }
 
-/** Faces showing on a player's dice (unknown faces are skipped, banned dice too). */
-function countFaces(dice: Die[], skip: number[] = []) {
+/** Faces showing on a player's dice (unknown faces are skipped). */
+function countFaces(dice: Die[]) {
   const c: Record<FaceKind, number> & { gold: number } = { axe: 0, arrow: 0, helm: 0, shield: 0, hand: 0, gold: 0 };
   dice.forEach((d, i) => {
     const f = face(i, d);
     if (!f) return;
     if (f.gold) c.gold++;
-    if (skip.includes(i)) return;
     c[f.kind]++;
   });
   return c;

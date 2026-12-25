@@ -2,7 +2,8 @@
 // The bot never looks at the other player's secret rune pick.
 // Every bot is described by a BotProfile; the three menu levels are just presets.
 import { DICE, Face, FaceKind, POWERS, POWERS_PER_PLAYER, POWER_IDS, PowerId, ROLLS_PER_ROUND } from './data';
-import { GameState, Pick, Rng, Seat, face, other, resolveRound, surgeHits } from './engine';
+import { GameState, Pick, Rng, Seat, face, other, resolveRound } from './engine';
+import { forecast } from './forecast';
 
 export type BotLevel = 'easy' | 'normal' | 'hard';
 
@@ -188,9 +189,10 @@ function diceValue(s: GameState, seat: Seat, mine: Counts, opp: Counts): number 
   const o = other(seat);
   const me = s.players[seat];
   const them = s.players[o];
-  const surge = surgeHits(s.round);
-  const dealt = Math.max(0, mine.axe + surge - opp.helm) + Math.max(0, mine.arrow + surge - opp.shield);
-  const taken = Math.max(0, opp.axe + surge - mine.helm) + Math.max(0, opp.arrow + surge - mine.shield);
+  const hit = forecast(mine, opp, s.round);
+  const back = forecast(opp, mine, s.round);
+  const dealt = hit.melee + hit.ranged;
+  const taken = back.melee + back.ranged;
   const stolen = Math.min(mine.hand, them.tokens + opp.gold);
   const lost = Math.min(opp.hand, me.tokens + mine.gold);
   // health matters more as it runs out

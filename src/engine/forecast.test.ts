@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { DICE, FaceKind } from '../engine/data';
-import { GameState, Seat, apply, newGame, other } from '../engine/engine';
+import { DICE, FaceKind } from './data';
+import { GameState, Seat, apply, newGame, other } from './engine';
 import { forecast } from './forecast';
 
 const count = (kinds: FaceKind[]) => {

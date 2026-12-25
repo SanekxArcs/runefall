@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BOT_LEVELS, BOT_PROFILES, BotLevel, BotProfile, botDraft, botKeep, botPick, scaledProfile, seeded, strongDraft } from './bot';
 import { apply, newGame, GameState, Seat } from './engine';
-import { POWER_IDS, ROLLS_PER_ROUND } from './data';
+import { DICE, FaceKind, POWER_IDS, ROLLS_PER_ROUND } from './data';
 
 /**
  * Plays a whole game bot against bot through the real rules.
@@ -81,6 +81,27 @@ describe('bot', () => {
       expect(s.phase).toBe('over');
     });
   }, 60000);
+
+  it('a greedy bot weighs its dice with the late-game extra hits', () => {
+    const cases: { mine: FaceKind[]; theirs: FaceKind[]; early: number[]; late: number[] }[] = [
+      { mine: ['helm', 'arrow', 'hand', 'arrow', 'hand', 'axe'], theirs: ['helm', 'helm', 'helm', 'arrow', 'arrow', 'helm'], early: [1, 3], late: [0, 1, 3] },
+      { mine: ['helm', 'shield', 'axe', 'axe', 'hand', 'hand'], theirs: ['axe', 'helm', 'hand', 'hand', 'helm', 'shield'], early: [0], late: [0, 1, 2, 3] },
+      { mine: ['shield', 'shield', 'hand', 'hand', 'helm', 'axe'], theirs: ['hand', 'helm', 'axe', 'hand', 'shield', 'axe'], early: [4], late: [] },
+    ];
+    const greedy: BotProfile = { ...BOT_PROFILES.normal, keep: 'greedy', misjudge: 0 };
+    const keepIn = (round: number, hands: FaceKind[][]) => {
+      const s = newGame(['A', 'B']);
+      s.phase = 'roll';
+      s.round = round;
+      s.players[0].rolls = 1;
+      hands.forEach((kinds, seat) => s.players[seat].dice.forEach((d, i) => (d.face = DICE[i].findIndex((f) => f.kind === kinds[i]))));
+      return botKeep(s, 0, greedy);
+    };
+    for (const { mine, theirs, early, late } of cases) {
+      expect(keepIn(3, [mine, theirs])).toEqual(early);
+      expect(keepIn(10, [mine, theirs])).toEqual(late);
+    }
+  });
 
   it('scaled profiles move from easy to hard', () => {
     expect(scaledProfile(0).misjudge).toBe(BOT_PROFILES.easy.misjudge);
