@@ -854,6 +854,15 @@
   align-self: stretch;
   animation: entryIn 0.45s var(--ease-rune) 0.8s both;
 }
+/* the score is narrower than the card: keep it and the buttons on the title's axis (phones have their own layout) */
+@media (min-width: 721px) and (min-height: 501px) {
+  .over-card > .over-score {
+    align-self: center;
+  }
+  .over-card > .row {
+    justify-content: center;
+  }
+}
 .over-card > .over-note { animation-delay: 0.88s; }
 .over-card > .row { animation-delay: 0.96s; }
 .over-rays {
