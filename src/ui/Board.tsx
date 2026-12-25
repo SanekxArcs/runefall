@@ -536,12 +536,15 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, fo
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hp0, hp1]);
 
-  const banEvent = state.events.findIndex((e) => e.t === 'power' && e.power === 'trick' && e.ok);
-  const banAt = banEvent < 0 ? -1 : beats.findIndex((b) => b.last >= banEvent);
+  /** The beat in which a seat's dice get banned: both players may cast the trick in one round. */
+  const banAt = ([0, 1] as Seat[]).map((s) => {
+    const ev = state.events.findIndex((e) => e.t === 'power' && e.power === 'trick' && e.ok && e.p !== s);
+    return ev < 0 ? -1 : beats.findIndex((b) => b.last >= ev);
+  });
   const isBanned = (s: Seat, i: number) => {
     if (!state.shattered[s].includes(i)) return false;
     if (!resolving || !playing) return true;
-    return step > banAt || (step === banAt && landed);
+    return step > banAt[s] || (step === banAt[s] && landed);
   };
 
   const markOf = (s: Seat, i: number): Mark => {
