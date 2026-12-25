@@ -18,7 +18,7 @@ import {
 import { Campaign, foeKicker, foeRewardLine } from './ui/Campaign';
 import { FoeIntro } from './ui/FoeIntro';
 import { rewardFor } from './ui/cosmetics';
-import { Action, GameState, Seat, VARIANTS, VARIANT_HP, Variant, apply, gameStage, newGame, redactFor, variantOptions } from './engine/engine';
+import { Action, GameState, Seat, VARIANTS, VARIANT_HP, Variant, apply, newGame, redactFor, variantOptions } from './engine/engine';
 import { CODE_LEN, Link, NetMsg, host, join, normalizeCode } from './net/net';
 import { Coin, Draft, GameOver, Rules } from './ui/Screens';
 import { usePadHandler } from './ui/gamepad';
@@ -30,6 +30,7 @@ import { Settings } from './ui/Settings';
 import { About } from './ui/About';
 import { PurchaseReturn } from './ui/Shop';
 import { holdBack, isInstalled, leavePage, releaseBack, startBack, useBack } from './ui/back';
+import { leaveCost, picksSide } from './ui/leave';
 import { LEARN_TOKENS, hasLearned, setLearned } from './ui/lesson';
 import { setUpdateIdle } from './update';
 import { sfx } from './ui/sound';
@@ -620,50 +621,25 @@ export default function App() {
 
   const seat: Seat = mode === 'guest' ? 1 : 0;
   const local = mode === 'local';
-  /** Bot and campaign games: the player picks a coin side, and the toss itself is the point of no return. */
-  const pickSide = mode === 'bot' || mode === 'learn' || mode === 'campaign';
+  const pickSide = picksSide(mode);
   /** Options for engine gameStage, shared by leaveCost and the forfeit record (local and online: the coin stays 'setup'). */
   const stageOpts = () => ({ tossed: pickSide && tossed.current });
   const canAct = useCallback((s: Seat) => (local ? true : s === seat), [local, seat]);
 
-  /**
-   * What leaving the current game does: `forfeit` when it is booked as a loss, and the line for
-   * the confirmation. Null when there is nothing to confirm: no game, or it is decided (leaving
-   * then keeps the real result, see settle). One rule for every mode (engine gameStage): before
-   * the first roll nothing is at stake, so the foe, the daily slot or the trial stays as it was.
-   */
-  const leaveCost = (): { forfeit: boolean; note: string } | null => {
-    const g = gameRef.current;
-    if (!g || forfeited.current) return null;
-    const stage = gameStage(g, stageOpts());
-    if (stage === 'decided') return null;
-    const free = (note: string) => ({ forfeit: false, note });
-    if (mode === 'learn') return free(t('learn.leave'));
-    if (mode === 'local') return free(t('confirm.default'));
-    if (stage === 'setup') {
-      // bot and campaign: the side is picked but the coin is not up yet
-      if (g.phase === 'coin' && pickSide) return free(mode === 'campaign' ? t('forfeit.untossedFoe') : t('forfeit.untossed'));
-      return free(mode === 'campaign' ? t('forfeit.setupFoe') : t('forfeit.setup'));
-    }
-    // the coin is already in the air: leaving now is a loss like any running game
-    const lost = (note: string) => ({
-      forfeit: true,
-      note: g.phase === 'coin' ? `${t('forfeit.tossed')} ${note}` : note,
+  /** What leaving means right now. Reads the refs on every call: forfeit also runs from pagehide, long after a render. */
+  const leaveNow = () =>
+    leaveCost({
+      game: gameRef.current,
+      mode,
+      tossed: stageOpts().tossed,
+      forfeited: forfeited.current,
+      opponentGone: opponentGone.current,
+      foe,
+      trialStreak: foe?.kind === 'trial' ? loadProgress().streak : 0,
     });
-    if (mode === 'campaign') {
-      if (!foe) return free(t('confirm.default'));
-      const p = loadProgress();
-      if (foe.kind === 'daily') return lost(t('forfeit.daily'));
-      const streak = foe.kind === 'trial' && foe.index === p.streak ? p.streak : 0;
-      return lost(streak > 0 ? t('forfeit.streak', { n: streak }) : t('forfeit.loss'));
-    }
-    if (mode === 'host' || mode === 'guest') return opponentGone.current ? free(t('forfeit.oppGone')) : lost(t('forfeit.stats'));
-    if (mode === 'bot') return lost(t('forfeit.stats'));
-    return null;
-  };
   /** Counts leaving a running game as a loss: in stats and, in the campaign, against the foe (ends a trial streak). */
   const forfeit = () => {
-    if (!leaveCost()?.forfeit) return;
+    if (!leaveNow()?.forfeit) return;
     forfeited.current = true;
     // tell the online opponent it was a forfeit, not a dropped connection
     if (mode === 'host' || mode === 'guest') link.current?.send({ k: 'resign' });
@@ -749,7 +725,7 @@ export default function App() {
   );
   /** Runs `then` right away when leaving changes nothing (see leaveCost), otherwise after the player confirms. */
   const confirmLeave = (then: () => void) => {
-    if (!leaveCost()) then();
+    if (!leaveNow()) then();
     else setAsk(() => then);
   };
 
@@ -1155,7 +1131,7 @@ export default function App() {
         )}
         {ask && (
           <ConfirmLeave
-            warning={leaveCost()?.note ?? t('confirm.default')}
+            warning={leaveNow()?.note ?? t('confirm.default')}
             onYes={() => {
               const f = ask;
               setAsk(null);

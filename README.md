@@ -114,8 +114,8 @@ that still asks for an old chunk gets a 404 (the SPA rewrite skips `/assets/`) a
     table behind the menu; each menu step moves its camera
 - `src/ui` – HUD and screens over the 3D table, cards, sounds; `transitions.tsx` holds the motion helpers (sheets, exits,
   FLIP), `DiceTray.tsx` the dice in the action panel. `src/feel.css` and `src/hall.css` load last and win
-  - `Coach.tsx` and `lesson.ts` are the training match (what to say and when), `back.ts` the Back button, `About.tsx` the
-    about window with links, sharing and updates
+  - `Coach.tsx` and `lesson.ts` are the training match (what to say and when), `back.ts` the Back button, `leave.ts` what
+    leaving a game costs, `About.tsx` the about window with links, sharing and updates
 - `src/i18n` – the Ukrainian dictionary, `t()` / plural helpers, `useLang()`
 
 Dice are thrown with real physics: the rolling player's browser simulates the throw, the face that ends on top is the
