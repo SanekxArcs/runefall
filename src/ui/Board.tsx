@@ -12,6 +12,7 @@ import { FavorCard } from './parts';
 import { useBack } from './back';
 import { Coach } from './Coach';
 import { boardStep } from './lesson';
+import { type Beat, type Playback, eventMark, isBanned, shownHp, shownTokens, snapBefore, toBeats } from './playback';
 import { type Looks, getBattleSpeed, getShowTally, getShowTray, nextSpeed, onBattleSpeed, onShowTally, onShowTray, setBattleSpeed } from './prefs';
 import { duckMusic, sfx } from './sound';
 import { haptic } from './haptics';
@@ -72,26 +73,6 @@ function baseTiming(e: ResolveEvent): { land: number; total: number } {
   }
 }
 
-/**
- * Playback beats: usually one event each, but the gold of both players plays as one beat
- * (UI only, the engine still records two events).
- */
-interface Beat {
-  events: ResolveEvent[];
-  /** Index of the beat's last event in state.events. */
-  last: number;
-}
-function toBeats(events: ResolveEvent[]): Beat[] {
-  const out: Beat[] = [];
-  events.forEach((e, i) => {
-    const prev = out[out.length - 1];
-    if (e.t === 'gold' && prev && prev.events.every((x) => x.t === 'gold')) {
-      prev.events.push(e);
-      prev.last = i;
-    } else out.push({ events: [e], last: i });
-  });
-  return out;
-}
 /** An online quick reaction on show over a plate. */
 interface Bubble {
   e: number;
@@ -478,7 +459,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, fo
   const ticks: [number, number] = tick.at === step ? tick.n : [0, 0];
   const curBeat = playing && step >= 0 ? beats[step] : null;
   const curEvents = curBeat?.events ?? [];
-  const lastOf = (b: Beat | undefined) => (b ? state.events[b.last] : null);
+  const pb: Playback | null = playing ? { beats, step, landed, ticks } : null;
 
   // music steps back while the battle plays, and comes back on the results screen
   useEffect(() => {
@@ -502,24 +483,9 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, fo
     return () => document.removeEventListener('visibilitychange', onVis);
   }, []);
 
-  const prevSnap = playing && step >= 0 ? (step > 0 ? lastOf(beats[step - 1]) : state.before) : null;
-  const shown = useMemo(() => {
-    if (!playing) return null;
-    if (step < 0) return state.before;
-    if (landed) return lastOf(beats[step]);
-    return step > 0 ? lastOf(beats[step - 1]) : state.before;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [playing, step, landed, state, beats]);
-
-  const hp = (s: Seat) => {
-    if (!shown) return state.players[s].hp;
-    if (!landed && prevSnap && curBeat) {
-      const target = lastOf(curBeat)!.hp[s];
-      return Math.max(Math.min(target, prevSnap.hp[s]), prevSnap.hp[s] - ticks[s]);
-    }
-    return shown.hp[s];
-  };
-  const tokens = (s: Seat) => (shown ? shown.tokens[s] : state.players[s].tokens);
+  const prevSnap = pb && snapBefore(state, pb);
+  const hp = (s: Seat) => shownHp(state, pb, s);
+  const tokens = (s: Seat) => shownTokens(state, pb, s);
 
   // a short buzz each time the player at this screen loses health during the battle (both in hotseat)
   const hp0 = hp(0);
@@ -535,29 +501,9 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, fo
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hp0, hp1]);
 
-  /** The beat in which a seat's dice get banned: both players may cast the trick in one round. */
-  const banAt = ([0, 1] as Seat[]).map((s) => {
-    const ev = state.events.findIndex((e) => e.t === 'power' && e.power === 'trick' && e.ok && e.p !== s);
-    return ev < 0 ? -1 : beats.findIndex((b) => b.last >= ev);
-  });
-  const isBanned = (s: Seat, i: number) => {
-    if (!state.shattered[s].includes(i)) return false;
-    if (!resolving || !playing) return true;
-    return step > banAt[s] || (step === banAt[s] && landed);
-  };
-
   const markOf = (s: Seat, i: number): Mark => {
     if (cur !== null && s === state.turn && i === cur) return 'cursor';
-    for (const e of curEvents) {
-      if (e.t === 'gold' && e.p === s && e.dice.includes(i)) return 'gold';
-      if (e.t === 'steal' && e.p === s && e.dice.includes(i)) return 'steal';
-      if (e.t === 'power' && e.power === 'trick' && e.p !== s && e.targets?.includes(i)) return 'target';
-      if (e.t === 'clash') {
-        if (e.p === s && e.hitDice.includes(i)) return 'attack';
-        if (e.p !== s && e.blockDice.slice(0, Math.min(e.blockDice.length, e.blocked)).includes(i)) return 'block';
-      }
-    }
-    return null;
+    return eventMark(curEvents, s, i);
   };
 
   // ---------- Who the sounds are for ----------
@@ -734,7 +680,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, fo
     hp: [hp(0), hp(1)],
     tokens: [tokens(0), tokens(1)],
     marks: markOf,
-    banned: isBanned,
+    banned: (s, i) => isBanned(state, pb, s, i),
     chosen: (s) => {
       const p = state.players[s];
       if (revealed && p.pick) return p.pick;
