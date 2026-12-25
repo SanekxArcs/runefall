@@ -111,13 +111,17 @@ export function isNetMsg(x: unknown): x is NetMsg {
  * after that only on the broker it last spoke from. `main` is false for a message that came
  * over some other broker (e.g. a stale goodbye after a broker hiccup).
  * Every packet carries an id: a message sent over several brokers is delivered only once.
+ * `onMsg` returns false for a sender it turns away: that one does not choose the broker in use.
  * `onDead` is called when the MQTT library itself can't be loaded (e.g. offline).
+ * `onBlink` is called when the connection to the broker in use drops, and again once it is back:
+ * the other side may have got our last will meanwhile, and its messages to us may be lost.
  */
 function relay(
   code: string,
   inbox: 'host' | 'guest',
-  onMsg: (m: NetMsg, from: string, main: boolean) => void,
+  onMsg: (m: NetMsg, from: string, main: boolean) => void | false,
   onDead?: () => void,
+  onBlink?: () => void,
 ): Relay {
   const me = newId();
   const outbox = inbox === 'host' ? 'guest' : 'host';
@@ -149,14 +153,20 @@ function relay(
       will: { topic: topic(code, outbox), payload: pack({ k: 'bye' }), qos: 1, retain: false },
     });
     all.push(c);
+    let wasReady = false;
     c.on('connect', () => {
       c.subscribe(topic(code, inbox), { qos: 1 }, (err) => {
         if (err || closed) return;
         ready.add(c);
         while (queue.length) publish(c, queue.shift()!);
+        if (wasReady && c === preferred) onBlink?.();
+        wasReady = true;
       });
     });
-    c.on('close', () => ready.delete(c));
+    c.on('close', () => {
+      // 'close' also comes after every failed retry: only the first one is a drop
+      if (ready.delete(c) && c === preferred) onBlink?.();
+    });
     c.on('message', (_t, buf) => {
       if (closed) return;
       let from: unknown, id: unknown, m: unknown;
@@ -175,8 +185,9 @@ function relay(
         if (seen.size > SEEN_MAX) seen.delete(seen.values().next().value as string);
       }
       const main = !preferred || preferred === c;
+      const was = preferred;
       if (m.k !== 'bye') preferred = c;
-      onMsg(m, from, main);
+      if (onMsg(m, from, main) === false) preferred = was;
     });
     // an unreachable broker keeps retrying quietly in the background (reconnectPeriod)
     c.on('error', () => undefined);
@@ -236,6 +247,8 @@ export function host(h: HostHandlers, wantedCode?: string): Link {
   let relayGuest: string | null = null;
   let rel: Relay | null = null;
   let relCode = '';
+  /** The last state sent over the relay, to repeat after a connection blink. */
+  let lastState: NetMsg | null = null;
   /** The code already shown to the player (the room is open under it): it never changes after that. */
   let shown = false;
   /**
@@ -254,7 +267,10 @@ export function host(h: HostHandlers, wantedCode?: string): Link {
     if (rel && relCode === code) return;
     rel?.close();
     relCode = code;
-    rel = relay(code, 'host', onRelay, () => h.onError(noLib()));
+    rel = relay(code, 'host', onRelay, () => h.onError(noLib()), () => {
+      // the guest may think the host is gone: any state tells it otherwise
+      if (via === 'relay' && lastState) rel?.send(lastState);
+    });
   };
   /** Shows the code and listens on the relay. Also used when PeerJS can't reach its broker. */
   const openRoom = () => {
@@ -267,10 +283,17 @@ export function host(h: HostHandlers, wantedCode?: string): Link {
   // the PeerJS broker normally answers in a second or two; if it doesn't, a relay guest can still join
   const peerTimer = setTimeout(() => !peer?.open && openRoom(), 8000);
   let lastGuest: { id: string; name: string } | null = null;
-  const onRelay = (m: NetMsg, from: string, main: boolean) => {
+  /**
+   * The order the relay guests first came in. Coming back online, an older one may have a free seat
+   * but never pushes a newer guest out, and gives the seat back when that one returns.
+   */
+  const arrival = new Map<string, number>();
+  const onRelay = (m: NetMsg, from: string, main: boolean): void | false => {
     if (closed) return;
     if (m.k === 'hello') {
-      if (via === 'rtc' && conn?.open) return; // already playing over a direct link
+      if (via === 'rtc' && conn?.open) return false; // already playing over a direct link
+      if (!arrival.has(from)) arrival.set(from, arrival.size);
+      if (relayGuest && arrival.get(from)! < arrival.get(relayGuest)!) return false;
       via = 'relay';
       relayGuest = from;
       lastGuest = { id: from, name: m.name };
@@ -283,7 +306,7 @@ export function host(h: HostHandlers, wantedCode?: string): Link {
       relayGuest = from;
       h.onGuest(lastGuest.name);
     }
-    if (from !== relayGuest) return;
+    if (from !== relayGuest) return false;
     if (m.k === 'bye') {
       if (!main) return;
       if (via === 'relay') {
@@ -311,6 +334,9 @@ export function host(h: HostHandlers, wantedCode?: string): Link {
         if (closed || !isNetMsg(m)) return;
         if (m.k === 'hello') {
           via = 'rtc';
+          // the seat is taken over the direct link: a relay guest has no say in this game any more
+          relayGuest = null;
+          lastGuest = null;
           h.onGuest(m.name);
         } else h.onMsg(m);
       });
@@ -364,7 +390,10 @@ export function host(h: HostHandlers, wantedCode?: string): Link {
   return {
     send(m) {
       if (via === 'rtc' && conn?.open) conn.send(m);
-      else if (via === 'relay') rel?.send(m);
+      else if (via === 'relay') {
+        if (m.k === 'state') lastState = m;
+        rel?.send(m);
+      }
     },
     close() {
       closed = true;
@@ -449,6 +478,9 @@ export function join(code: string, name: string, h: GuestHandlers): Link {
       clearInterval(hello);
       clearTimeout(noAnswer);
       h.onError(noLib());
+    }, () => {
+      // the host may have let this guest go: join again, it answers with the current state
+      if (opened && !done) rel?.send({ k: 'hello', name });
     });
     rel.send({ k: 'hello', name });
   };

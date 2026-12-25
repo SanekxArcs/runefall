@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { t } from '../i18n';
-import { EMOTE_COUNT, host, isNetMsg, join } from './net';
+import { EMOTE_COUNT, host, isNetMsg, join, type NetMsg } from './net';
 import { rateGate } from '../ui/emotes';
 
 describe('isNetMsg', () => {
@@ -190,5 +190,199 @@ describe('guest transport', () => {
     vi.advanceTimersByTime(20000);
     expect(h.onError).toHaveBeenCalledWith(t('net.noRoom'));
     link.close();
+  });
+});
+
+describe('relay game when a connection blinks', () => {
+  beforeEach(() => {
+    fakes.peers.length = 0;
+    fakes.clients.length = 0;
+    vi.useFakeTimers();
+    vi.stubGlobal('location', { search: '?relay' });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  const state = (seq: number) => ({ k: 'state', state: { seq, phase: 'roll', players: [] } }) as unknown as NetMsg;
+  /** Messages of one kind published by a client so far. */
+  const sent = (c: FakeClient, k: string) => c.published.map((x) => JSON.parse(x.payload)).filter((x) => x.m.k === k);
+  /** Hands everything `from` published since the last call over to `to`. */
+  const deliver = (from: FakeClient, to: FakeClient) => from.published.splice(0).forEach((x) => to.emit('message', '', x.payload));
+
+  /** A running relay game on the first broker; each side has a client per broker. */
+  const start = async () => {
+    const hh = hostHandlers();
+    const hostLink = host(hh, '12345');
+    await flush();
+    (fakes.peers[0] as FakePeer).emit('open');
+    await flush();
+    const hc = fakes.clients.splice(0) as FakeClient[];
+    const gh = { onOpen: vi.fn(), onStatus: vi.fn(), onMsg: vi.fn(), onClose: vi.fn(), onError: vi.fn() };
+    const guestLink = join('12345', 'Guest', gh);
+    await flush();
+    const gc = fakes.clients.splice(0) as FakeClient[];
+    hc[0].emit('connect');
+    gc[0].emit('connect');
+    const guestId = sent(gc[0], 'hello')[0].from as string;
+    deliver(gc[0], hc[0]);
+    hostLink.send(state(1));
+    const hostId = sent(hc[0], 'state')[0].from as string;
+    deliver(hc[0], gc[0]);
+    expect(hh.onGuest).toHaveBeenCalledTimes(1);
+    expect(gh.onOpen).toHaveBeenCalledTimes(1);
+    const will = (from: string) => JSON.stringify({ from, id: 'w', m: { k: 'bye' } });
+    const close = () => {
+      guestLink.close();
+      hostLink.close();
+    };
+    return { hh, hostLink, hc, gh, gc, guestWill: will(guestId), hostWill: will(hostId), close };
+  };
+
+  it('the guest joins again after its connection comes back', async () => {
+    const { hh, hostLink, hc, gh, gc, guestWill, close } = await start();
+    gc[0].emit('close');
+    hc[0].emit('message', '', guestWill);
+    expect(hh.onGuestLeft).toHaveBeenCalledTimes(1);
+    hostLink.send(state(2)); // nobody to send it to
+    expect(hc[0].published).toHaveLength(0);
+    gc[0].published.length = 0;
+    gc[0].emit('connect');
+    deliver(gc[0], hc[0]);
+    expect(hh.onGuest).toHaveBeenLastCalledWith('Guest');
+    hostLink.send(state(2));
+    deliver(hc[0], gc[0]);
+    expect(gh.onMsg).toHaveBeenLastCalledWith(state(2));
+    close();
+  });
+
+  it('asks again after every return, even when the host saw no goodbye', async () => {
+    const { gc, close } = await start();
+    for (let i = 0; i < 2; i++) {
+      gc[0].emit('close');
+      gc[0].published.length = 0;
+      gc[0].emit('connect');
+      // the one queued at the drop may go to another broker first, so there is one more for this one
+      expect(sent(gc[0], 'hello')).toHaveLength(2);
+    }
+    close();
+  });
+
+  it('the guest moves to another broker when its own does not come back', async () => {
+    const { hh, hc, gc, guestWill, close } = await start();
+    hc[1].emit('connect');
+    gc[1].emit('connect');
+    gc[0].emit('close');
+    gc[0].emit('close'); // a failed retry
+    expect(sent(gc[1], 'hello')).toHaveLength(1);
+    deliver(gc[1], hc[1]);
+    expect(hh.onGuest).toHaveBeenCalledTimes(2);
+    // the late last will from the old broker changes nothing
+    hc[0].emit('message', '', guestWill);
+    expect(hh.onGuestLeft).not.toHaveBeenCalled();
+    close();
+  });
+
+  it('a guest that comes back does not push out the one who took its seat', async () => {
+    const { hh, hc, gc, guestWill, close } = await start();
+    const say = (from: string, id: string, m: unknown) => hc[0].emit('message', '', JSON.stringify({ from, id, m }));
+    const action = { k: 'action', action: { type: 'keep' } };
+    gc[0].emit('close');
+    hc[0].emit('message', '', guestWill);
+    say('other', 'o1', { k: 'hello', name: 'Other' });
+    expect(hh.onGuest).toHaveBeenLastCalledWith('Other');
+    gc[0].emit('connect');
+    deliver(gc[0], hc[0]);
+    expect(hh.onGuest).toHaveBeenLastCalledWith('Other');
+    say('other', 'o2', action);
+    expect(hh.onMsg).toHaveBeenCalledTimes(1);
+    // once the seat is free the first guest may have it again
+    say('other', 'o3', { k: 'bye' });
+    gc[0].emit('close');
+    gc[0].emit('connect');
+    deliver(gc[0], hc[0]);
+    expect(hh.onGuest).toHaveBeenLastCalledWith('Guest');
+    // and gives it back when the newer one returns
+    say('other', 'o4', { k: 'hello', name: 'Other' });
+    expect(hh.onGuest).toHaveBeenLastCalledWith('Other');
+    say('other', 'o5', action);
+    expect(hh.onMsg).toHaveBeenCalledTimes(2);
+    close();
+  });
+
+  it.each([
+    ['X Y -Y X Y', 'Y'],
+    ['X Y -Y X Z Y', 'Z'],
+    ['X Y Z -Z X Y', 'Y'],
+    ['X Y Z X Y', 'Z'],
+    ['X Y -Y X -X Y X', 'Y'],
+  ])('the newest guest around has the seat: %s', async (steps, seated) => {
+    const { hh, hc, close } = await start();
+    let n = 0;
+    const say = (from: string, m: unknown) => hc[0].emit('message', '', JSON.stringify({ from, id: `s${n++}`, m }));
+    for (const s of steps.split(' ')) say(s.replace('-', ''), s[0] === '-' ? { k: 'bye' } : { k: 'hello', name: s });
+    for (const g of ['X', 'Y', 'Z']) {
+      hh.onMsg.mockClear();
+      say(g, { k: 'action', action: { type: 'keep' } });
+      expect(hh.onMsg).toHaveBeenCalledTimes(g === seated ? 1 : 0);
+    }
+    close();
+  });
+
+  it('a guest turned away does not move the host to another broker', async () => {
+    const { hostLink, hc, close } = await start();
+    hc[1].emit('connect');
+    const say = (c: FakeClient, from: string, id: string, m: unknown) => c.emit('message', '', JSON.stringify({ from, id, m }));
+    say(hc[0], 'X', '1', { k: 'hello', name: 'X' });
+    say(hc[0], 'Y', '2', { k: 'hello', name: 'Y' });
+    say(hc[1], 'X', '3', { k: 'hello', name: 'X' });
+    hostLink.send(state(3));
+    expect(sent(hc[0], 'state')).toHaveLength(1);
+    close();
+  });
+
+  it('a relay guest no longer plays once a direct one has the seat', async () => {
+    const { hh, hc, guestWill, close } = await start();
+    const { from } = JSON.parse(guestWill);
+    const act = (id: string) => hc[0].emit('message', '', JSON.stringify({ from, id, m: { k: 'action', action: { type: 'keep' } } }));
+    act('a1');
+    expect(hh.onMsg).toHaveBeenCalledTimes(1);
+    const c = new FakeConn();
+    (fakes.peers[0] as FakePeer).emit('connection', c);
+    c.emit('data', { k: 'hello', name: 'Direct' });
+    act('a2');
+    expect(hh.onMsg).toHaveBeenCalledTimes(1);
+    // nor does it push out whoever plays after the direct guest
+    c.close();
+    const hello = (id: string, name: string) => hc[0].emit('message', '', JSON.stringify({ from: id, id: `h-${id}`, m: { k: 'hello', name } }));
+    hello('later', 'Later');
+    hello(from, 'Guest');
+    expect(hh.onGuest).toHaveBeenLastCalledWith('Later');
+    close();
+  });
+
+  it('says nothing when a broker not in use blinks', async () => {
+    const { hc, gc, close } = await start();
+    for (const c of [gc[1], hc[1]]) {
+      c.emit('connect');
+      c.emit('close');
+      c.emit('connect');
+    }
+    expect([...gc, ...hc].flatMap((c) => c.published)).toHaveLength(0);
+    close();
+  });
+
+  it('the host repeats the last state after its connection comes back', async () => {
+    const { hc, gh, gc, hostWill, close } = await start();
+    deliver(gc[0], hc[0]);
+    hc[0].emit('close');
+    gc[0].emit('message', '', hostWill);
+    expect(gh.onClose).toHaveBeenCalledTimes(1);
+    gh.onMsg.mockClear();
+    hc[0].emit('connect');
+    deliver(hc[0], gc[0]);
+    expect(gh.onMsg).toHaveBeenLastCalledWith(state(1));
+    close();
   });
 });
