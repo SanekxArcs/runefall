@@ -9,6 +9,7 @@ import { FaceGlyph, Icon, SpeechIcon, TokenGlyph } from './icons';
 import { Modal, isModalOpen } from './Modal';
 import { FavorCard } from './parts';
 import { useBack } from './back';
+import { forecast } from './forecast';
 import { Coach } from './Coach';
 import { boardStep } from './lesson';
 import { type Looks, getBattleSpeed, getShowTally, getShowTray, nextSpeed, onBattleSpeed, onShowTally, onShowTray, setBattleSpeed } from './prefs';
@@ -319,8 +320,8 @@ function Tally({ state, seats, names }: { state: GameState; seats: Seat[]; names
       {seats.map((s) => {
         const c = counts[s];
         const oc = counts[other(s)];
-        const melee = Math.max(0, c.axe - oc.helm);
-        const ranged = Math.max(0, c.arrow - oc.shield);
+        const { surge, melee, ranged } = forecast(c, oc, state.round);
+        const bonus = surge ? `+${surge}` : '';
         return (
           <div key={s} className="tally-side">
             <div className="tally-row">
@@ -339,12 +340,14 @@ function Tally({ state, seats, names }: { state: GameState; seats: Seat[]; names
             <div className="forecast">
               <span>
                 <Fi k="axe" />
-                {c.axe} {t('common.vs')} <Fi k="helm" />
+                {c.axe}
+                {bonus} {t('common.vs')} <Fi k="helm" />
                 {oc.helm} → <b className={melee ? 'neg' : ''}>{melee ? `−${melee}` : 0} ♥</b>
               </span>
               <span>
                 <Fi k="arrow" />
-                {c.arrow} {t('common.vs')} <Fi k="shield" />
+                {c.arrow}
+                {bonus} {t('common.vs')} <Fi k="shield" />
                 {oc.shield} → <b className={ranged ? 'neg' : ''}>{ranged ? `−${ranged}` : 0} ♥</b>
               </span>
               {(c.gold > 0 || c.hand > 0) && (
