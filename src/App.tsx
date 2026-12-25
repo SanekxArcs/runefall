@@ -677,8 +677,9 @@ export default function App() {
   const settle = () => {
     const g = gameRef.current;
     if (!g || g.winner === null || g.phase === 'over') return;
-    watchGame({ ...g, phase: 'over' }, mode, seat, botLevel);
+    // the campaign first: the saga achievements watchGame checks read the saved progress
     if (mode === 'campaign' && foe) recordSaga(foe, g);
+    watchGame({ ...g, phase: 'over' }, mode, seat, botLevel);
   };
   // closing or reloading the tab mid-game is leaving too (best effort: pagehide is the last
   // reliable moment, and localStorage writes are synchronous). An automatic reload after a
