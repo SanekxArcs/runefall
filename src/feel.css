@@ -286,6 +286,18 @@
     border-radius: 3px;
     background: #8a6a3a;
   }
+  /* the strip has the sheet's own colour: scrolled text goes under it instead of through the bar */
+  .modal > .modal-card > .sheet-grip {
+    margin: 0 -18px;
+    background: linear-gradient(#f3e6c8 70%, #f3e6c800);
+  }
+  .board3d .picker > .sheet-grip {
+    margin: 0 -10px;
+    background: linear-gradient(#2a2019 70%, #2a201900);
+  }
+  .board3d .picker .picker-hide {
+    z-index: 4;
+  }
   .modal:not(:has(> .confirm)) {
     place-items: end center;
   }

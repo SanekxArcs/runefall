@@ -3,6 +3,12 @@
   width: min(820px, 94vw);
   padding: 24px 28px;
 }
+@media (min-width: 721px) {
+  .modal-card.progress .close {
+    top: -14px;
+    margin: -14px -18px -26px 0;
+  }
+}
 .modal-card.progress h3 {
   margin-top: 1.1em;
   font-family: 'Cormorant SC', 'Cinzel', serif;
@@ -171,6 +177,10 @@
   .modal-card.progress {
     padding: 18px 14px;
     max-height: 92vh;
+  }
+  /* as wide as this window's own padding, or the sheet scrolls sideways */
+  .modal > .modal-card.progress > .sheet-grip {
+    margin: 0 -14px;
   }
   .pg-tiles {
     grid-template-columns: repeat(2, 1fr);

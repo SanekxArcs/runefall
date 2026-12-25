@@ -826,7 +826,8 @@
 /* the sheet's close × centred on the title line */
 @media (max-width: 720px) {
   .modal-card .close {
-    top: 14px;
+    top: 6px;
+    margin: -10px -8px -34px 0;
   }
 }
 /* daily tiles on phones: the strength under the name, the status word stays with the medallion */

@@ -668,12 +668,21 @@ button.card-lvl:hover {
   font-size: 15.5px;
   line-height: 1.5;
 }
+/* sticky: a long window keeps its way out in the corner (top counts from inside the card's padding) */
 .modal-card .close {
-  position: absolute;
-  right: 14px;
-  top: 10px;
+  position: sticky;
+  float: right;
+  top: -18px;
+  z-index: 4;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin: -18px -26px -26px 0;
+  padding: 0;
   border: 0;
-  background: none;
+  border-radius: 50%;
+  background: #efe0bd;
   font-size: 32px;
   cursor: pointer;
   color: var(--ink);
@@ -1841,8 +1850,6 @@ body.pad-mode .card:has(.card-main:focus) {
   .modal-card .close {
     min-width: 44px;
     min-height: 44px;
-    right: 6px;
-    top: 4px;
   }
   /* small chips keep their look but get a finger-sized hit area */
   .speed-chip,
