@@ -2212,7 +2212,8 @@ body.pad-mode .card:has(.card-main:focus) {
 }
 
 /* leave confirmation: staying is the safe main action, leaving is the secondary one */
-.modal-card.confirm .share-btns .btn.leave {
+.modal-card.confirm .share-btns .btn.leave,
+.pg-reset .share-btns .btn.leave {
   border-color: #a32a1a;
   color: #7a1d12;
 }

@@ -184,7 +184,7 @@ export function Progress({ onClose }: { onClose: () => void }) {
             <p>{t('pg.resetStatsQ')}</p>
             <div className="share-btns">
               <button
-                className="btn small primary"
+                className="btn small ghost leave"
                 onClick={() => {
                   resetStats();
                   setStats(loadStats());
@@ -195,7 +195,7 @@ export function Progress({ onClose }: { onClose: () => void }) {
               >
                 {t('pg.yesReset')}
               </button>
-              <button className="btn small ghost" autoFocus onClick={() => setConfirm(null)}>
+              <button className="btn small primary" autoFocus onClick={() => setConfirm(null)}>
                 {t('common.cancel')}
               </button>
             </div>
@@ -205,7 +205,7 @@ export function Progress({ onClose }: { onClose: () => void }) {
             <p>{t('pg.resetSagaQ')}</p>
             <div className="share-btns">
               <button
-                className="btn small primary"
+                className="btn small ghost leave"
                 onClick={() => {
                   resetCampaignProgress();
                   revalidateLooks();
@@ -216,7 +216,7 @@ export function Progress({ onClose }: { onClose: () => void }) {
               >
                 {t('pg.yesResetSaga')}
               </button>
-              <button className="btn small ghost" autoFocus onClick={() => setConfirm(null)}>
+              <button className="btn small primary" autoFocus onClick={() => setConfirm(null)}>
                 {t('common.cancel')}
               </button>
             </div>
