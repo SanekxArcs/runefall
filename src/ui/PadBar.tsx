@@ -11,6 +11,15 @@ const ARROW: Partial<Record<PadBtn, string>> = { up: '▲', down: '▼', left: '
 /** One controller button, drawn the way it looks on the pad in hand. */
 export function PadGlyph({ b, kind }: { b: PadBtn | PadBtn[]; kind: PadKind }) {
   if (Array.isArray(b)) {
+    // a pair of ordinary buttons (LB / RB) is drawn one by one, directions as one D-pad
+    if (!b.some((k) => ARROW[k]))
+      return (
+        <>
+          {b.map((k) => (
+            <PadGlyph key={k} b={k} kind={kind} />
+          ))}
+        </>
+      );
     const horiz = b.includes('left') || b.includes('right');
     const vert = b.includes('up') || b.includes('down');
     return (

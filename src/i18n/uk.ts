@@ -402,6 +402,7 @@ export const uk = {
   'hint.keep': 'Залишити кубик',
   'hint.rerollAll': 'Перекинути все',
   'hint.level': 'Рівень',
+  'hint.sacrifice': 'Жертва ♥',
   'hint.cast': 'Закликати',
   'hint.noRune': 'Без руни',
   'hint.hide': 'Сховати',

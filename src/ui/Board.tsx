@@ -311,7 +311,7 @@ function countFaces(dice: Die[], skip: number[] = []) {
   return c;
 }
 
-/** Face counts per side plus what the faces alone would do in the battle (no runes). */
+/** Face counts per side plus what the faces and the late-game extra hits would do in the battle (no runes). */
 function Tally({ state, seats, names }: { state: GameState; seats: Seat[]; names: [string, string] }) {
   const counts = [0, 1].map((s) => countFaces(state.players[s].dice)) as [ReturnType<typeof countFaces>, ReturnType<typeof countFaces>];
   if (!state.players.some((p) => p.dice.some((d) => d.face >= 0))) return null;
@@ -998,6 +998,11 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, fo
         const level = Math.max(0, Math.min(2, sel.level + (b === 'down' ? 1 : -1))) as 0 | 1 | 2;
         if (level !== sel.level) sfx.select();
         setSel({ ...sel, level });
+      } else if ((b === 'lb' || b === 'rb') && sel && selDef?.sacrifice) {
+        const was = sel.x ?? 0;
+        const x = Math.max(0, Math.min(maxSacrifice, was + (b === 'rb' ? 1 : -1)));
+        if (x !== was) sfx.select();
+        setSel({ ...sel, x });
       } else if ((b === 'a' || b === 'y') && sel) {
         if (lacking > 0) {
           sfx.ui();
@@ -1049,6 +1054,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, fo
       ? [
           [['left', 'right'], t('draft.padRune')],
           [['up', 'down'], t('hint.level')],
+          ...(sel && POWERS[sel.power].sacrifice ? [[['lb', 'rb'], t('hint.sacrifice')] as Hint] : []),
           ['a', t('hint.cast')],
           ['x', t('hint.noRune')],
           ['b', t('hint.hide')],
@@ -1374,6 +1380,8 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, fo
   // runes are bought with the tokens held at the start of the round
   const projected = pickerP ? pickerP.tokens : 0;
   const selDef = sel ? POWERS[sel.power] : null;
+  /** The most health a sacrifice rune may take: at least 1 has to stay. */
+  const maxSacrifice = pickerP ? Math.max(0, Math.min(maxHp, pickerP.hp - 1)) : 0;
   /** Tokens still missing for the chosen level: the engine would refuse it, so the button says so. */
   const lacking = sel && selDef ? Math.max(0, selDef.costs[sel.level] - projected) : 0;
   /** No rune of the picker's is affordable: skipping is the only real choice. */
@@ -1521,7 +1529,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, fo
               <input
                 type="range"
                 min={0}
-                max={Math.max(0, Math.min(maxHp, pickerP.hp - 1))}
+                max={maxSacrifice}
                 value={sel.x ?? 0}
                 onChange={(e) => setSel({ ...sel, x: Number(e.target.value) })}
               />
