@@ -1008,6 +1008,12 @@ export default function App() {
         <ErrorBoundary key={mode}>
           <Suspense fallback={<p className="waiting">{t('common.loading')}</p>}>{body}</Suspense>
         </ErrorBoundary>
+        {/* the board shows it by itself; the draft, the coin and the end screen need to hear it too */}
+        {net && game && (game.phase === 'draft' || game.phase === 'coin' || game.phase === 'over') && (
+          <div className="net-note over-screen" role="status">
+            {net}
+          </div>
+        )}
         {toolbar}
         {rules && <Rules onClose={() => setRules(false)} />}
         {progress && <Progress onClose={() => setProgress(false)} />}

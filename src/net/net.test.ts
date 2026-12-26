@@ -61,8 +61,21 @@ class Emitter {
 }
 const fakes = vi.hoisted(() => ({ peers: [] as unknown[], clients: [] as unknown[] }));
 
+/** Only the link state of an RTCPeerConnection. */
+class FakePc {
+  iceConnectionState = 'connected';
+  listeners: (() => void)[] = [];
+  addEventListener(_ev: string, f: () => void) {
+    this.listeners.push(f);
+  }
+  turn(state: string) {
+    this.iceConnectionState = state;
+    this.listeners.forEach((f) => f());
+  }
+}
 class FakeConn extends Emitter {
   open = true;
+  peerConnection = new FakePc();
   sent: unknown[] = [];
   send(m: unknown) {
     this.sent.push(m);
@@ -446,6 +459,7 @@ describe('a direct game whose link drops', () => {
     gp.emit('open');
     const hConn = new FakeConn();
     hp.emit('connection', hConn);
+    hConn.emit('open');
     gConn.emit('open');
     gConn.sent.splice(0).forEach((m) => hConn.emit('data', m));
     expect(hh.onGuest).toHaveBeenCalledTimes(1);
@@ -479,6 +493,30 @@ describe('a direct game whose link drops', () => {
     vi.advanceTimersByTime(130000);
     expect(gh.onError).not.toHaveBeenCalled();
     expect(gh.onStatus).not.toHaveBeenCalledWith(t('net.hostLost'));
+    close();
+  });
+
+  it('a link that stays disconnected without closing counts as dropped', async () => {
+    const { hh, hConn, gh, gConn, close } = await start();
+    hConn.peerConnection.turn('disconnected');
+    gConn.peerConnection.turn('disconnected');
+    vi.advanceTimersByTime(5000);
+    expect(gh.onClose).toHaveBeenCalledTimes(1);
+    expect(gh.onStatus).toHaveBeenLastCalledWith(t('net.rejoining'));
+    expect(hh.onGuestLeft).not.toHaveBeenCalled(); // the guest may be on its way back
+    vi.advanceTimersByTime(7000);
+    expect(hh.onGuestLeft).toHaveBeenCalledTimes(1);
+    close();
+  });
+
+  it('a short blink changes nothing', async () => {
+    const { hh, hConn, gh, gConn, close } = await start();
+    for (const c of [hConn, gConn]) c.peerConnection.turn('disconnected');
+    vi.advanceTimersByTime(4000);
+    for (const c of [hConn, gConn]) c.peerConnection.turn('connected');
+    vi.advanceTimersByTime(60000);
+    expect(gh.onClose).not.toHaveBeenCalled();
+    expect(hh.onGuestLeft).not.toHaveBeenCalled();
     close();
   });
 

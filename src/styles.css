@@ -869,7 +869,15 @@ button.card-lvl:hover {
   border-radius: 8px;
   font-size: 13px;
   z-index: 10;
+  width: max-content;
+  white-space: normal;
+  text-align: center;
   max-width: 92vw;
+}
+/* on screens that scroll: stays in view and never takes a tap */
+.net-note.over-screen {
+  position: fixed;
+  pointer-events: none;
 }
 .board3d .turn-banner {
   top: calc(50% - 30px);

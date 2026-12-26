@@ -258,6 +258,23 @@ const SEAT_CHECK = 5000;
 /** How long a guest whose direct link dropped keeps asking for its game back. */
 const REJOIN_FOR = 120000;
 
+/** A direct link silent for this long is dead. The host waits longer: the guest is the one who comes back. */
+const GUEST_SILENCE = 5000;
+const HOST_SILENCE = 12000;
+
+/**
+ * Calls `onDead` when a direct link stays cut. PeerJS waits for the browser to give the link up, which can
+ * take over a minute ('disconnected' all that time); a short blink heals by itself.
+ */
+function watchLink(c: DataConnection, silence: number, onDead: () => void) {
+  const pc = (c as { peerConnection?: RTCPeerConnection }).peerConnection;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  pc?.addEventListener('iceconnectionstatechange', () => {
+    clearTimeout(timer);
+    if (pc.iceConnectionState === 'disconnected') timer = setTimeout(onDead, silence);
+  });
+}
+
 /** Somebody at the host's table, or asking for the seat. `conn` is null over the relay. */
 interface Guest {
   id: string;
@@ -399,6 +416,8 @@ export function host(h: HostHandlers, wantedCode?: string): Link {
       const id = newId();
       // sent right after hello, so it may come before the seat is given
       let looks: NetMsg | null = null;
+      // closing it runs the 'close' handler below
+      c.on('open', () => watchLink(c, HOST_SILENCE, () => c.close()));
       c.on('data', (m) => {
         if (closed || !isNetMsg(m)) return;
         if (m.k === 'hello') {
@@ -594,6 +613,7 @@ export function join(code: string, name: string, h: GuestHandlers): Link {
         clearTimeout(fallbackTimer);
         conn!.send({ k: 'hello', name, id: me } satisfies NetMsg);
         h.onOpen();
+        watchLink(conn!, GUEST_SILENCE, () => !bye && useRelay(undefined, true));
       });
       conn.on('data', (d) => {
         if (via !== 'rtc' || done || !isNetMsg(d)) return;
