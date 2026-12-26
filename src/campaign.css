@@ -216,6 +216,20 @@
 }
 
 /* ---------- Saga: progress, rewards, trials ---------- */
+.btn.saga-next {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+  max-width: 400px;
+}
+.saga-next small {
+  font-size: 13px;
+}
+.saga-next b {
+  overflow-wrap: anywhere;
+}
 .saga-progress {
   width: 100%;
   max-width: 400px;

@@ -509,6 +509,8 @@ export const uk = {
   'saga.prizeValGot': '{name} ✓',
   'saga.locked': 'Ще закрито',
   'saga.fight': 'До бою',
+  'saga.next': 'Наступний суперник Саги',
+  'saga.nextTrial': 'Випробування {n}',
   'saga.done': 'Сагу пройдено. Далі: Випробування.',
   'saga.beaten': 'Переможено {n}/{total}',
   'saga.barAria': 'Прогрес Саги',

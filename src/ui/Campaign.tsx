@@ -207,10 +207,18 @@ export function Campaign({ onFight }: { onFight: (foe: Foe) => void }) {
   const beaten = sagaBeaten(progress);
   const trial = currentTrial(progress);
   const open = trialsOpen(progress);
+  const nextFoe = sagaDone(progress) ? trial : SAGA[progress.unlocked];
 
   return (
     <div className="screen saga">
       <h2 className="title-sm saga-head">{t('saga.title')}</h2>
+      {/* the path is long: the way back into it stays on top (a new player has the first foe right here anyway) */}
+      {beaten > 0 && (
+        <button className="btn primary saga-next" onClick={() => onFight(nextFoe)}>
+          <small>{t('saga.next')}</small>
+          <b>{nextFoe.kind === 'trial' ? t('saga.nextTrial', { n: nextFoe.index + 1 }) : foeName(nextFoe)}</b>
+        </button>
+      )}
       {/* a new player starts on the Saga's first foe; the daily card waits below the path */}
       {beaten > 0 && <DailyCard daily={daily} today={today} onFight={onFight} />}
       <div className="saga-progress">
