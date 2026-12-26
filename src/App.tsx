@@ -578,11 +578,12 @@ export default function App() {
     link.current = join(c, name1 || t('player.guest'), {
       onOpen: () => {
         if (!live()) return;
-        sfx.join();
+        // back after a drop: the sound comes with the state
+        if (!lost) sfx.join();
         sendLooks();
         setNet('');
       },
-      onStatus: (s) => live() && setNet(s),
+      onStatus: (s) => live() && !resigned.current && setNet(s),
       onMsg: (m) => {
         if (!live()) return;
         if (m.k === 'emote') return onEmote(m);
@@ -610,7 +611,14 @@ export default function App() {
         opponentGone.current = true;
         setNet(t('net.hostLost'));
       },
-      onError: (e) => live() && setError(e),
+      onError: (e) => {
+        if (!live()) return;
+        setError(e);
+        // the seat went to someone else in the middle of a game: the lobby error is not on screen
+        if (!gameRef.current) return;
+        opponentGone.current = true;
+        setNet(e);
+      },
     });
   };
 

@@ -303,30 +303,56 @@ describe('relay game when a connection blinks', () => {
     gc[0].emit('connect');
     deliver(gc[0], hc[0]);
     expect(hh.onGuest).toHaveBeenLastCalledWith('Guest');
-    // and gives it back when the newer one returns
+    // and keeps it when the other one returns
+    hc[0].published.length = 0; // the refusal from before was never delivered
     say('other', 'o4', { k: 'hello', name: 'Other' });
-    expect(hh.onGuest).toHaveBeenLastCalledWith('Other');
+    deliver(hc[0], gc[0]);
+    deliver(gc[0], hc[0]);
+    vi.advanceTimersByTime(6000);
+    expect(hh.onGuest).toHaveBeenLastCalledWith('Guest');
     say('other', 'o5', action);
-    expect(hh.onMsg).toHaveBeenCalledTimes(2);
+    expect(hh.onMsg).toHaveBeenCalledTimes(1);
     close();
   });
 
-  it.each([
-    ['X Y -Y X Y', 'Y'],
-    ['X Y -Y X Z Y', 'Z'],
-    ['X Y Z -Z X Y', 'Y'],
-    ['X Y Z X Y', 'Z'],
-    ['X Y -Y X -X Y X', 'Y'],
-  ])('the newest guest around has the seat: %s', async (steps, seated) => {
-    const { hh, hc, close } = await start();
-    let n = 0;
-    const say = (from: string, m: unknown) => hc[0].emit('message', '', JSON.stringify({ from, id: `s${n++}`, m }));
-    for (const s of steps.split(' ')) say(s.replace('-', ''), s[0] === '-' ? { k: 'bye' } : { k: 'hello', name: s });
-    for (const g of ['X', 'Y', 'Z']) {
-      hh.onMsg.mockClear();
-      say(g, { k: 'action', action: { type: 'keep' } });
-      expect(hh.onMsg).toHaveBeenCalledTimes(g === seated ? 1 : 0);
-    }
+  it('a third person with the code does not take the seat of a guest who is there', async () => {
+    const { hh, hc, gh, gc, close } = await start();
+    const th = { onOpen: vi.fn(), onStatus: vi.fn(), onMsg: vi.fn(), onClose: vi.fn(), onError: vi.fn() };
+    const third = join('12345', 'Third', th);
+    await flush();
+    const tc = fakes.clients.splice(0) as FakeClient[];
+    tc[0].emit('connect');
+    deliver(tc[0], hc[0]);
+    // guests share a topic: everything the host says reaches both
+    const toGuests = () => hc[0].published.splice(0).forEach((x) => [gc[0], tc[0]].forEach((c) => c.emit('message', '', x.payload)));
+    toGuests(); // ping
+    deliver(gc[0], hc[0]); // pong
+    toGuests(); // full
+    expect(th.onError).toHaveBeenCalledWith(t('net.full'));
+    expect(th.onOpen).not.toHaveBeenCalled();
+    expect(th.onMsg).not.toHaveBeenCalled();
+    expect(gh.onError).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(10000);
+    expect(hh.onGuest).toHaveBeenCalledTimes(1);
+    expect(hh.onGuestLeft).not.toHaveBeenCalled();
+    third.close();
+    close();
+  });
+
+  it('a guest who reloaded the page (twice) gets the seat back from its silent old self', async () => {
+    const { hh, hostLink, hc, close } = await start();
+    const say = (from: string, id: string, m: unknown) => hc[0].emit('message', '', JSON.stringify({ from, id, m }));
+    say('new1', '1', { k: 'hello', name: 'Guest' });
+    vi.advanceTimersByTime(2000);
+    say('new2', '2', { k: 'hello', name: 'Guest' });
+    expect(hh.onGuest).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(3000);
+    expect(hh.onGuest).toHaveBeenCalledTimes(2);
+    say('new2', '3', { k: 'action', action: { type: 'keep' } });
+    expect(hh.onMsg).toHaveBeenCalledTimes(1);
+    hostLink.send(state(2));
+    const last = JSON.parse(hc[0].published.slice(-1)[0].payload);
+    expect([last.to, last.m.k]).toEqual(['new2', 'state']);
     close();
   });
 
@@ -351,6 +377,8 @@ describe('relay game when a connection blinks', () => {
     const c = new FakeConn();
     (fakes.peers[0] as FakePeer).emit('connection', c);
     c.emit('data', { k: 'hello', name: 'Direct' });
+    vi.advanceTimersByTime(5000); // the relay guest does not answer
+    expect(hh.onGuest).toHaveBeenLastCalledWith('Direct');
     act('a2');
     expect(hh.onMsg).toHaveBeenCalledTimes(1);
     // nor does it push out whoever plays after the direct guest
@@ -383,6 +411,113 @@ describe('relay game when a connection blinks', () => {
     hc[0].emit('connect');
     deliver(hc[0], gc[0]);
     expect(gh.onMsg).toHaveBeenLastCalledWith(state(1));
+    close();
+  });
+});
+
+describe('a direct game whose link drops', () => {
+  beforeEach(() => {
+    fakes.peers.length = 0;
+    fakes.clients.length = 0;
+    vi.useFakeTimers();
+    vi.stubGlobal('location', { search: '' });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  const start = async () => {
+    const hh = hostHandlers();
+    const hostLink = host(hh, '12345');
+    await flush();
+    const hp = fakes.peers.splice(0)[0] as FakePeer;
+    hp.open = true;
+    hp.emit('open');
+    await flush();
+    const hc = (fakes.clients.splice(0) as FakeClient[])[0];
+    hc.emit('connect');
+    const gh = { onOpen: vi.fn(), onStatus: vi.fn(), onMsg: vi.fn(), onClose: vi.fn(), onError: vi.fn() };
+    const guestLink = join('12345', 'Guest', gh);
+    await flush();
+    const gp = fakes.peers.splice(0)[0] as FakePeer;
+    const gConn = new FakeConn();
+    gp.connect = () => gConn;
+    gp.emit('open');
+    const hConn = new FakeConn();
+    hp.emit('connection', hConn);
+    gConn.emit('open');
+    gConn.sent.splice(0).forEach((m) => hConn.emit('data', m));
+    expect(hh.onGuest).toHaveBeenCalledTimes(1);
+    const close = () => {
+      guestLink.close();
+      hostLink.close();
+    };
+    return { hh, hostLink, hc, hp, hConn, gh, gConn, close };
+  };
+  const give = (from: FakeClient, to: FakeClient) => from.published.splice(0).forEach((x) => to.emit('message', '', x.payload));
+  const state = { k: 'state', state: { seq: 2, phase: 'roll', players: [] } } as unknown as NetMsg;
+
+  it.each([true, false])('goes on over the relay (host noticed the drop: %s)', async (noticed) => {
+    const { hh, hostLink, hc, hConn, gh, gConn, close } = await start();
+    if (noticed) hConn.close();
+    gConn.close();
+    expect(gh.onClose).toHaveBeenCalledTimes(1);
+    expect(gh.onStatus).toHaveBeenLastCalledWith(t('net.rejoining'));
+    await flush();
+    const gc = (fakes.clients.splice(0) as FakeClient[])[0];
+    gc.emit('connect');
+    give(gc, hc);
+    expect(hh.onGuest).toHaveBeenCalledTimes(2);
+    expect(hh.onGuestLeft).toHaveBeenCalledTimes(noticed ? 1 : 0);
+    expect(hConn.open).toBe(false);
+    hostLink.send(state);
+    give(hc, gc);
+    expect(gh.onMsg).toHaveBeenLastCalledWith(state);
+    give(gc, hc);
+    gc.emit('message', '', '{}');
+    vi.advanceTimersByTime(130000);
+    expect(gh.onError).not.toHaveBeenCalled();
+    expect(gh.onStatus).not.toHaveBeenCalledWith(t('net.hostLost'));
+    close();
+  });
+
+  it('gives up after a while when the host is really gone', async () => {
+    const { gh, gConn, close } = await start();
+    gConn.close();
+    await flush();
+    vi.advanceTimersByTime(120000);
+    expect(gh.onStatus).toHaveBeenLastCalledWith(t('net.hostLost'));
+    expect(gh.onError).not.toHaveBeenCalled();
+    close();
+  });
+
+  it('does not rejoin after the host said goodbye', async () => {
+    const { hostLink, hConn, gh, gConn, close } = await start();
+    hostLink.close();
+    hConn.sent.forEach((m) => gConn.emit('data', m));
+    gConn.close();
+    await flush();
+    expect(gh.onClose).toHaveBeenCalledTimes(1);
+    expect(fakes.clients).toHaveLength(0);
+    close();
+  });
+
+  it('a second direct guest is turned away while the first one answers', async () => {
+    const { hh, hp, hConn, gConn, close } = await start();
+    const c = new FakeConn();
+    hp.emit('connection', c);
+    c.emit('data', { k: 'hello', name: 'Third' });
+    c.emit('data', { k: 'action', action: { type: 'keep' } });
+    hConn.sent.splice(0).forEach((m) => gConn.emit('data', m));
+    gConn.sent.splice(0).forEach((m) => hConn.emit('data', m));
+    expect(c.sent).toEqual([{ k: 'full' }]);
+    vi.advanceTimersByTime(6000);
+    expect(c.open).toBe(false);
+    expect(hConn.open).toBe(true);
+    expect(hh.onGuest).toHaveBeenCalledTimes(1);
+    expect(hh.onGuestLeft).not.toHaveBeenCalled();
+    expect(hh.onMsg).not.toHaveBeenCalled();
     close();
   });
 });

@@ -50,7 +50,8 @@ const PEER_OPTS = { debug: 0, config: { iceServers: ICE } };
 export const EMOTE_COUNT = 6;
 
 export type NetMsg =
-  | { k: 'hello'; name: string }
+  /** `id` tells the host that a guest coming back another way is the same one. Older versions send none. */
+  | { k: 'hello'; name: string; id?: string }
   | { k: 'state'; state: GameState }
   | { k: 'action'; action: Action }
   /** A quick reaction (index into the reaction list). Not part of the game state. */
@@ -59,7 +60,12 @@ export type NetMsg =
   | { k: 'looks'; looks: { table: string; dice: string; bowl: string } }
   /** The sender left a running game on purpose (a forfeit), not a lost connection. */
   | { k: 'resign' }
-  | { k: 'bye' };
+  | { k: 'bye' }
+  /** The host checks that its guest is still there when someone else asks for the seat; the guest answers `pong`. */
+  | { k: 'ping' }
+  | { k: 'pong' }
+  /** The host turns this guest away: the seat is taken. */
+  | { k: 'full' };
 
 // ---------- relay (fallback transport) ----------
 
@@ -68,7 +74,10 @@ const topic = (code: string, box: 'host' | 'guest') => `runefall-duel/v1/${code}
 const newId = () => Math.random().toString(36).slice(2, 10);
 
 interface Relay {
-  send(m: NetMsg): void;
+  /** `to`: only for the side with this id. `everywhere`: on every broker, not just the one in use. */
+  send(m: NetMsg, to?: string, everywhere?: boolean): void;
+  /** Forget which broker is in use: the other side has changed. */
+  forget(): void;
   close(): void;
 }
 
@@ -81,9 +90,12 @@ export function isNetMsg(x: unknown): x is NetMsg {
   const m = x as Record<string, unknown>;
   switch (m.k) {
     case 'hello':
-      return typeof m.name === 'string';
+      return typeof m.name === 'string' && (m.id === undefined || typeof m.id === 'string');
     case 'bye':
     case 'resign':
+    case 'ping':
+    case 'pong':
+    case 'full':
       return true;
     case 'emote':
       return Number.isInteger(m.e) && (m.e as number) >= 0 && (m.e as number) < EMOTE_COUNT;
@@ -122,8 +134,8 @@ function relay(
   onMsg: (m: NetMsg, from: string, main: boolean) => void | false,
   onDead?: () => void,
   onBlink?: () => void,
+  me = newId(),
 ): Relay {
-  const me = newId();
   const outbox = inbox === 'host' ? 'guest' : 'host';
   const all: MqttClient[] = [];
   const ready = new Set<MqttClient>();
@@ -133,7 +145,7 @@ function relay(
   const queue: string[] = [];
   // ids of recently seen packets, oldest first (a small LRU)
   const seen = new Set<string>();
-  const pack = (m: NetMsg) => JSON.stringify({ from: me, id: newId(), m });
+  const pack = (m: NetMsg, to?: string) => JSON.stringify({ from: me, to, id: newId(), m });
   const publish = (c: MqttClient, p: string) => c.publish(topic(code, outbox), p, { qos: 1 });
   const targets = () => (preferred && ready.has(preferred) ? [preferred] : [...ready]);
   // the MQTT library is only downloaded when the relay is actually needed
@@ -169,13 +181,15 @@ function relay(
     });
     c.on('message', (_t, buf) => {
       if (closed) return;
-      let from: unknown, id: unknown, m: unknown;
+      let from: unknown, to: unknown, id: unknown, m: unknown;
       try {
-        ({ from, id, m } = JSON.parse(buf.toString()) as { from: unknown; id: unknown; m: unknown });
+        ({ from, to, id, m } = JSON.parse(buf.toString()) as Record<string, unknown>);
       } catch {
         return; // not ours
       }
       if (typeof from !== 'string' || from === me || !isNetMsg(m)) return;
+      // guests of one room share a topic: this one is for somebody else
+      if (typeof to === 'string' && to !== me) return;
       // the same packet over a second broker (or a QoS 1 redelivery): drop it. Goodbyes are
       // exempt: a broker re-sends the same last-will packet after each of its own blinks.
       if (typeof id === 'string' && m.k !== 'bye') {
@@ -194,10 +208,13 @@ function relay(
   };
   BROKERS.forEach((_, i) => void connect(i).catch(() => undefined));
   return {
-    send(m) {
+    forget() {
+      preferred = null;
+    },
+    send(m, to, everywhere) {
       if (closed) return;
-      const p = pack(m);
-      const t = targets();
+      const p = pack(m, to);
+      const t = everywhere ? [...ready] : targets();
       if (t.length) t.forEach((c) => publish(c, p));
       else queue.push(p);
     },
@@ -236,15 +253,23 @@ export interface HostHandlers {
   onError(e: string): void;
 }
 
+/** How long a silent guest keeps its seat once somebody else asks for it. */
+const SEAT_CHECK = 5000;
+/** How long a guest whose direct link dropped keeps asking for its game back. */
+const REJOIN_FOR = 120000;
+
+/** Somebody at the host's table, or asking for the seat. `conn` is null over the relay. */
+interface Guest {
+  id: string;
+  name: string;
+  conn: DataConnection | null;
+}
+
 export function host(h: HostHandlers, wantedCode?: string): Link {
   let code = wantedCode ?? makeCode();
   let Ctor: PeerCtor;
   let peer: Peer | undefined;
   let closed = false;
-  let conn: DataConnection | null = null;
-  // which transport the current guest uses
-  let via: 'rtc' | 'relay' | null = null;
-  let relayGuest: string | null = null;
   let rel: Relay | null = null;
   let relCode = '';
   /** The last state sent over the relay, to repeat after a connection blink. */
@@ -269,7 +294,7 @@ export function host(h: HostHandlers, wantedCode?: string): Link {
     relCode = code;
     rel = relay(code, 'host', onRelay, () => h.onError(noLib()), () => {
       // the guest may think the host is gone: any state tells it otherwise
-      if (via === 'relay' && lastState) rel?.send(lastState);
+      if (seat && !seat.conn && lastState) rel?.send(lastState, seat.id);
     });
   };
   /** Shows the code and listens on the relay. Also used when PeerJS can't reach its broker. */
@@ -282,39 +307,85 @@ export function host(h: HostHandlers, wantedCode?: string): Link {
   };
   // the PeerJS broker normally answers in a second or two; if it doesn't, a relay guest can still join
   const peerTimer = setTimeout(() => !peer?.open && openRoom(), 8000);
-  let lastGuest: { id: string; name: string } | null = null;
-  /**
-   * The order the relay guests first came in. Coming back online, an older one may have a free seat
-   * but never pushes a newer guest out, and gives the seat back when that one returns.
-   */
-  const arrival = new Map<string, number>();
+  /** The guest who plays. Nobody else gets the seat while this one answers. */
+  let seat: Guest | null = null;
+  /** The last guest seated: one that comes back after a false goodbye is let in again. */
+  let lastGuest: Guest | null = null;
+  /** Somebody else asked for the seat; they get it if the seated guest stays silent. */
+  let asking: Guest | null = null;
+  let seatTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const tell = (g: Guest, m: NetMsg, everywhere = false) => {
+    if (!g.conn) rel?.send(m, g.id, everywhere);
+    else if (g.conn.open) g.conn.send(m);
+  };
+  const stopAsking = () => {
+    clearTimeout(seatTimer);
+    asking = null;
+  };
+  const refuse = (g: Guest) => {
+    tell(g, { k: 'full' }, true);
+    // let the answer out first
+    if (g.conn) setTimeout(() => g.conn?.close(), 1000);
+  };
+  const seatGuest = (g: Guest) => {
+    if (asking?.id === g.id) stopAsking();
+    const old = seat;
+    seat = lastGuest = g;
+    if (old?.conn && old.conn !== g.conn) old.conn.close();
+    h.onGuest(g.name);
+  };
+  /** The one asking takes over. It may be on another broker than the previous guest. */
+  const seatAsking = () => {
+    const g = asking!;
+    rel?.forget();
+    seatGuest(g);
+  };
+  /** Somebody says hello. False when the seat is not theirs (yet). */
+  const claim = (g: Guest): boolean => {
+    if (!seat || seat.id === g.id) {
+      seatGuest(g);
+      return true;
+    }
+    // the seated guest may be long gone without a goodbye (e.g. the page was reloaded): ask it.
+    // After a second reload the latest one asking counts.
+    const checking = !!asking;
+    asking = g;
+    if (!checking) {
+      tell(seat, { k: 'ping' }, true);
+      seatTimer = setTimeout(() => !closed && seatAsking(), SEAT_CHECK);
+    }
+    return false;
+  };
+  /** The seated guest spoke: whoever asked for the seat is turned away. */
+  const seatAlive = () => {
+    if (!asking) return;
+    const g = asking;
+    stopAsking();
+    refuse(g);
+  };
+  const guestLeft = () => {
+    seat = null;
+    if (asking) seatAsking();
+    else h.onGuestLeft();
+  };
+
   const onRelay = (m: NetMsg, from: string, main: boolean): void | false => {
     if (closed) return;
-    if (m.k === 'hello') {
-      if (via === 'rtc' && conn?.open) return false; // already playing over a direct link
-      if (!arrival.has(from)) arrival.set(from, arrival.size);
-      if (relayGuest && arrival.get(from)! < arrival.get(relayGuest)!) return false;
-      via = 'relay';
-      relayGuest = from;
-      lastGuest = { id: from, name: m.name };
-      h.onGuest(m.name);
+    if (m.k === 'hello') return claim({ id: from, name: m.name, conn: null }) ? undefined : false;
+    // the same guest still talking after a false goodbye (its broker connection blinked): take it back
+    if (!seat && m.k === 'action' && lastGuest?.id === from) seatGuest({ ...lastGuest, conn: null });
+    if (!seat || seat.id !== from || seat.conn) {
+      // lost the seat while it was silent, and does not know yet
+      if (seat && seat.id !== from && m.k === 'action') rel?.send({ k: 'full' }, from, true);
+      return false;
+    }
+    if (m.k === 'bye') {
+      if (main) guestLeft();
       return;
     }
-    // the same guest still talking after a false goodbye (its broker connection blinked): take it back
-    if (!via && m.k === 'action' && lastGuest?.id === from) {
-      via = 'relay';
-      relayGuest = from;
-      h.onGuest(lastGuest.name);
-    }
-    if (from !== relayGuest) return false;
-    if (m.k === 'bye') {
-      if (!main) return;
-      if (via === 'relay') {
-        via = null;
-        relayGuest = null;
-        h.onGuestLeft();
-      }
-    } else h.onMsg(m);
+    seatAlive();
+    if (m.k !== 'pong') h.onMsg(m);
   };
 
   // `p` is the peer these handlers belong to: events from a replaced peer are ignored
@@ -324,30 +395,31 @@ export function host(h: HostHandlers, wantedCode?: string): Link {
       openRoom();
     });
     p.on('connection', (c) => {
-      if (p !== peer) return;
-      if (conn && conn.open) {
-        c.on('open', () => c.close());
-        return;
-      }
-      conn = c;
+      if (p !== peer || closed) return;
+      const id = newId();
+      // sent right after hello, so it may come before the seat is given
+      let looks: NetMsg | null = null;
       c.on('data', (m) => {
         if (closed || !isNetMsg(m)) return;
         if (m.k === 'hello') {
-          via = 'rtc';
-          // the seat is taken over the direct link: a relay guest has no say in this game any more
-          relayGuest = null;
-          lastGuest = null;
-          h.onGuest(m.name);
-        } else h.onMsg(m);
+          claim({ id: m.id ?? id, name: m.name, conn: c });
+          return;
+        }
+        if (seat?.conn !== c) {
+          if (m.k === 'looks') looks = m;
+          return;
+        }
+        if (m.k === 'bye') return guestLeft();
+        seatAlive();
+        if (looks && m.k !== 'looks') h.onMsg(looks);
+        looks = null;
+        if (m.k !== 'pong') h.onMsg(m);
       });
       c.on('close', () => {
-        if (conn === c) conn = null;
+        if (asking?.conn === c) stopAsking();
+        if (seat?.conn === c && !closed) guestLeft();
         // relay-only host: the direct game that kept this peer alive is over
-        if (relayOnly && !conn) dropPeer(p);
-        if (via === 'rtc' && !closed) {
-          via = null;
-          h.onGuestLeft();
-        }
+        if (relayOnly && !seat?.conn) dropPeer(p);
       });
     });
     p.on('error', (e) => {
@@ -359,7 +431,7 @@ export function host(h: HostHandlers, wantedCode?: string): Link {
           // code was lost on a reconnect) and the guest may have it: keep the code and take new
           // guests over the relay only. A direct game in progress keeps its peer until it ends.
           relayOnly = true;
-          if (!conn?.open) dropPeer(p);
+          if (!seat?.conn?.open) dropPeer(p);
           return;
         }
         // someone already uses this code: quietly pick another one
@@ -389,17 +461,18 @@ export function host(h: HostHandlers, wantedCode?: string): Link {
   );
   return {
     send(m) {
-      if (via === 'rtc' && conn?.open) conn.send(m);
-      else if (via === 'relay') {
-        if (m.k === 'state') lastState = m;
-        rel?.send(m);
-      }
+      if (!seat) return;
+      if (m.k === 'state') lastState = m;
+      tell(seat, m);
     },
     close() {
       closed = true;
       clearTimeout(peerTimer);
+      clearTimeout(seatTimer);
+      if (seat?.conn) tell(seat, { k: 'bye' });
       rel?.close();
-      peer?.destroy();
+      // let the goodbye (and a resign just before it) out first
+      setTimeout(() => peer?.destroy(), 300);
     },
   };
 }
@@ -437,15 +510,17 @@ export function join(code: string, name: string, h: GuestHandlers): Link {
   let via: 'rtc' | 'relay' | null = null;
   let rel: Relay | null = null;
   let done = false;
+  /** Who we are for the host, the same over a direct link and over the relay. */
+  const me = newId();
   let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
   // relay handshake: hello repeats until the host answers, then gives up after a while
   let hello: ReturnType<typeof setInterval> | undefined;
   let noAnswer: ReturnType<typeof setTimeout> | undefined;
 
   // Direct link failed or is too slow: go through the relay instead. `silent` is the error shown
-  // when the host never answers there either.
-  const useRelay = (silent = t('net.hostSilent')) => {
-    if (via || done) return;
+  // when the host never answers there either. `rejoin`: a running direct game lost its link.
+  const useRelay = (silent = t('net.hostSilent'), rejoin = false) => {
+    if (done || (rejoin ? via !== 'rtc' : via)) return;
     clearTimeout(fallbackTimer);
     via = 'relay';
     try {
@@ -454,17 +529,22 @@ export function join(code: string, name: string, h: GuestHandlers): Link {
       /* ignore */
     }
     peer?.destroy();
-    h.onStatus?.(t('net.viaServer'));
+    if (rejoin) h.onClose();
+    h.onStatus?.(t(rejoin ? 'net.rejoining' : 'net.viaServer'));
     let opened = false;
     // the host may not be listening yet: say hello again until it answers
     hello = setInterval(() => !opened && !done && rel?.send({ k: 'hello', name }), 2500);
     noAnswer = setTimeout(() => {
       clearInterval(hello);
-      if (!opened && !done) h.onError(silent);
-    }, 20000);
+      if (opened || done) return;
+      if (rejoin) h.onStatus?.(t('net.hostLost'));
+      else h.onError(silent);
+    }, rejoin ? REJOIN_FOR : 20000);
     rel = relay(code, 'guest', (m, _from, main) => {
       if (done) return;
       if (m.k === 'bye') return main ? h.onClose() : undefined;
+      if (m.k === 'ping') return rel?.send({ k: 'pong' });
+      if (m.k === 'full') return turnedAway();
       if (!opened) {
         opened = true;
         clearInterval(hello);
@@ -481,11 +561,30 @@ export function join(code: string, name: string, h: GuestHandlers): Link {
     }, () => {
       // the host may have let this guest go: join again, it answers with the current state
       if (opened && !done) rel?.send({ k: 'hello', name });
-    });
+    }, me);
     rel.send({ k: 'hello', name });
   };
 
+  /** Somebody else has the seat. */
+  const turnedAway = () => {
+    close();
+    h.onError(t('net.full'));
+  };
+  const close = () => {
+    if (done) return;
+    done = true;
+    clearTimeout(fallbackTimer);
+    clearInterval(hello);
+    clearTimeout(noAnswer);
+    if (via === 'rtc' && conn?.open) conn.send({ k: 'bye' } satisfies NetMsg);
+    rel?.close();
+    // let the goodbye (and a resign just before it) out first
+    setTimeout(() => peer?.destroy(), 300);
+  };
+
   const wire = (peer: Peer) => {
+    // the host said goodbye: the link closing after that is no accident
+    let bye = false;
     peer.on('open', () => {
       h.onStatus?.(t('net.searching'));
       conn = peer.connect(PREFIX + code, { reliable: true });
@@ -493,14 +592,21 @@ export function join(code: string, name: string, h: GuestHandlers): Link {
         if (via) return;
         via = 'rtc';
         clearTimeout(fallbackTimer);
-        conn!.send({ k: 'hello', name } satisfies NetMsg);
+        conn!.send({ k: 'hello', name, id: me } satisfies NetMsg);
         h.onOpen();
       });
       conn.on('data', (d) => {
-        if (via === 'rtc' && !done && isNetMsg(d)) h.onMsg(d);
+        if (via !== 'rtc' || done || !isNetMsg(d)) return;
+        if (d.k === 'ping') conn?.send({ k: 'pong' } satisfies NetMsg);
+        else if (d.k === 'full') turnedAway();
+        else if (d.k === 'bye') {
+          bye = true;
+          h.onClose();
+        } else h.onMsg(d);
       });
       conn.on('close', () => {
-        if (via === 'rtc' && !done) h.onClose();
+        // the same game goes on over the relay, if the host is still there
+        if (via === 'rtc' && !done && !bye) useRelay(undefined, true);
       });
       conn.on('error', () => useRelay());
       const pc = (conn as unknown as { peerConnection?: RTCPeerConnection }).peerConnection;
@@ -537,13 +643,6 @@ export function join(code: string, name: string, h: GuestHandlers): Link {
       if (via === 'rtc' && conn?.open) conn.send(m);
       else if (via === 'relay') rel?.send(m);
     },
-    close() {
-      done = true;
-      clearTimeout(fallbackTimer);
-      clearInterval(hello);
-      clearTimeout(noAnswer);
-      rel?.close();
-      peer?.destroy();
-    },
+    close,
   };
 }
