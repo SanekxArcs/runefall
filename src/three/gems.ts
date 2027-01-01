@@ -4,6 +4,7 @@ import { auroraTime } from './aurora';
 import { GEM_LOOKS, type GemId } from './gemLooks';
 import { cells, dataTex, fbm, paintPixels, rng } from './paint';
 import { gemGeometries, gemMaterial } from './props';
+import { glowTexture } from './textures';
 
 // The life stones. Up to HP_LIMIT of them lie on each side, so a stone is one small mesh, and a
 // whole side shares a handful of shapes and materials (GemKit). What is caught inside a stone is
@@ -23,6 +24,8 @@ export interface GemKit {
   mats: THREE.MeshPhysicalMaterial[];
   /** Lit from inside: a stone in the moment it breaks. */
   hit: THREE.MeshPhysicalMaterial;
+  /** Light a stone throws on the table round it. */
+  halo?: { shape: THREE.BufferGeometry; mat: THREE.MeshBasicMaterial };
 }
 
 // ---------- shapes ----------
@@ -159,34 +162,26 @@ const SHAPES: Record<GemId, () => THREE.BufferGeometry[]> = {
       });
     }),
 
-  // a snow star that never melts: six ridged arms, each with a pair of barbs
+  // a block sawn out of a glacier, its corners melted off; a heart is frozen in the middle
   'gem-ice': () =>
-    [0, 1].map((k) => {
+    [0, 1, 2].map((k) => {
+      const r = rng(140 + k);
+      const [a, b] = [0.142 + r() * 0.006, 0.132 + r() * 0.008];
+      const c = 0.036;
+      const plan: [number, number][] = [[-a + c, b], [a - c, b], [a, b - c], [a, -b + c], [a - c, -b], [-a + c, -b], [-a, -b + c], [-a, b - c]];
+      // no two edges quite parallel: it was broken off, not cast
+      const lean = [(r() - 0.5) * 0.1, (r() - 0.5) * 0.1];
+      const rows = [{ k: 0.8, y: 0.125 }, { k: 0.98, y: 0.085 }, { k: 1, y: -0.045 }, { k: 0.9, y: FOOT }].map(({ k: s, y }) =>
+        plan.map(([x, z]) => new THREE.Vector3(x * s + lean[0] * y, y > 0.05 ? y + x * lean[1] * 0.6 : y, z * s + lean[1] * y)),
+      );
       const tri: THREE.Vector3[] = [];
-      const y0 = -0.012;
-      const blade = (x0: number, z0: number, a: number, len: number, w: number, h: number) => {
-        const P = (along: number, side: number, y: number) =>
-          new THREE.Vector3(x0 + Math.cos(a) * along - Math.sin(a) * side, Math.max(FOOT, y0 + y), z0 + Math.sin(a) * along + Math.cos(a) * side);
-        const wide = len * 0.62;
-        const tip = P(len, 0, 0);
-        const back = P(0, 0, h);
-        const under = P(0, 0, -h);
-        const top = P(wide, 0, h * 0.92);
-        const low = P(wide, 0, -h * 0.92);
-        for (const s of [1, -1]) {
-          const root = P(0, s * w * 0.62, 0);
-          const edge = P(wide, s * w, 0);
-          const f = [back, top, root, top, edge, root, top, tip, edge, under, root, low, low, root, edge, low, edge, tip];
-          for (let i = 0; i < f.length; i += 3) tri.push(...(s > 0 ? [f[i], f[i + 2], f[i + 1]] : [f[i], f[i + 1], f[i + 2]]));
-        }
-      };
-      for (let i = 0; i < 6; i++) {
-        const a = (i / 6) * TAU;
-        blade(0, 0, a, 0.187, 0.027, 0.066);
-        const q = k ? 0.108 : 0.092;
-        for (const s of [1, -1]) blade(Math.cos(a) * q, Math.sin(a) * q, a + s * 1.05, k ? 0.052 : 0.066, 0.0125, 0.04);
+      const n = plan.length;
+      const mid = (row: THREE.Vector3[]) => row.reduce((s, p) => s.add(p), new THREE.Vector3()).divideScalar(n);
+      for (let i = 0; i < n; i++) {
+        const m = (i + 1) % n;
+        tri.push(mid(rows[0]), rows[0][i], rows[0][m], mid(rows[3]), rows[3][m], rows[3][i]);
+        for (let j = 0; j < 3; j++) tri.push(rows[j][i], rows[j + 1][i], rows[j + 1][m], rows[j][i], rows[j + 1][m], rows[j][m]);
       }
-      tri.push(...cut(6, (t) => [Math.cos(t) * 0.056, Math.sin(t) * 0.056], [{ k: 0.45, y: 0.088 }, { k: 1, y: 0.04 }, { k: 1, y: -0.05 }, { k: 0.6, y: FOOT }]));
       return facets(tri);
     }),
 
@@ -388,15 +383,32 @@ const MATERIAL: Record<GemId, () => THREE.MeshPhysicalMaterial> = {
     ),
   'gem-ice': () =>
     within(
-      physical({ color: '#2c86bc', emissive: '#0a3c66', emissiveIntensity: 0.5, roughness: 0.05, ior: 1.6, envMapIntensity: 2.6 }),
+      physical({ color: '#9ed3ea', emissive: '#000000', roughness: 0.1, ior: 1.31, envMapIntensity: 1.5 }),
       'ice',
-      // clear in the thick of it, white frost grown over the tips, a cold light along the ridges
-      `${FACETS}
-       float far = length(P.xz);
-       float frost = smoothstep(0.12, 0.185, far);
-       float core = exp(-far * far * 150.0);
-       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.93, 0.98, 1.0), frost * 0.85);
-       totalEmissiveRadiance += vec3(0.22, 0.72, 1.0) * (0.04 + 0.85 * spark * (1.0 - frost * 0.6)) + vec3(0.6, 0.9, 1.0) * core * 0.25 * inside;`,
+      `// the heart faces whoever looks, and lags behind the faces of the block as it turns
+       vec3 flatN = normalize(cross(dFdx(P), dFdy(P)));
+       vec3 from = P - vec3(0.0, 0.02, 0.0) + flatN * 0.004;
+       vec3 off = from - V * dot(from, V);
+       vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), V) + vec3(1e-4, 0.0, 0.0));
+       float beat = 1.0 + 0.05 * pow(0.5 + 0.5 * sin(uTime * 2.2), 6.0);
+       vec2 q = vec2(abs(dot(off, right)), dot(off, cross(V, right))) / (0.128 * beat) + vec2(0.0, 0.56);
+       // distance to the outline of a heart that stands on its point
+       vec2 tip = q - 0.5 * max(q.x + q.y, 0.0);
+       vec2 dip = q - vec2(0.0, 1.0);
+       float d = q.y + q.x > 1.0 ? length(q - vec2(0.25, 0.75)) - 0.3536 : sqrt(min(dot(dip, dip), dot(tip, tip))) * sign(q.x - q.y);
+       float heart = smoothstep(0.03, -0.03, d);
+       float swell = smoothstep(0.0, -0.3, d);
+       // clear blue in the faces, white with frost along every edge, one crack through it
+       vec3 a = abs(P - vec3(0.0, 0.02, 0.0)) / vec3(0.145, 0.108, 0.136);
+       float most = max(a.x, max(a.y, a.z));
+       float least = min(a.x, min(a.y, a.z));
+       float rim = smoothstep(0.66, 0.97, a.x + a.y + a.z - most - least);
+       float vein = smoothstep(0.009, 0.0, abs(P.x * 0.8 + P.z * 0.55 + P.y * 0.35 - 0.085 + 0.012 * sin(P.z * 60.0)));
+       float frost = clamp(rim * 0.85 + vein * 0.55, 0.0, 1.0) * (1.0 - heart);
+       float halo = smoothstep(0.32, 0.0, d) * (1.0 - heart);
+       diffuseColor.rgb = mix(mix(vec3(0.16, 0.5, 0.72), vec3(0.86, 0.96, 1.0), frost), vec3(0.34, 0.0, 0.015), heart);
+       totalEmissiveRadiance += (vec3(0.03, 0.17, 0.27) * (0.4 + 0.6 * inside) + vec3(0.1, 0.16, 0.18) * frost) * (1.0 - heart) + vec3(0.3, 0.02, 0.05) * halo * halo;
+       totalEmissiveRadiance += heart * (vec3(0.42, 0.005, 0.02) + vec3(0.5, 0.03, 0.045) * swell);`,
     ),
   'gem-ember': () =>
     within(
@@ -405,15 +417,17 @@ const MATERIAL: Record<GemId, () => THREE.MeshPhysicalMaterial> = {
       `vec3 N = abs(normalize(cross(dFdx(P), dFdy(P))));
        N = pow(N, vec3(6.0));
        N /= N.x + N.y + N.z;
-       vec3 q = P * 3.0;
+       vec3 q = P * 2.3;
        vec2 tx = texture2D(uInner, q.zy).rg * N.x + texture2D(uInner, q.xz + 0.37).rg * N.y + texture2D(uInner, q.xy + 0.71).rg * N.z;
        // it breathes: slowly, and not all of it at once
        float breath = 0.78 + 0.22 * sin(uTime * 1.7 + q.x * 5.0 + q.z * 3.0);
        float low = smoothstep(0.13, -0.08, P.y);
-       float heat = clamp(tx.r * (0.95 + low * 0.4) + low * 0.42, 0.0, 1.0) * breath;
-       float ash = smoothstep(0.6, 0.78, tx.g) * smoothstep(0.03, 0.11, P.y) * (1.0 - tx.r);
+       // the edge against the table burns hottest: that line is what shows it on dark wood
+       float edge = pow(1.0 - inside, 1.6);
+       float heat = clamp(tx.r * (1.0 + low * 0.4) + low * 0.55 + edge * 0.75, 0.0, 1.15) * breath;
+       float ash = smoothstep(0.6, 0.78, tx.g) * smoothstep(0.03, 0.11, P.y) * (1.0 - tx.r) * (1.0 - edge);
        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.3, 0.29, 0.29), ash * 0.55);
-       totalEmissiveRadiance += vec3(3.0, 0.5, 0.012) * heat * heat + vec3(1.2, 0.7, 0.08) * pow(heat, 5.0);`,
+       totalEmissiveRadiance += vec3(3.4, 0.62, 0.015) * heat * heat + vec3(1.5, 1.0, 0.14) * pow(heat, 5.0);`,
       { map: coalTexture() },
     ),
   'gem-moon': () =>
@@ -455,17 +469,28 @@ export function gemKit(id: GemId): GemKit {
   hit.emissive.set(GEM_LOOKS[id].hit);
   hit.emissiveIntensity = 1.5;
   base.dispose();
-  return { id, shapes: gemShapes(id), mats, hit };
+  const glow = GEM_LOOKS[id].halo;
+  const halo = glow && {
+    shape: new THREE.PlaneGeometry(0.72, 0.72).rotateX(-Math.PI / 2).translate(0, FOOT + 0.02, 0),
+    mat: new THREE.MeshBasicMaterial({ map: glowTexture(glow[0], glow[1]), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }),
+  };
+  return { id, shapes: gemShapes(id), mats, hit, halo };
 }
 
 /** A stone of the pile; its place in the pile decides its shape and shade. */
 export function dressGem(m: THREE.Mesh, kit: GemKit, j: number) {
   m.geometry = kit.shapes[j % kit.shapes.length];
   m.material = kit.mats[(j * 7 + (j >> 2)) % kit.mats.length];
+  if (kit.halo && !m.children.length) m.add(new THREE.Mesh());
+  if (!kit.halo) m.clear();
+  else Object.assign(m.children[0], { geometry: kit.halo.shape, material: kit.halo.mat });
 }
 
 export function disposeGems(kit: GemKit) {
   kit.shapes.forEach((g) => g.dispose());
+  kit.halo?.shape.dispose();
+  kit.halo?.mat.map?.dispose();
+  kit.halo?.mat.dispose();
   for (const m of [...kit.mats, kit.hit]) {
     (m as typeof m & { inner?: THREE.Texture }).inner?.dispose();
     m.dispose();

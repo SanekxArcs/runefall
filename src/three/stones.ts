@@ -138,21 +138,23 @@ const SHAPES: Record<Sculpted, (seed: number) => THREE.BufferGeometry> = {
     return assemble([top], [under, edge], thread);
   },
 
-  // a forged plate: clipped corners, two straps riveted across it
+  // forged like an axe with a blade at either end; a chain closes the waist on both sides
   'stone-iron': (seed) => {
     const r = rng(seed * 17 + 1);
-    const j = () => (r() - 0.5) * 0.014;
-    const [x, y, c] = [STONE_W + 0.012, 0.615, 0.11];
-    const plate = slab(outline([[-x + c, -y + j()], [x - c, -y + j()], [x + j(), -y + c], [x + j(), y - c], [x - c, y + j()], [-x + c, y + j()], [-x + j(), y - c], [-x + j(), -y + c]]), 0.085, 0.014, STONE_BOX.z0);
-    const [front, body] = split(plate);
-    const fittings: THREE.BufferGeometry[] = [];
-    for (const s of [1, -1]) {
-      fittings.push(slab(outline([[-x - 0.012, -0.05], [x + 0.012, -0.05], [x + 0.012, 0.05], [-x - 0.012, 0.05]]), 0.028, 0.008, 0.053).translate(0, s * 0.455, 0));
-      for (const px of [-0.33, 0, 0.33]) fittings.push(ball(px, s * 0.455, 0.08, 0.034, 0.75));
-      // the strap bends down round the edge
-      for (const e of [1, -1]) fittings.push(new THREE.BoxGeometry(0.018, 0.1, 0.09).translate(e * (x + 0.006), s * 0.455, 0.02));
-    }
-    return assemble([front], [body], fittings);
+    const s = new THREE.Shape();
+    s.moveTo(-0.42, 0.5).quadraticCurveTo(0, 0.74, 0.42, 0.5).quadraticCurveTo(0.3, 0.42, 0.3, 0.2).lineTo(0.3, -0.2);
+    s.quadraticCurveTo(0.3, -0.42, 0.42, -0.5).quadraticCurveTo(0, -0.74, -0.42, -0.5).quadraticCurveTo(-0.3, -0.42, -0.3, -0.2).lineTo(-0.3, 0.2).quadraticCurveTo(-0.3, 0.42, -0.42, 0.5);
+    const [front, body] = split(slab(s, 0.1, 0.018, STONE_BOX.z0));
+    const links: THREE.BufferGeometry[] = [];
+    for (const side of [-1, 1])
+      for (let k = 0; k < 7; k++) {
+        // every other link stands on its edge, and the chain hangs a little
+        const u = (k - 3) / 3;
+        const link = new THREE.TorusGeometry(0.036, 0.0125, 6, 12).scale(0.8, 1.45, 1);
+        link.rotateY(k % 2 ? 1.25 : 0.12).rotateZ(side * u * 0.12 + (r() - 0.5) * 0.12);
+        links.push(link.translate(side * (0.375 - 0.022 * (1 - u * u)), u * 0.27, 0.022));
+      }
+    return assemble([front], [body], links);
   },
 
   // chopped out of a frozen lake: a slab with a crown of splinters
@@ -316,21 +318,44 @@ const SKINS: Record<Sculpted, () => Skin> = {
   },
 
   'stone-iron': () => {
-    const dent = cells(7, 14);
+    const dent = cells(9, 14);
     return {
       base: face((u, v, x, y, out) => {
-        const [d] = dent(u, v * 1);
+        const q = Math.abs(x);
+        const w = Math.abs(y);
+        // the outline again: how far this place is from the blade and from the side (see the shape)
+        const k = Math.min(1, Math.max(0, (x + 0.42) / 0.84));
+        const blade = 0.5 + 0.48 * k * (1 - k) - w;
+        const t = w < 0.2 ? 0 : (0.44 - Math.sqrt(Math.max(0, 0.1936 - 0.56 * (w - 0.2)))) / 0.28;
+        const side = 0.3 + 0.12 * t * t - q;
         const old = fbm(u, v, 5, 7, 4, 3);
-        const grain = noise2(u, v, 120, 190, 4);
-        const rust = smooth(0.58, 0.74, fbm(u, v, 5, 8, 5, 19) + quiet(x, y) * 0.08) * 0.85;
-        const t = 0.7 + d * 0.4 + (old - 0.5) * 0.5 + (grain - 0.5) * 0.1;
-        out[0] = 100 * t * (1 - rust) + 112 * rust * t;
-        out[1] = 105 * t * (1 - rust) + 56 * rust * t;
-        out[2] = 113 * t * (1 - rust) + 34 * rust * t;
-        out[3] = Math.min(1, d * d * 1.1) * 0.5 + 0.2 + rust * 0.08 + (grain - 0.5) * 0.1;
+        const grain = noise2(u, v, 170, 24, 4);
+        const [d] = dent(u, v);
+        // dark hammered field, silver beaten into cut lines, and the blades ground bright
+        const ground = smooth(0.088, 0.078, blade);
+        const line = (at: number, half: number, dist: number) => smooth(half + 0.004, half - 0.002, Math.abs(dist - at));
+        const wave = 0.137 + 0.013 * Math.sin(x * 62);
+        const inBand = smooth(0.026, 0.034, side);
+        let silver = Math.max(line(0.106, 0.005, blade), line(0.168, 0.005, blade), line(wave, 0.0055, blade) * smooth(0.02, 0.05, side)) * inBand;
+        // the border of the waist, with a row of punched dots inside it
+        silver = Math.max(silver, line(0.03, 0.006, side) * smooth(0.1, 0.112, blade));
+        const dots = Math.hypot(side - 0.055, (((w / 0.042) % 1) - 0.5) * 0.042);
+        silver = Math.max(silver, smooth(0.0115, 0.0075, dots) * smooth(0.19, 0.2, blade));
+        silver *= 1 - ground;
+        const dark = 0.72 + d * 0.4 + (old - 0.5) * 0.5;
+        const c = [46 * dark, 50 * dark, 60 * dark];
+        const steel = 0.86 + (grain - 0.5) * 0.3 + (old - 0.5) * 0.16 + smooth(0.02, 0, blade) * 0.2;
+        const inlay = 0.9 + (old - 0.5) * 0.3;
+        for (let i = 0; i < 3; i++) {
+          c[i] += ([176, 184, 196][i] * steel - c[i]) * ground;
+          c[i] += ([226, 226, 220][i] * inlay - c[i]) * silver;
+          out[i] = c[i];
+        }
+        // the blade falls away toward its edge; the silver stands a hair proud
+        out[3] = 0.55 - (1 - Math.min(1, blade / 0.088)) * 0.45 * ground + d * d * 0.22 * (1 - ground) + silver * 0.3;
       }),
       relief: 3.4,
-      material: { roughness: 0.46, metalness: 0.72, envMapIntensity: 1.7 },
+      material: { roughness: 0.4, metalness: 0.58, envMapIntensity: 1.7 },
       bed: { width: 18, blur: 1.5 },
     };
   },
@@ -542,7 +567,7 @@ const std = (o: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardM
 const BODY: Record<StoneId, () => THREE.MeshStandardMaterial[]> = {
   'stone-slate': () => [stoneSideMaterial()],
   'stone-birch': () => [std({ color: '#a9774c', roughness: 0.85, side: THREE.DoubleSide, envMapIntensity: 0.4 }), std({ color: '#a8281e', roughness: 0.8, envMapIntensity: 0.4 })],
-  'stone-iron': () => [std({ color: '#55585e', metalness: 0.8, roughness: 0.48, envMapIntensity: 1.6 }), std({ color: '#82878f', metalness: 0.85, roughness: 0.36, envMapIntensity: 1.9 })],
+  'stone-iron': () => [std({ color: '#7c828c', metalness: 0.75, roughness: 0.4, envMapIntensity: 1.8 }), std({ color: '#b4bac4', metalness: 0.75, roughness: 0.34, envMapIntensity: 2 })],
   'stone-ice': () => [std({ color: '#a4dcf2', roughness: 0.08, metalness: 0.1, emissive: '#1a6a94', emissiveIntensity: 0.4, envMapIntensity: 1.9, flatShading: true })],
   'stone-ember': () => [std({ color: '#2c2420', roughness: 0.85, envMapIntensity: 0.4 }), std({ color: '#1a0600', emissive: '#ff4a08', emissiveIntensity: 1.5 })],
   'stone-bone': () => [std({ color: '#d3bd8c', roughness: 0.5, envMapIntensity: 0.7 }), std({ color: '#8a8d90', metalness: 0.85, roughness: 0.4, envMapIntensity: 1.6 })],
