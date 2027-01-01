@@ -37,9 +37,9 @@ const ON_SALE: Record<PackId, boolean> = {
   dice: true,
   tables: true,
   bowls: true,
-  coins: false,
-  gems: false,
-  stones: false,
+  coins: true,
+  gems: true,
+  stones: true,
   all: true,
   support: true,
 };

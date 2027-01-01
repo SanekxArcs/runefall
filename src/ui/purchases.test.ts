@@ -149,9 +149,9 @@ describe('packs', () => {
 });
 
 describe('the sale switch', () => {
-  it('offers only what the payment site can sell: not yet coins, life stones and rune stones', () => {
+  it('offers what the payment site can sell: every pack', () => {
     const on = (Object.keys(S.PACKS) as (keyof typeof S.PACKS)[]).filter(S.onSale);
-    expect(on.sort()).toEqual(['all', 'bowls', 'dice', 'support', 'tables']);
+    expect(on.sort()).toEqual(['all', 'bowls', 'coins', 'dice', 'gems', 'stones', 'support', 'tables']);
     expect(S.packsOnSale()).toBe(true);
   });
 
@@ -170,8 +170,7 @@ describe('the sale switch', () => {
 
   it('everything at once is offered to an owner of a small pack while it still opens more for the money', () => {
     expect(S.allWorthIt(S.SINGLE_PACKS)).toBe(true);
-    // the only way to buy coins today
-    expect(S.allWorthIt(['coins'])).toBe(true);
+    expect(S.allWorthIt(['coins'])).toBe(false);
     expect(S.allWorthIt(['tables'])).toBe(false);
     expect(S.allWorthIt([])).toBe(false);
   });

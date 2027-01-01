@@ -94,8 +94,7 @@ earned, all six kinds ($10). The supporter set ($5) is a table, dice and a bowl 
   `node scripts/gift-codes.mjs c 3`.
 - Purchases are kept in `rf-purchases`: a progress export carries them, and an import or a reset never removes them.
 - `ON_SALE` in `src/ui/purchases.ts` says pack by pack what the payment site can sell. A pack that is off is offered
-  nowhere; owners keep their looks. Coins, life stones and rune stones are off until the site sells them, and come only
-  with everything at once. `VITE_PAY_URL` turns every pack on.
+  nowhere; owners keep their looks. All are on now. `VITE_PAY_URL` turns every pack on.
 - To test against a local copy of the payment site: `VITE_PAY_URL=http://localhost:3210 npm run dev`.
 - Every bowl has the same inside, which matches the physics walls (`src/three/bowls.ts`), so a look never changes a throw.
 - Coins share one size (`src/three/coins.ts`), life stones one place in the pile (`src/three/gems.ts`), rune stones one
