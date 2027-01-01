@@ -1250,7 +1250,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, fo
   };
 
   // dock items glide to their new spot when the panel changes shape (a hint comes or goes, the title wraps)
-  useFlip(dockEl);
+  useFlip(dockEl, toss === null);
 
   const noRunes = !state.players[0].pick && !state.players[1].pick;
 
