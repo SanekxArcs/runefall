@@ -55,7 +55,7 @@ import {
 import { type Looks, getLooks, onLooks } from '../ui/prefs';
 import { auroraTime, setAurora } from './aurora';
 import { type BowlKit, bowlKit, buildBowl } from './bowls';
-import { type Layout, STACK, TALL, WIDE, coinSpot, extent, gemRows, gemSpot, tokenSpot } from './layout';
+import { type Layout, LOW_H, STACK, TALL, WIDE, coinSpot, extent, gemRows, gemSpot, tokenSpot } from './layout';
 import { type CoinFace, type TossEvents, TossCoin, tossShot } from './tossCoin';
 
 export type Focus = { kind: 'all' } | { kind: 'bowl'; seat: Seat } | { kind: 'rows' } | { kind: 'dice' };
@@ -800,7 +800,7 @@ export class Scene3D {
     this.dirty = true;
   }
   private coinPlace() {
-    const [x, z] = coinSpot(this.layout, this.gemCap);
+    const [x, z] = coinSpot(this.layout, this.gemCap, this.host.clientHeight < LOW_H);
     return { spot: this.P(this.coinSeat, x, 0, z), azimuth: this.azimuth };
   }
 

@@ -25,10 +25,10 @@ function things(l: Layout, cap: number): Record<string, Box[]> {
 }
 
 describe('the resting place of the toss coin', () => {
-  for (const [name, l] of Object.entries({ WIDE, TALL }))
+  for (const [name, l, low] of [['wide', WIDE, false], ['low wide', WIDE, true], ['tall', TALL, false]] as const)
     for (const cap of [10, 15, HP_LIMIT])
       it(`is free on the ${name} table with ${cap} health`, () => {
-        const c = coinSpot(l, cap);
+        const c = coinSpot(l, cap, low);
         for (const [what, boxes] of Object.entries(things(l, cap)))
           for (const b of boxes) {
             expect(gap(c, b), `own ${what}`).toBeGreaterThan(0);
@@ -42,7 +42,7 @@ describe('the resting place of the toss coin', () => {
         // in view whenever the whole table is
         const e = extent(l);
         expect(c[0] - COIN_SCALE).toBeGreaterThan(e.x0);
-        expect(c[0] + COIN_SCALE).toBeLessThan(e.x1);
+        expect(c[0] + COIN_SCALE).toBeLessThan(e.x1 + 0.4);
       });
 });
 

@@ -1478,7 +1478,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, fo
         />
       )}
       {netNote && <div className="net-note">{netNote}</div>}
-      {emotes && (
+      {emotes && hud && (
         <div className={`emote-dock ${emoteMenu ? 'open' : ''}`}>
           {emoteMenu && (
             <div className="emote-menu" role="menu" aria-label={t('emote.open')}>

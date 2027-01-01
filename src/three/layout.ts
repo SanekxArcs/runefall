@@ -12,6 +12,8 @@ export interface Layout {
   tablets: { x: number; z: number; dx: number; dz: number };
   /** Where the toss coin lies for the whole game, on the side of whoever won the toss (see coinSpot). */
   coin: { x: number; z: number };
+  /** The same on a low screen (a phone on its side). */
+  coinLow?: { x: number; z: number };
   cam: { y: number; z: number; fov: number; look: number };
 }
 
@@ -23,6 +25,8 @@ export const WIDE: Layout = {
   tablets: { x: 3.55, z: 2.95, dx: 0.98, dz: 0 },
   // between the kept dice and the gem pile
   coin: { x: -2.6, z: 0.95 },
+  // there the action panel reaches down to that place on the far side: lie past the tokens instead
+  coinLow: { x: 4.95, z: 0.95 },
   cam: { y: 10.4, z: 7.4, fov: 40, look: 0.45 },
 };
 // Phones: gems and tokens on the left, the bowl in the middle, rune tablets in a column on the right,
@@ -42,6 +46,8 @@ export const TALL: Layout = {
 export const STACK = 5;
 /** Radius of the toss coin on the table (it is built at radius 1). */
 export const COIN_SCALE = 0.4;
+/** Canvas height (px) under which a screen is low. */
+export const LOW_H = 500;
 /** Radius of a gem with its random size and offset. */
 export const GEM_R = 0.21;
 
@@ -74,8 +80,9 @@ export function gemSpot(l: Layout, cap: number, j: number): [number, number] {
   return [g.x + (col - (g.cols - 1) / 2) * g.d + (row % 2 ? g.d * 0.25 : 0), g.z + (row - (base - 1) / 2) * g.d];
 }
 /** Seat-0 place [x, z] of the toss coin: a tall pile of gems pushes it toward the centre band. */
-export function coinSpot(l: Layout, cap: number): [number, number] {
-  return [l.coin.x, Math.min(l.coin.z, gemSpot(l, cap, 0)[1] - GEM_R - COIN_SCALE - 0.02)];
+export function coinSpot(l: Layout, cap: number, low = false): [number, number] {
+  const c = (low && l.coinLow) || l.coin;
+  return [c.x, Math.min(c.z, gemSpot(l, cap, 0)[1] - GEM_R - COIN_SCALE - 0.02)];
 }
 /** Seat-0 place [x, z] of the stack token `k` belongs to. */
 export function tokenSpot(l: Layout, k: number): [number, number] {
