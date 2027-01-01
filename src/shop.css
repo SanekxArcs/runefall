@@ -157,3 +157,13 @@
 .modal-card.shop-return {
   width: min(480px, 94vw);
 }
+
+/* the account window */
+.acc-code {
+  font-size: 24px;
+  letter-spacing: 0.3em;
+  text-align: center;
+}
+.account .shop-box form .btn {
+  min-height: 44px;
+}

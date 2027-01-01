@@ -1,6 +1,8 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import '../shop.css';
 import { t } from '../i18n/react';
+import { ACCOUNTS } from '../sync/run';
+import { readMeta } from '../sync/sync';
 import { COSMETICS, isUnlocked } from './cosmetics';
 import { Modal } from './Modal';
 import { copyText } from './Progress';
@@ -76,13 +78,15 @@ export function PackOffer({ pack }: { pack: PackId }) {
 }
 
 function BeforeBuying({ pack, onCancel }: { pack: PackId; onCancel: () => void }) {
+  const signedIn = ACCOUNTS && !!readMeta()?.on;
+  const title = signedIn ? 'shop.accTitle' : 'shop.askTitle';
   const box = useRef<HTMLDivElement>(null);
   // the button just pressed is gone: keep the focus here, so the notice is read out
   useEffect(() => box.current?.focus(), []);
   return (
-    <div className="pack-ask" ref={box} tabIndex={-1} role="group" aria-label={t('shop.askTitle')}>
-      <b>{t('shop.askTitle')}</b>
-      <span>{t('shop.askText')}</span>
+    <div className="pack-ask" ref={box} tabIndex={-1} role="group" aria-label={t(title)}>
+      <b>{t(title)}</b>
+      <span>{t(signedIn ? 'shop.accText' : ACCOUNTS ? 'shop.signInText' : 'shop.askText')}</span>
       <div className="shop-btns">
         <a className="btn small primary" href={packUrl(pack)} target="_blank" rel="noopener noreferrer">
           {t('shop.pay', { price: PACKS[pack].price })}

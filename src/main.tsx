@@ -4,6 +4,7 @@ import { startLang } from './i18n';
 import { watchChunkErrors } from './reload';
 import { startUpdates } from './update';
 import { startPurchases } from './ui/purchases';
+import { startSync } from './sync/run';
 import './styles.css';
 import './hud.css';
 import './nav.css';
@@ -15,6 +16,7 @@ import './coach.css';
 watchChunkErrors();
 startUpdates();
 startPurchases();
+startSync();
 
 // the texts first: nothing flashes up in another language
 void startLang().then(() => createRoot(document.getElementById('root')!).render(<App />));

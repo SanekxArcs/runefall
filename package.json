@@ -10,6 +10,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@neondatabase/serverless": "^1.2.2",
     "cannon-es": "^0.20.0",
     "jsqr": "^1.4.0",
     "mqtt": "^5.10.1",
@@ -21,6 +22,8 @@
     "web-haptics": "^0.0.6"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4",
+    "@types/node": "^26.6.12",
     "@types/qrcode": "^1.5.5",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",

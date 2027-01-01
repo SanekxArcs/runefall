@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
+import { devAccounts } from './server/dev';
 
 // Libraries that only online play needs (peer-to-peer link, MQTT relay, QR code for the room,
 // QR scanner). They get stable chunk names so the service worker can leave them out of the
@@ -37,6 +38,7 @@ export default defineConfig({
   define: { __BUILD__: JSON.stringify(build) },
   plugins: [
     react(),
+    process.env.VITE_ACCOUNTS === '1' && devAccounts(),
     VitePWA({
       registerType: 'autoUpdate',
       // registered by src/update.ts, which also restarts the app on a new build
@@ -67,7 +69,7 @@ export default defineConfig({
         globIgnores: ['**/assets/net-*.js', '**/assets/qr-*.js'],
         navigateFallback: 'index.html',
         // a missing code chunk must fail as a 404 (and trigger the reload in reload.ts), never get index.html
-        navigateFallbackDenylist: [/^\/assets\//],
+        navigateFallbackDenylist: [/^\/assets\//, /^\/api\//, /^\/privacy\.html/],
         // a new deploy takes over at once: no tab keeps running against an old precache
         skipWaiting: true,
         clientsClaim: true,

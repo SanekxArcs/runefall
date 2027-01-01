@@ -234,6 +234,7 @@ export function Settings({
   onProgress,
   onLearn,
   onAbout,
+  onAccount,
 }: {
   onClose: () => void;
   onLeave?: () => void;
@@ -242,6 +243,8 @@ export function Settings({
   /** Opens the training; only outside a game. */
   onLearn?: () => void;
   onAbout: () => void;
+  /** Opens the account window; only in the main menu, where synced progress may be taken over. */
+  onAccount?: () => void;
 }) {
   const [snd, setSnd] = useState(getSound());
   useEffect(() => onSound(() => setSnd(getSound())), []);
@@ -267,6 +270,11 @@ export function Settings({
       </div>
 
       <div className="set-links">
+        {onAccount && (
+          <button className="btn ghost" onClick={onAccount}>
+            {t('acc.title')}
+          </button>
+        )}
         {onLearn && (
           <button className="btn ghost" onClick={onLearn}>
             {t('menu.learn.title')}

@@ -17,6 +17,10 @@ export const setUpdateIdle = (v: boolean) => {
   idle = v;
 };
 
+/** The main menu is up, maybe with a window over it. */
+export const inMenu = () => idle;
+/** Nothing is going on: the app may restart itself. */
+export const canRestart = () => !busy();
 const busy = () => !idle || !!document.querySelector('[aria-modal="true"]') || document.activeElement instanceof HTMLInputElement;
 
 export function startUpdates() {

@@ -24,6 +24,8 @@ import { PadBar } from './ui/PadBar';
 import { QrCode, Scanner } from './ui/Qr';
 import { Settings } from './ui/Settings';
 import { About } from './ui/About';
+import { Account } from './ui/Account';
+import { ACCOUNTS, syncSoon } from './sync/run';
 import { PurchaseReturn } from './ui/Shop';
 import { holdBack, isInstalled, leavePage, releaseBack, startBack, useBack } from './ui/back';
 import { campaignEnd } from './ui/campaignEnd';
@@ -720,6 +722,7 @@ export default function App() {
 
   // stats and achievements: follows every state change, records a finished game once
   const [progress, setProgress] = useState(false);
+  const [account, setAccount] = useState(false);
   useEffect(() => watchGame(game, mode, seat, botLevel), [game, mode, seat, botLevel]);
 
   /** Where the top-left back button leads; null in a game (leaving it goes through the settings). */
@@ -780,7 +783,11 @@ export default function App() {
   };
   useEffect(() => startBack(() => onSystemBack.current()), []);
   // a new build may restart the app only from the menu
-  useEffect(() => setUpdateIdle(mode === 'menu'), [mode]);
+  useEffect(() => {
+    setUpdateIdle(mode === 'menu');
+    // back from a game: send what it brought
+    if (mode === 'menu') void syncSoon();
+  }, [mode]);
 
   // which screen is shown, for the scroll reset: the in-game phases (roll, pick, ...) are one screen
   const phase = game?.phase;
@@ -1105,6 +1112,14 @@ export default function App() {
                     setMode('pick-learn');
                   }
             }
+            onAccount={
+              ACCOUNTS && mode === 'menu'
+                ? () => {
+                    setSettings(false);
+                    setAccount(true);
+                  }
+                : undefined
+            }
             onAbout={() => {
               setSettings(false);
               setAbout(true);
@@ -1125,6 +1140,7 @@ export default function App() {
             }
           />
         )}
+        {account && <Account onClose={() => setAccount(false)} />}
         {about && <About inGame={!!game} onClose={() => setAbout(false)} />}
         {exitAsk && <ConfirmExit onStay={() => setExitAsk(false)} />}
         {coaching === 'done' && (
