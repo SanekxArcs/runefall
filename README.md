@@ -69,9 +69,14 @@ npm run build      # static build in dist/
 
 ## Language
 
-The game speaks Ukrainian. All UI text lives in `src/i18n/uk.ts` (the Saga's in `uk-saga.ts`); runes and foes are looked up by id
-(`src/i18n/game.ts`), so the engine stays language-agnostic. `i18n.test.ts` checks the texts. The `Lang` type and
-`useLang()` are kept so another language can be added as one more dictionary with the same keys.
+The game speaks Ukrainian, English and Polish. It starts in the browser's language (English when it knows none of them);
+the choice is in the settings and is remembered on the device. Whoever played before there was a choice keeps Ukrainian.
+
+All text lives in `src/i18n`: `uk.ts` is the original and decides the keys, `en.ts` and `pl.ts` must have every one of them
+(the Saga is in `*-saga.ts`). Ukrainian is in the main bundle, the others load when needed. Runes and foes are looked up by
+id (`game.ts`), so the engine stays language-agnostic, and two players online may use different languages.
+`dictionaries.test.ts` checks keys, placeholders, plural forms and typography. To add a language: a dictionary, its name and
+loader in `index.ts`, plural rule, quotation marks and date locale.
 
 ## Looks and paid packs
 
@@ -132,7 +137,7 @@ that still asks for an old chunk gets a 404 (the SPA rewrite skips `/assets/`) a
     beat shows, `About.tsx` the about window with links, sharing and updates
   - the Saga: `Campaign.tsx` (the journey), `story.ts` (which scenes play when, what was read), `StoryScene.tsx` (the
     pages), `sagaArt.ts` (the pictures, painted on a canvas at runtime)
-- `src/i18n` – the Ukrainian dictionary, `t()` / plural helpers, `useLang()`
+- `src/i18n` – the dictionaries (uk, en, pl), `t()` / plural helpers, `setLang()`, `useLang()`
 
 Dice are thrown with real physics: the rolling player's browser simulates the throw, the face that ends on top is the
 result, and dice that land cocked or stacked get flipped again. The recorded throw is sent with the action, so both

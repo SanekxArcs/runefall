@@ -55,6 +55,9 @@ describe('languages', () => {
     expect([t('common.close') === en['common.close'], fmtDec(1.5), quote('He said “no”')]).toEqual([true, '1.5', '“He said ‘no’”']);
     await setLang('pl');
     expect([fmtDec(1.5), quote('Nie')]).toEqual(['1,5', '„Nie”']);
+    expect(t('err.title')).toBe('Coś poszło nie tak');
+    expect(t('menu.local.short')).toBe('We dwójkę na jednym urządzeniu');
+    expect(t('about.title')).toBe('O\u00a0grze');
   });
   it('scenes and made-up foes read whole in every language', async () => {
     for (const l of ['en', 'pl'] as Lang[]) {

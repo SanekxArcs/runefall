@@ -353,7 +353,7 @@ export const plSaga: Record<keyof typeof ukSaga, string> = {
   'story.open5.3': 'I ją pamiętam. Karba to ta piąta. To ona ułożyła Pakt. A w Pakcie jest linijka, której nikt nie przeczytał, bo jest o niej samej.',
   'story.b-thorkel.0': 'Przypomniałem sobie, kto zabił mi brata. Harek. Trzydzieści zim piliśmy miód przy jednym stole, a ja się dziwiłem, czemu tak na mnie patrzy.',
   'story.b-thorkel.1': 'Topora wtedy nie spaliłem. A teraz idę do jarla.',
-  'story.b-thorkel.2': 'Torkel kładzie topór na stole zamiast stawki. Przegra: topór zostaje tutaj. Wygra: Paktu już nie ma.',
+  'story.b-thorkel.2': 'Torkel kładzie topór na stole jako stawkę. Jeśli przegra, topór zostanie tutaj. Jeśli wygra, będzie po Pakcie.',
   'story.a-thorkel.0': 'Bierz. Ciężki, co? Przez trzydzieści zim zdążyłem zapomnieć, jaki jest ciężki.',
   'story.a-asa.0': 'Dopisałam ostatnią runę i położyłam się na chwilkę. Którą mamy zimę? Którą?!',
   'story.a-asa.1':
@@ -363,7 +363,7 @@ export const plSaga: Record<keyof typeof ukSaga, string> = {
   'story.b-gudlaug.1': 'Pakt można odczytać na głos, jeśli tak zdecydują kości. Opłatę sądową wnoszą obie strony. Moja płaci mnie, więc jestem za.',
   'story.close5.0':
     'Czytam, jak wybito: „Ten, kto liczy, nie gra, dopóki nie zawołają go do stołu. A zawołany prawdziwym imieniem musi usiąść i rzucić jak każdy”.',
-  'story.close5.1': 'Dalej stało jej imię. Ścięte. Gładko, jak na twojej misie. Na samym początku zabrała własne.',
+  'story.close5.1': 'Dalej było jej imię. Zeszlifowane. Gładko, jak na twojej misie. Na samym początku zabrała własne.',
   'story.close5.2': 'Ludzie milczą. Potem jarl Harek, czerwony jak burak, prosi Asę, żeby nauczyła go czytać. Topory powoli wracają pod płaszcze.',
   'story.close5.3': 'A ja pamiętam tę twoją, z warkoczem. Oddawała mi skórkę od śledzia i za każdym razem mówiła: „Tylko nikomu ani słowa”. Takie rzeczy pamięta się nawet bez imienia.',
   'story.close5.4': 'Na brzegu misy pojawia się ᛁ. Została jedna runa.',
@@ -409,6 +409,6 @@ export const plSaga: Record<keyof typeof ukSaga, string> = {
   'story.epilogue.3':
     'Hrimgar zapukał. Eldrid otworzyła. Bruni znów nalewa dwa rogi i wie komu. Wiglaf sprzedaje autentyczne drzazgi z karbowanych patyków, już trzecią setkę.',
   'story.epilogue.4': 'Pod korzeniami trzy siostry siedzą nad trzema misami. Liczy najmłodsza. Podobno oszukuje.',
-  'story.epilogue.5': 'A w waszym domu oba miejsca na ławie znów są zajęte. Astrid rozciera dłonie, stawia swoją misę naprzeciwko twojej i rzuca monetą.',
+  'story.epilogue.5': 'A w waszym domu oba miejsca na ławie znów są zajęte. Astrid zaciera ręce, stawia swoją misę naprzeciwko twojej i rzuca monetą.',
   'story.epilogue.6': 'Głowa czy krzyż?',
 };

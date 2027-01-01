@@ -13,11 +13,14 @@ export type Key = keyof typeof uk;
 export type Dict = Record<Key, string>;
 export type Params = Record<string, string | number>;
 
+/** Polish never leaves a one-letter word at the end of a line: it is tied to the next one. */
+const tied = (d: Dict) => Object.fromEntries(Object.entries(d).map(([k, v]) => [k, v.replace(/(?<=^|[\s(„«])([aiouwz]) /giu, '$1\u00a0')])) as Dict;
+
 const LANG_KEY = 'rf-lang';
 const load: Record<Lang, () => Promise<Dict>> = {
   uk: () => Promise.resolve(uk),
   en: () => import('./en').then((m) => m.en),
-  pl: () => import('./pl').then((m) => m.pl),
+  pl: () => import('./pl').then((m) => tied(m.pl)),
 };
 
 let lang: Lang = 'uk';
