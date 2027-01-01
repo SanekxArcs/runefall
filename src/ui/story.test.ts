@@ -99,6 +99,14 @@ describe('when scenes play', () => {
     expect(sceneOpen('epilogue', p, loadStory())).toBe(false);
   });
 
+  it('an ending cut short plays on the next visit', () => {
+    const p = beat(before('skuld'), 'skuld');
+    markSeen(SCENE_IDS.filter((id) => id !== 'close6' && id !== 'epilogue'));
+    expect(entryScenes(p, loadStory())).toEqual(['close6', 'epilogue']);
+    markSeen(['close6', 'epilogue']);
+    expect(entryScenes(p, loadStory())).toEqual([]);
+  });
+
   it('the bowl shows as many runes as chapters are told', () => {
     expect([1, 2, 3, 5].map((n) => litRunes(`close${n}` as SceneId, 'bowl'))).toEqual([1, 2, 3, 5]);
     expect(litRunes('b-urd', 'bowl')).toBe(5);

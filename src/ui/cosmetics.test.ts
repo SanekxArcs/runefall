@@ -42,6 +42,12 @@ describe('cosmetics catalogue', () => {
     expect(C.rewardFor('gunnvald')?.source).toBe('Сага: Гуннвальд Сіть');
   });
 
+  it('a foe further on is not named before the player gets there', () => {
+    expect(C.rewardFor('skuld')?.source ?? C.rewardFor('hrimgar')?.source).toMatch(/^Сага: глава \d$/);
+    expect(C.rewardFor('hrimgar')?.source).toBe('Сага: глава 4');
+    mem.set('rf-campaign', JSON.stringify({ front: 'hrimgar' }));
+    expect(C.rewardFor('hrimgar')?.source).toMatch(/^Сага: Грімгар/);
+  });
   it('achievement sources name real achievements', () => {
     const fromAch = C.COSMETICS.filter((c) => c.source.startsWith('Досягнення'));
     expect(fromAch.length).toBeGreaterThanOrEqual(2);
@@ -94,6 +100,8 @@ describe('bowls', () => {
     const bowls = C.COSMETICS.filter((c) => c.kind === 'bowl');
     expect(bowls.map((c) => c.id).sort()).toEqual(Object.keys(BOWL_LOOKS).sort());
     expect(bowls.filter((c) => !c.source).map((c) => c.id)).toEqual([C.STARTER_BOWL]);
+    // whoever waits in a later chapter is not named until then
+    mem.set('rf-campaign', JSON.stringify({ front: 'skuld' }));
     const sources = C.COSMETICS.filter((c) => c.pack !== 'support').map((c) => c.source).filter(Boolean);
     expect(new Set(sources).size).toBe(sources.length);
   });

@@ -6,6 +6,7 @@ import { foeText, powerName } from '../i18n/game';
 import { usePadHandler } from './gamepad';
 import { sfx } from './sound';
 import { knownName, loadStory } from './story';
+import { useSettle } from './taps';
 import '../campaign.css';
 
 /**
@@ -29,6 +30,7 @@ export function FoeIntro({
   onBack: () => void;
 }) {
   const fight = useRef<HTMLButtonElement>(null);
+  useSettle();
   const ft = foeText(foe);
   const [{ name, words }] = useState(() => {
     const p = loadProgress();

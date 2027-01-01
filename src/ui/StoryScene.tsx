@@ -4,6 +4,7 @@ import { isModalOpen } from './Modal';
 import { usePadHandler, usePadHints } from './gamepad';
 import { ART_AIR, type ArtId, paintArt } from './sagaArt';
 import { sfx } from './sound';
+import { SETTLE, useSettle } from './taps';
 import { type SceneId, type StoryState, litRunes, scenePages } from './story';
 import '../story.css';
 
@@ -51,6 +52,9 @@ const voiceRune = (who: string) => (who === 'sister' ? VOICE.a : who === 'raven'
 
 const quoted = (s: string) => (s.startsWith('«') && s.endsWith('»') ? s : `«${s.replace(/«/g, '„').replace(/»/g, '“')}»`);
 
+/** A page stays at least this long: a double tap turns one page, not two. */
+const PAGE_MIN = 250;
+
 /**
  * Plays story scenes one after another: a painted picture, a speaker or the narrator, a few lines
  * a page. Everything can be skipped; `onSeen` is told about each scene as its last page is passed.
@@ -80,6 +84,9 @@ export function StoryScene({
   const last = at === pages.length - 1;
   const next = useRef<HTMLButtonElement>(null);
   const finished = useRef(false);
+  useSettle();
+  const turnable = useRef(0);
+  if (!turnable.current) turnable.current = performance.now() + SETTLE;
   const lit = litRunes(page.scene, page.art);
   const pic = `${page.art}:${lit}`;
 
@@ -110,6 +117,8 @@ export function StoryScene({
       if (at > 0) setAt(at - 1);
       return;
     }
+    if (performance.now() < turnable.current) return;
+    turnable.current = performance.now() + PAGE_MIN;
     if (last) return finish();
     if (pages[at + 1].scene !== page.scene) onSeen([page.scene]);
     sfx.select();
@@ -121,6 +130,8 @@ export function StoryScene({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (isModalOpen()) return;
+      // a key held down would leaf through the whole story
+      if (e.repeat && ['ArrowRight', 'Enter', ' '].includes(e.key)) return e.preventDefault();
       if (e.key === 'ArrowRight') act.current.go(1);
       else if (e.key === 'ArrowLeft') act.current.go(-1);
       else return;

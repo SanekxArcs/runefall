@@ -35,6 +35,8 @@ export interface GameFacts {
   stolen: number;
   /** Full health of the game (match length variants); MAX_HP when absent. */
   maxHp?: number;
+  /** Health the local player began with, when it was less than full (a Saga boss with a longer bar). */
+  startHp?: number;
 }
 
 export interface Ctx {
@@ -58,7 +60,7 @@ const win = (g: GameFacts) => g.result === 'win';
 
 /**
  * 'flawless' (id kept for saved data): win having lost at most this much health. Relative to the
- * game's full health, so it means the same in short and long games (13+ of 15 in a normal one).
+ * health the player began with, so it means the same in short and long games (13+ of 15 in a normal one).
  */
 export const FLAWLESS_LOSS = 2;
 /** A game with less health than usual (the short variant): "fast win" achievements skip it. */
@@ -91,7 +93,7 @@ const withText = (a: AchSpec): AchievementDef =>
 const SPECS: AchSpec[] = [
   { id: 'first-win', rune: 'ᚠ', game: win },
   { id: 'last-breath', rune: 'ᚺ', game: (g) => win(g) && g.hp === 1 },
-  { id: 'flawless', rune: 'ᛟ', game: (g) => win(g) && g.hp >= (g.maxHp ?? MAX_HP) - FLAWLESS_LOSS },
+  { id: 'flawless', rune: 'ᛟ', game: (g) => win(g) && g.hp >= (g.startHp ?? g.maxHp ?? MAX_HP) - FLAWLESS_LOSS },
   { id: 'no-runes', rune: 'ᛁ', game: (g) => win(g) && g.cast.length === 0 },
   { id: 'swift', rune: 'ᛊ', game: (g) => win(g) && g.rounds <= 4 && !shortGame(g) },
   { id: 'phoenix', rune: 'ᚲ', game: (g) => win(g) && g.minHp <= 3 },
@@ -315,6 +317,7 @@ export function watchGame(state: GameState | null, appMode: string, seat: Seat, 
       cast: t.cast,
       stolen: t.stolen,
       maxHp: maxHpOf(state),
+      startHp: state.opts?.hp?.[seat],
     };
     unlock(checkGame(facts, { stats, campaign: readCampaign() }, loadUnlocked()));
   }

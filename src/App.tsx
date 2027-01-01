@@ -673,7 +673,10 @@ export default function App() {
     // tell the online opponent it was a forfeit, not a dropped connection
     if (mode === 'host' || mode === 'guest') link.current?.send({ k: 'resign' });
     recordForfeit(gameRef.current, mode, seat, mode === 'bot' ? botLevel : undefined, stageOpts());
-    if (mode === 'campaign' && foe) recordForfeitFor(foe);
+    if (mode === 'campaign' && foe) {
+      noteFight(foe, false, 0, loadProgress());
+      recordForfeitFor(foe);
+    }
   };
   /**
    * Leaving a decided game whose last round is still playing back (phase 'resolve', winner set):
@@ -990,7 +993,7 @@ export default function App() {
     );
   } else if (game.phase === 'draft') {
     const draftSeat: Seat | null = local ? (game.players[0].draftDone ? 1 : 0) : game.players[seat].draftDone ? null : seat;
-    body = <Draft state={game} seat={draftSeat} local={local} onDone={(s, powers) => dispatch({ type: 'draft', by: s, powers })} onSkipCoach={coaching ? () => endCoaching(null) : undefined} />;
+    body = <Draft state={game} seat={draftSeat} local={local} ownCoin={mode !== 'guest'} onDone={(s, powers) => dispatch({ type: 'draft', by: s, powers })} onSkipCoach={coaching ? () => endCoaching(null) : undefined} />;
   } else if (game.phase === 'over') {
     const rematch = () => dispatch({ type: 'rematch', by: seat });
     if (mode === 'campaign' && foe) {

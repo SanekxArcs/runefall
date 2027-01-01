@@ -108,6 +108,10 @@ describe('game checks', () => {
     expect(ids(checkGame(game({ hp: 13, minHp: 13 }), ctx(), {}))).toContain('flawless');
     expect(ids(checkGame(game({ hp: 12, minHp: 12 }), ctx(), {}))).not.toContain('flawless');
   });
+  it('flawless counts from the health the player began with', () => {
+    expect(ids(checkGame(game({ hp: 13, minHp: 13, maxHp: 20, startHp: 15 }), ctx(), {}))).toContain('flawless');
+    expect(ids(checkGame(game({ hp: 12, minHp: 12, maxHp: 20, startHp: 15 }), ctx(), {}))).not.toContain('flawless');
+  });
   it('flawless is relative to the game length; swift skips short games', () => {
     expect(ids(checkGame(game({ hp: 18, minHp: 18, maxHp: 20 }), ctx(), {}))).toContain('flawless');
     expect(ids(checkGame(game({ hp: 17, minHp: 17, maxHp: 20 }), ctx(), {}))).not.toContain('flawless');

@@ -15,11 +15,11 @@ import { COIN_LOOKS, type CoinId } from '../three/coinLooks';
 import { GEM_LOOKS, type GemId } from '../three/gemLooks';
 import { STONE_LOOKS, type StoneId } from '../three/stoneLooks';
 import type { TableKind } from '../three/textures';
-import { SAGA, loadProgress } from '../engine/campaign';
+import { SAGA, chapterOf, loadProgress } from '../engine/campaign';
 import { ACHIEVEMENTS, loadUnlocked, onUnlock } from './achievements';
 import { ownsPack, type PackId, onSale } from './purchases';
 import { t, tKey } from '../i18n';
-import { foeName } from '../i18n/game';
+import { knownName } from './story';
 
 /** `gem`: the life stones; `stone`: the rune stones. */
 export type CosmeticKind = 'table' | 'dice' | 'bowl' | 'coin' | 'gem' | 'stone';
@@ -144,7 +144,10 @@ function sourceText(by: Unlock): string {
   if (!by) return '';
   if ('foe' in by) {
     const foe = SAGA.find((f) => f.id === by.foe);
-    return foe ? t('cos.fromSaga', { name: foeName(foe) }) : t('cos.saga');
+    if (!foe) return t('cos.saga');
+    // who waits further on stays a secret, as on the Saga screen
+    const p = loadProgress();
+    return foe.index > p.unlocked ? t('cos.fromChapter', { n: chapterOf(foe).n }) : t('cos.fromSaga', { name: knownName(foe, p) });
   }
   if ('pack' in by) return t('cos.fromSupport');
   const a = ACHIEVEMENTS.find((x) => x.id === by.ach);

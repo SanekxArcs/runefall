@@ -691,16 +691,21 @@ interface Painted {
   picture: HTMLCanvasElement;
 }
 
-function paintFace(id: CoinId, side: CoinSide): Painted {
+/** Paints one face; stops now and then, so it can also be done in small steps between frames. */
+function* paintFace(id: CoinId, side: CoinSide): Generator<void, Painted> {
   const { relief, strength, reach, paint } = SIDES[id][side]();
+  yield;
   const cav = relief.cavity(reach);
+  yield;
   const normal = relief.normals(strength);
   const nrm = normal.getContext('2d')!.getImageData(0, 0, S, S).data;
+  yield;
   const made = [0, 1, 2].map(() => canvas(S));
   const img = made.map(([, x]) => x.createImageData(S, S));
   const out = new Float32Array(5);
   const p: Pixel = { i: 0, u: 0, v: 0, r: 0, h: 0, cav: 0 };
-  for (let j = 0, i = 0; j < S; j++)
+  for (let j = 0, i = 0; j < S; j++) {
+    if (j && j % 64 === 0) yield;
     for (let k = 0; k < S; k++, i++) {
       p.i = i;
       p.u = k / S;
@@ -726,15 +731,42 @@ function paintFace(id: CoinId, side: CoinSide): Painted {
       img[1].data[o + 2] = out[4] * 255;
       for (const m of img) m.data[o + 3] = 255;
     }
+  }
   made.forEach(([, x], k) => x.putImageData(img[k], 0, 0));
   return { map: made[0][0], orm: made[1][0], picture: made[2][0], normal };
 }
 
 /** The last coin stays painted: the buttons, the toss and the table show the same one in a row. */
-let kept: { id: CoinId; sides: Partial<Record<CoinSide, Painted>> } | null = null;
+let kept: { id: CoinId; sides: Partial<Record<CoinSide, Painted>>; begun: Partial<Record<CoinSide, Generator<void, Painted>>> } | null = null;
+function keep(id: CoinId) {
+  if (kept?.id !== id) kept = { id, sides: {}, begun: {} };
+  return kept;
+}
+/** One more step of a face; true when it is painted. */
+function step(k: NonNullable<typeof kept>, side: CoinSide): boolean {
+  if (k.sides[side]) return true;
+  const r = (k.begun[side] ??= paintFace(k.id, side)).next();
+  if (r.done) k.sides[side] = r.value;
+  return !!r.done;
+}
 export function coinFace(id: CoinId, side: CoinSide): Painted {
-  if (kept?.id !== id) kept = { id, sides: {} };
-  return (kept.sides[side] ??= paintFace(id, side));
+  const k = keep(id);
+  while (!step(k, side));
+  return k.sides[side]!;
+}
+
+/** Paints both faces ahead of the toss, a step at a time while the page is idle. Returns a stop. */
+export function prepareCoin(id: CoinId): () => void {
+  const idle = typeof requestIdleCallback === 'function';
+  const later = (f: () => void) => (idle ? requestIdleCallback(f, { timeout: 120 }) : window.setTimeout(f, 30));
+  const k = keep(id);
+  const work = () => {
+    // another coin took its place meanwhile
+    if (kept !== k || (step(k, 'bust') && step(k, 'cross'))) return;
+    at = later(work);
+  };
+  let at = later(work);
+  return () => (idle ? cancelIdleCallback(at) : clearTimeout(at));
 }
 
 /** The material of one face; its textures belong to the caller. */

@@ -12,6 +12,7 @@ import { Modal, isModalOpen } from './Modal';
 import { FavorCard } from './parts';
 import { ShareResultButton } from './ShareCardButton';
 import { sfx } from './sound';
+import { useSettle } from './taps';
 import { flyTo, nav, reducedMotion } from './transitions';
 import { haptic } from './haptics';
 import { rich, t, tx } from '../i18n/react';
@@ -64,18 +65,39 @@ export function Draft({
   seat,
   onDone,
   local,
+  ownCoin = true,
   onSkipCoach,
 }: {
   state: GameState;
   seat: Seat | null;
   onDone: (s: Seat, powers: PowerId[]) => void;
   local: boolean;
+  /** The coin to be tossed is this device's own: it is painted while the runes are chosen. */
+  ownCoin?: boolean;
   /** The training match: explain the choice; called when the learner wants no hints. */
   onSkipCoach?: () => void;
 }) {
+  useSettle(seat);
   const [seen, setSeen] = useState<ReadonlySet<string>>(new Set());
   const [chosen, setChosen] = useState<PowerId[]>([]);
   const [sets, setSets] = useState<PowerId[][]>(loadSets);
+  useEffect(() => {
+    if (!ownCoin) return;
+    let gone = false;
+    let stop: (() => void) | undefined;
+    import('../three/coinArt').then(
+      (art) => {
+        if (!gone) stop = art.prepareCoin(getCoin());
+      },
+      () => {
+        /* the toss paints it, or goes without */
+      },
+    );
+    return () => {
+      gone = true;
+      stop?.();
+    };
+  }, [ownCoin]);
   useEffect(() => {
     setChosen([]);
     // the next player starts from the first card, not wherever the last one left the focus

@@ -25,7 +25,7 @@ const tell = (x: PageDef = {}): PageDef => x;
 const SCENES = {
   prologue: { art: 'home', pages: [tell(), tell(), tell({ art: 'fire' }), tell({ art: 'home' }), tell({ art: 'fjord' })] },
   // for saves from before the Saga went on after Hrimgar
-  recap: { art: 'throne', pages: [tell(), tell({ art: 'home' }), tell({ art: 'throne' })] },
+  recap: { art: 'throne', pages: [tell(), tell({ art: 'home' }), tell({ art: 'pass' }), tell({ art: 'throne' })] },
 
   open1: { art: 'fjord', pages: [tell(), say('gunnvald'), say('gunnvald')] },
   'a-gunnvald': { art: 'fjord', pages: [say('gunnvald'), tell(), say('gunnvald')] },
@@ -157,10 +157,16 @@ export function chapterScenes(n: number): { before: Record<string, SceneId[]>; a
 const beaten = (p: CampaignProgress, foe: Foe) => (p.wins[foe.id] ?? 0) > 0;
 const unseen = (ids: SceneId[], s: StoryState) => ids.filter((id) => !s.seen.includes(id));
 
-/** What to show on opening the Saga: how it began, or, for a save that had finished it, where it stopped. */
+/**
+ * What to show on opening the Saga: how it began, or, for a save that had finished it, where it
+ * stopped. An ending cut short (the app was closed on the victory screen) plays now: no later
+ * fight would bring it up.
+ */
 export function entryScenes(p: CampaignProgress, s: StoryState): SceneId[] {
   if (p.veteran && !chapterDone(p, CHAPTERS[4]) && !s.seen.includes('open5')) return unseen(['recap', 'close4'], s);
-  return p.veteran ? [] : unseen(['prologue'], s);
+  const last = SAGA[SAGA.length - 1];
+  const due = beaten(p, last) ? scenesAfter(last, p, s) : [];
+  return [...(p.veteran ? [] : unseen(['prologue'], s)), ...due];
 }
 
 /** Scenes still due before the fight with `foe`: what followed the last fight, the chapter's opening, the meeting. */
