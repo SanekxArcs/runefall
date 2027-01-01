@@ -41,7 +41,7 @@ import { AchievementToasts, ImportFromLink, InstallButton, Progress } from './ui
 import { checkCosmeticUnlocks } from './ui/cosmetics';
 import { type Looks, getLooks, getShowEmotes, getVariant, onLooks, readLooks, revalidateLooks, setVariant as saveVariant } from './ui/prefs';
 import { EMOTE_GAP, rateGate } from './ui/emotes';
-import { t } from './i18n/react';
+import { t, useLang } from './i18n/react';
 import { foeText } from './i18n/game';
 
 // the 3D board pulls in three.js and the physics engine: load it only when a game starts
@@ -78,6 +78,7 @@ function NameChip({ name, onChange }: { name: string; onChange: (v: string) => v
         <input
           className="name-chip-input"
           value={name}
+          placeholder={t('player.1')}
           maxLength={18}
           autoFocus
           onFocus={(e) => e.currentTarget.select()}
@@ -287,7 +288,16 @@ function LearnDone({ onPlay, onMenu, onRules }: { onPlay: () => void; onMenu: ()
   );
 }
 
+/** What an untouched name was saved as by earlier versions: not a name the player chose. */
+const DEFAULT_NAMES = ['Гравець 1', 'Гравець 2'];
+const loadName = (key: string) => {
+  const v = load(key, '');
+  return DEFAULT_NAMES.includes(v) ? '' : v;
+};
+
 export default function App() {
+  // every text below is read while rendering, so a new language shows at once
+  useLang();
   const [mode, setMode] = useState<Mode>('menu');
   const [game, setGame] = useState<GameState | null>(null);
   const gameRef = useRef<GameState | null>(null);
@@ -339,12 +349,8 @@ export default function App() {
     }
     return false;
   }, []);
-  const [name1, setName1] = useState(() => load('rf-name1', t('player.1')));
-  // an old save may hold the default "Гравець 2" as a real value: show it as the placeholder instead
-  const [name2, setName2] = useState(() => {
-    const v = load('rf-name2', '');
-    return v === t('player.2') ? '' : v;
-  });
+  const [name1, setName1] = useState(() => loadName('rf-name1'));
+  const [name2, setName2] = useState(() => loadName('rf-name2'));
   const [joinCode, setJoinCode] = useState(() => normalizeCode(new URLSearchParams(location.search).get('join') ?? ''));
 
   useEffect(() => save('rf-name1', name1), [name1]);
@@ -929,7 +935,7 @@ export default function App() {
         key={tale.ids.join()}
         ids={tale.ids}
         story={tale.story}
-        name={own === t('player.1') ? '' : own}
+        name={own}
         endLabel={tale.end}
         onSeen={markSeen}
         onDone={nav(tale.then)}

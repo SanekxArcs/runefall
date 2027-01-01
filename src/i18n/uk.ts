@@ -28,6 +28,7 @@ export const uk = {
   'bot.hard.hint': 'Прораховує раунд наперед і читає твої руни',
 
   // ---------- app: menu, lobby, leaving ----------
+  'app.description': 'Кістки, руни і двобій на двох: грай на одному екрані, проти бота або через мережу.',
   'player.1': 'Гравець 1',
   'player.2': 'Гравець 2',
   'player.guest': 'Гість',
@@ -551,7 +552,6 @@ export const uk = {
   'trials.cardBest': 'Рекорд: {n}',
   'intro.runesAria': 'Руни суперника',
   'intro.you': 'Ти {hp}',
-  'intro.quote': '«{t}»',
 
   // ---------- foes (those of the Saga are in uk-saga.ts) ----------
   'foe.purse': 'Стартові жетони: {n}',
@@ -783,6 +783,8 @@ export const uk = {
 
   // ---------- settings ----------
   'set.title': 'Налаштування',
+  'set.lang': 'Мова',
+  'set.langFail': 'Не вдалося завантажити мову. Перевір інтернет і спробуй ще раз.',
   'set.sound': 'Звук',
   'set.sfx': 'Ефекти',
   'set.sfxVol': 'Гучність ефектів',

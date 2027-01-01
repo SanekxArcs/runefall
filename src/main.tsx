@@ -1,5 +1,6 @@
 import { createRoot } from 'react-dom/client';
 import App from './App';
+import { startLang } from './i18n';
 import { watchChunkErrors } from './reload';
 import { startUpdates } from './update';
 import { startPurchases } from './ui/purchases';
@@ -15,4 +16,5 @@ watchChunkErrors();
 startUpdates();
 startPurchases();
 
-createRoot(document.getElementById('root')!).render(<App />);
+// the texts first: nothing flashes up in another language
+void startLang().then(() => createRoot(document.getElementById('root')!).render(<App />));

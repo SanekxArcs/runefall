@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { POWERS } from '../engine/data';
 import { type Foe, loadProgress } from '../engine/campaign';
+import { quote } from '../i18n';
 import { t, tx } from '../i18n/react';
 import { foeText, powerName } from '../i18n/game';
 import { usePadHandler } from './gamepad';
@@ -55,7 +56,7 @@ export function FoeIntro({
           {name}
         </h1>
         <div className="saga-title">{ft.title}</div>
-        <blockquote className="intro-taunt">{t('intro.quote', { t: words })}</blockquote>
+        <blockquote className="intro-taunt">{quote(words)}</blockquote>
         {!foe.mirror && (
           <ul className="intro-runes" aria-label={t('intro.runesAria')}>
             {foe.runes.map((r) => (

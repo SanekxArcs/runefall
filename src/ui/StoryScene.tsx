@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { t } from '../i18n/react';
+import { quote } from '../i18n';
+import { t, useLang } from '../i18n/react';
 import { isModalOpen } from './Modal';
 import { usePadHandler, usePadHints } from './gamepad';
 import { ART_AIR, type ArtId, paintArt } from './sagaArt';
@@ -50,8 +51,6 @@ const VOICE: Record<string, string> = {
 };
 const voiceRune = (who: string) => (who === 'sister' ? VOICE.a : who === 'raven' ? '?' : (VOICE[who[0]] ?? 'ᛟ'));
 
-const quoted = (s: string) => (s.startsWith('«') && s.endsWith('»') ? s : `«${s.replace(/«/g, '„').replace(/»/g, '“')}»`);
-
 /** A page stays at least this long: a double tap turns one page, not two. */
 const PAGE_MIN = 250;
 
@@ -78,7 +77,9 @@ export function StoryScene({
   /** After the last page, or on skipping. */
   onDone: () => void;
 }) {
-  const pages = useMemo(() => ids.flatMap((id) => scenePages(id, story, name)), [ids, story, name]);
+  const lang = useLang();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const pages = useMemo(() => ids.flatMap((id) => scenePages(id, story, name)), [ids, story, name, lang]);
   const [at, setAt] = useState(0);
   const page = pages[at];
   const last = at === pages.length - 1;
@@ -182,7 +183,7 @@ export function StoryScene({
               <b>{page.name}</b>
             </div>
           )}
-          <p>{page.who ? quoted(page.text) : page.text}</p>
+          <p>{page.who ? quote(page.text) : page.text}</p>
         </div>
         <div className="story-foot">
           <button className="btn ghost story-skip" onClick={finish}>

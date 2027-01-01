@@ -15,6 +15,7 @@ import { sfx } from './sound';
 import { useSettle } from './taps';
 import { flyTo, nav, reducedMotion } from './transitions';
 import { haptic } from './haptics';
+import { quote as inQuotes } from '../i18n';
 import { rich, t, tx } from '../i18n/react';
 
 const setNames = (set: PowerId[]) => set.map(powerName).join(', ');
@@ -492,7 +493,7 @@ export function GameOver({
           ))}
           <small aria-hidden>{t('over.rounds', { r: state.round })}</small>
         </div>
-        {quote && <blockquote className="over-quote">{t('intro.quote', { t: quote })}</blockquote>}
+        {quote && <blockquote className="over-quote">{inQuotes(quote)}</blockquote>}
         {note && <p className="over-note">{note}</p>}
         <div className="row">
           {!sagaMain && rematch}

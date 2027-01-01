@@ -77,7 +77,7 @@ Adding totals counts twice; taking the larger total loses games. So counters are
 | `rf-learned` | Yes if either says yes |
 | `rf-purchases` | Existing `mergePurchases`; kept in `purchase`, not in the document |
 | `runefall-table`, `-dice`, `-bowl`, `-coin`, `-gem`, `-stone`; `runefall-speed`; `rf-name1`, `rf-rune-sets`, `rf-variant`, `rf-bot`, `rf-emotes`, `rf-tally`, `rf-tray` | Newest change per key; the account wins on first sign-in. Rune sets as a whole list, so deleted ones stay deleted |
-| `runefall-sound`, `-premute`, `-muted`; `rf-haptics`; `rf-name2` | Not synced: they belong to the device |
+| `runefall-sound`, `-premute`, `-muted`; `rf-haptics`; `rf-lang`; `rf-name2` | Not synced: they belong to the device |
 | `rf-chunk-reload`, `runefall-duel-*` | Never synced, as in export |
 
 A "change" is a value that differs from the last synced one, not a write: `App.tsx` rewrites names and bot level on every start [V]. Times come from device clocks; the server cuts off future ones.

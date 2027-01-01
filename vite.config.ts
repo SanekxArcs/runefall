@@ -45,8 +45,8 @@ export default defineConfig({
       manifest: {
         name: 'Runefall',
         short_name: 'Runefall',
-        description: 'Кістки, руни і двобій на двох: грай на одному екрані, проти бота або через мережу.',
-        lang: 'uk',
+        description: 'Dice, runes and a duel for two: play on one screen, against the computer or online.',
+        lang: 'en',
         start_url: '/',
         scope: '/',
         display: 'standalone',

@@ -43,7 +43,8 @@ import {
 import { canVibrate, haptic } from './haptics';
 import { SpeechIcon } from './icons';
 import { getSound, onSound, setSound, sfx } from './sound';
-import { t } from '../i18n/react';
+import { LANGS, LANG_NAMES, type Lang, setLang } from '../i18n';
+import { t, useLang } from '../i18n/react';
 import { InstallButton } from './Progress';
 import { PackOffer, PurchaseBox, usePurchases } from './Shop';
 import type { PackId } from './purchases';
@@ -197,6 +198,35 @@ function Looks() {
   );
 }
 
+/** The languages, each by its own name, so anyone finds theirs whatever is on the screen. */
+function LangPicker() {
+  const lang = useLang();
+  const [failed, setFailed] = useState(false);
+  const pick = (l: Lang) => {
+    if (l === lang) return;
+    sfx.select();
+    setFailed(false);
+    setLang(l).catch(() => setFailed(true));
+  };
+  return (
+    <section>
+      <h4>{t('set.lang')}</h4>
+      <div className="speed-pick lang-pick" role="radiogroup" aria-label={t('set.lang')}>
+        {LANGS.map((l) => (
+          <button key={l} lang={l} role="radio" aria-checked={lang === l} className={`table-pick speed ${lang === l ? 'on' : ''}`} onClick={() => pick(l)}>
+            <b>{LANG_NAMES[l]}</b>
+          </button>
+        ))}
+      </div>
+      {failed && (
+        <p className="muted small" role="alert">
+          {t('set.langFail')}
+        </p>
+      )}
+    </section>
+  );
+}
+
 export function Settings({
   onClose,
   onLeave,
@@ -253,6 +283,8 @@ export function Settings({
         </button>
         <InstallButton />
       </div>
+
+      <LangPicker />
 
       <section>
         <h4>{t('set.sound')}</h4>
