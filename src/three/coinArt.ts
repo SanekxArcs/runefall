@@ -5,11 +5,10 @@ import { GRID, Relief, around, mirrored, taper } from './relief';
 
 // The faces of the toss coins. Each coin is sculpted (./relief) and painted from that relief: metal
 // is worn bright where it stands out and dark where nobody can rub it. The side called "head" always
-// shows a head, the other one always a cross; both have to read on a coin 40 px wide.
+// shows a head, the other one always a cross; both have to read on a coin 40 px wide. Everything is
+// seeded, so the picture on a button and every repaint are the same coin.
 
 export type CoinSide = 'bust' | 'cross';
-/** The silver penny is painted in ./textures. */
-export type SculptedCoin = Exclude<CoinId, 'coin-silver'>;
 
 type Ctx = CanvasRenderingContext2D;
 const C = GRID / 2;
@@ -150,7 +149,95 @@ function metalPaint(deep: number[], mid: number[], bright: number[], rough: [wor
 
 // ---------- drawings ----------
 
-const SIDES: Record<SculptedCoin, Record<CoinSide, () => Face>> = {
+const SIDES: Record<CoinId, Record<CoinSide, () => Face>> = {
+  // a hammered penny: a helmeted king in profile, a long cross to cut it into farthings by
+  'coin-silver': (() => {
+    const paint = (seed: number): Paint => {
+      const age = cloud(5, 4, seed);
+      const thumbed = cloud(3, 3, seed + 2);
+      return (p, out) => {
+        const old = age(p.u, p.v);
+        // tarnish stays at the foot of the figures and in the letters; the open field is rubbed grey
+        const dark = Math.min(1, smooth(0.02, -0.2, p.cav + (old - 0.5) * 0.1) + smooth(0.55, 0.75, old) * 0.28 + smooth(0.78, 1, p.r) * 0.22);
+        const wear = smooth(0.14, 0.75, p.h * 0.8 + p.cav + (thumbed(p.u, p.v) - 0.5) * 0.3);
+        const c = mix(mix([176, 182, 190], [44, 46, 52], dark), [250, 252, 255], wear);
+        // not all metal: a mirror lying flat in a dark hall would be black
+        put(out, c, 0.94 + grit(p.i, seed) * 0.12, 0.44 - wear * 0.16 + dark * 0.2, 0.62 + wear * 0.2);
+      };
+    };
+    const border = (r: Relief, from: number, skip: number) => {
+      r.add((x) => around(x, 60, (y) => dot(y, C, 19, 5.5)), { r: 6, h: 0.5 });
+      r.add((x) => ring(x, C, C, 192, 5), { r: 3, h: 0.35 });
+      r.add((x) => {
+        for (let i = 0; i < 20; i++) {
+          if (i % skip === 0) continue;
+          x.save();
+          x.translate(C, C);
+          x.rotate((i / 20) * TAU);
+          rune(x, i * 5 + from, 0, -213, 25, 5);
+          x.restore();
+        }
+      }, { r: 3, h: 0.45 });
+    };
+    const HEAD = 'M120 470C130 380 190 352 224 338L227 312C214 306 207 299 204 289L197 282 201 274 193 268 199 260 181 247 197 224C197 200 212 180 238 172C282 160 322 192 324 236C326 270 308 300 292 312L298 344C340 354 396 386 404 470Z';
+    const king = (draw: (x: Ctx) => void) => within(189, (x) => {
+      x.translate(C, C);
+      x.scale(1.2, 1.2);
+      x.translate(-C, -250);
+      draw(x);
+    });
+    const cut = (w: number, d: string) => king(inside(HEAD, (x) => lines(x, w, d)));
+    return {
+      bust: () => {
+        const r = new Relief(S);
+        border(r, 1, 21);
+        // the comb of the helmet, from the brow to the nape
+        r.add(king((x) => {
+          x.lineWidth = 17;
+          x.beginPath();
+          x.ellipse(262, 238, 76, 72, 0, -Math.PI * 0.93, Math.PI * 0.08);
+          x.stroke();
+        }), { r: 8, h: 0.62 });
+        r.add(king((x) => {
+          x.lineWidth = 2.6;
+          for (let i = 0; i < 17; i++) {
+            const a = -Math.PI * 0.91 + i * 0.187;
+            x.beginPath();
+            x.moveTo(262 + Math.cos(a) * 71, 238 + Math.sin(a) * 67);
+            x.lineTo(262 + Math.cos(a) * 88, 238 + Math.sin(a) * 84);
+            x.stroke();
+          }
+        }), { r: 3, h: -0.35 });
+        r.add(king((x) => path(x, HEAD)), { r: 46, h: 0.85, over: true });
+        // the cloak, pinned at the neck, in folds
+        r.add(cut(7, 'M206 352C250 372 284 368 312 350M190 372C232 404 226 440 218 480M226 384C262 412 262 446 256 480M268 384C302 410 304 446 298 480M312 372C342 398 346 436 342 480M156 400C186 420 186 450 180 480'), { r: 4, h: -0.3 });
+        r.add(king((x) => dot(x, 262, 364, 11)), { r: 9, h: 0.3 });
+        // the rim of the helmet, ear, brow, eye, mouth
+        r.add(king((x) => inside(HEAD, (y) => lines(y, 13, 'M196 212C240 196 290 202 328 226'))(x)), { r: 7, h: 0.26 });
+        r.add(king((x) => inside(HEAD, (y) => [0, 1, 2, 3, 4].forEach((k) => dot(y, 208 + k * 26, 209 - [0, 5, 6, 3, -5][k], 2.6)))(x)), { r: 3, h: -0.3 });
+        // the cheek guard
+        r.add(king(inside(HEAD, (x) => path(x, 'M254 218C280 216 308 222 328 232L318 290L290 316C272 316 258 304 256 290C262 268 260 242 254 218Z'))), { r: 7, h: 0.2 });
+        r.add(king((x) => (dot(x, 270, 230, 3.5), dot(x, 306, 236, 3.5), dot(x, 282, 302, 3.5))), { r: 3, h: -0.3 });
+        r.add(cut(4.5, 'M203 233C212 227 222 228 232 234M200 282C208 284 214 283 220 280M262 316C250 320 240 319 228 314'), { r: 3, h: -0.35 });
+        r.add(king((x) => path(x, 'M204 244C212 237 224 238 231 246C222 253 211 253 204 244Z')), { r: 5, h: -0.34 });
+        r.add(king((x) => dot(x, 216, 245, 3.4)), { r: 3, h: 0.4 });
+        beaten(r, 31);
+        return { relief: r, strength: 11, reach: 14, paint: paint(31) };
+      },
+      cross: () => {
+        const r = new Relief(S);
+        border(r, 4, 5);
+        // a double line to the very rim: cut along it for change
+        r.add((x) => around(x, 4, (y) => lines(y, 11, 'M244 250L244 22M268 250L268 22')), { r: 7, h: 0.7, over: true });
+        r.add((x) => dot(x, C, C, 30), { r: 18, h: 0.9, over: true });
+        r.add((x) => ring(x, C, C, 17, 5), { r: 3, h: -0.3 });
+        r.add((x) => around(x, 4, (y) => (dot(y, C, 126, 15), dot(y, 237, 158, 15), dot(y, 275, 158, 15)), Math.PI / 4), { r: 14, h: 0.7 });
+        beaten(r, 34);
+        return { relief: r, strength: 11, reach: 14, paint: paint(34) };
+      },
+    };
+  })(),
+
   // Bronze Age: the horned helmet and the sun wheel, green from three thousand years in a bog
   'coin-bronze': (() => {
     const paint = (seed: number) => {
@@ -517,9 +604,11 @@ const SIDES: Record<SculptedCoin, Record<CoinSide, () => Face>> = {
   // a king's gold: garnets in the crown, and a cross of garnets in gold cells
   'coin-gold': (() => {
     const paint = (seed: number, gem: Float32Array): Paint => {
-      const base = metalPaint([190, 116, 24], [232, 162, 44], [255, 216, 112], [0.16, 0.4], seed);
+      const base = metalPaint([206, 138, 34], [244, 182, 58], [255, 226, 130], [0.2, 0.42], seed);
       return (p, out) => {
         base(p, out);
+        // as on the penny: a field that is all mirror turns brown in a dark hall
+        out[4] = 0.66;
         const g = gem[p.i];
         if (!g) return;
         // foil under the stone: a fine waffle that sparkles through
@@ -599,7 +688,7 @@ interface Painted {
   picture: HTMLCanvasElement;
 }
 
-function paintFace(id: SculptedCoin, side: CoinSide): Painted {
+function paintFace(id: CoinId, side: CoinSide): Painted {
   const { relief, strength, reach, paint } = SIDES[id][side]();
   const cav = relief.cavity(reach);
   const normal = relief.normals(strength);
@@ -640,13 +729,13 @@ function paintFace(id: SculptedCoin, side: CoinSide): Painted {
 
 /** The last coin stays painted: the buttons, the toss and the table show the same one in a row. */
 let kept: { id: CoinId; sides: Partial<Record<CoinSide, Painted>> } | null = null;
-export function coinFace(id: SculptedCoin, side: CoinSide): Painted {
+export function coinFace(id: CoinId, side: CoinSide): Painted {
   if (kept?.id !== id) kept = { id, sides: {} };
   return (kept.sides[side] ??= paintFace(id, side));
 }
 
 /** The material of one face; its textures belong to the caller. */
-export function coinFaceMaterial(id: SculptedCoin, side: CoinSide) {
+export function coinFaceMaterial(id: CoinId, side: CoinSide) {
   const f = coinFace(id, side);
   const orm = dataTex(f.orm);
   return new THREE.MeshStandardMaterial({ map: colorTex(f.map), normalMap: dataTex(f.normal), roughnessMap: orm, metalnessMap: orm, roughness: 1, metalness: 1 });

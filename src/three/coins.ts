@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import { coinFaceMaterial } from './coinArt';
 import type { CoinId } from './coinLooks';
 import { rng } from './paint';
-import { coinEdgeTexture, coinFaceTextures } from './textures';
 
 // The toss coin: the bust on its top side (+y), the cross on the other. Built at radius 1; scale
 // the mesh to put it on the match table. Nothing of a coin is outside COIN_R and COIN_H, and its
@@ -12,7 +11,6 @@ export const COIN_R = 1;
 export const COIN_H = 0.09;
 
 const TAU = Math.PI * 2;
-type Sculpted = Exclude<CoinId, 'coin-silver'>;
 
 interface Body {
   /** How far the outline is from the middle, 0.9..1, by angle. */
@@ -51,7 +49,9 @@ const chopped = (seed: number, n: number) => {
 const pebble = chopped(14, 13);
 const chips = wavy(12, 40, 0.014);
 
-const BODY: Record<Sculpted, Body> = {
+const BODY: Record<CoinId, Body> = {
+  // hammered by hand: never perfectly round
+  'coin-silver': { out: wavy(9, 7, 0.024), rim: 0.045, sink: 0.006, round: 0.3, edge: { color: '#a4a9b0', metalness: 0.92, roughness: 0.36, envMapIntensity: 2.4 } },
   // a cast rope runs round the edge
   'coin-bronze': {
     out: wavy(3, 9, 0.012),
@@ -84,13 +84,12 @@ const BODY: Record<Sculpted, Body> = {
     edge: { color: '#dc9c34', metalness: 0.95, roughness: 0.24, envMapIntensity: 2.4 },
   },
 };
-const FACE_ENV: Record<Sculpted, number> = { 'coin-bronze': 2.3, 'coin-iron': 2.3, 'coin-raven': 2.6, 'coin-rune': 0.5, 'coin-wolf': 2.5, 'coin-bone': 0.7, 'coin-gold': 2.4 };
+const FACE_ENV: Record<CoinId, number> = { 'coin-silver': 2.5, 'coin-bronze': 2.3, 'coin-iron': 2.3, 'coin-raven': 2.6, 'coin-rune': 0.5, 'coin-wolf': 2.5, 'coin-bone': 0.7, 'coin-gold': 2.4 };
 
 /**
- * The body of a coin; groups as in a cylinder: edge, top, bottom. Turned over by its horizontal
- * axis (the way it is tossed) the picture of the other side stands upright too.
+ * The body of a coin; groups and the way the pictures lie are those of a cylinder: edge, top, bottom.
  */
-export function coinGeometry(id: Sculpted) {
+export function coinGeometry(id: CoinId) {
   const { out, rim, sink, round, cut } = BODY[id];
   const SEGS = 192;
   const half = COIN_H / 2;
@@ -138,11 +137,11 @@ export function coinGeometry(id: Sculpted) {
     const h = Math.sign(y) * Math.min(half, half - bevel + bevel * Math.abs(y));
     skin.push((a) => [out(a) - bevel + bevel * Math.sin(t) - (cut && j > 1 && j < 9 ? cut(a, y * half) * 0.014 : 0), j === 5 ? 0 : h]);
   }
-  // u runs to +z and v to +x on top; below, +z turns into -z
+  // the top of the picture is at +x above and at -x below, as the toss (./tossCoin) expects
   const groups = [
     strip(skin, (_x, y, _z, a) => [(a / TAU) * 12, y / COIN_H + 0.5]),
     strip(flat(1), (x, _y, z) => [z / 2 + 0.5, x / 2 + 0.5]),
-    strip(flat(-1), (x, _y, z) => [-z / 2 + 0.5, x / 2 + 0.5]),
+    strip(flat(-1), (x, _y, z) => [z / 2 + 0.5, -x / 2 + 0.5]),
   ];
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
@@ -152,32 +151,14 @@ export function coinGeometry(id: Sculpted) {
   return geo;
 }
 
-function silverPenny() {
-  const bust = coinFaceTextures('bust');
-  const cross = coinFaceTextures('cross');
-  const metal = { metalness: 0.85, roughness: 0.42, bumpScale: 3, envMapIntensity: 2.6 };
-  const coin = new THREE.Mesh(new THREE.CylinderGeometry(COIN_R, COIN_R * 0.99, COIN_H, 96, 1), [
-    new THREE.MeshStandardMaterial({ map: coinEdgeTexture(), metalness: 0.9, roughness: 0.45 }),
-    new THREE.MeshStandardMaterial({ map: bust.map, bumpMap: bust.bump, ...metal }),
-    new THREE.MeshStandardMaterial({ map: cross.map, bumpMap: cross.bump, ...metal }),
-  ]);
-  // hammered coins are never perfectly round
-  coin.scale.set(1, 1, 0.97);
-  return coin;
-}
-
-function sculptedCoin(id: Sculpted) {
+/** A coin in one look. The caller owns it: free it with disposeTree. */
+export function buildCoin(id: CoinId): THREE.Mesh {
   const faces = (['bust', 'cross'] as const).map((side) => {
     const m = coinFaceMaterial(id, side);
     m.envMapIntensity = FACE_ENV[id];
     return m;
   });
-  return new THREE.Mesh(coinGeometry(id), [new THREE.MeshStandardMaterial(BODY[id].edge), ...faces]);
-}
-
-/** A coin in one look. The caller owns it: free it with disposeTree. */
-export function buildCoin(id: CoinId): THREE.Mesh {
-  const coin = id === 'coin-silver' ? silverPenny() : sculptedCoin(id);
+  const coin = new THREE.Mesh(coinGeometry(id), [new THREE.MeshStandardMaterial(BODY[id].edge), ...faces]);
   coin.castShadow = true;
   coin.receiveShadow = true;
   return coin;

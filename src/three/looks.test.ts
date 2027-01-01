@@ -55,9 +55,9 @@ describe('looks as data', () => {
 });
 
 describe('toss coins', () => {
-  for (const id of keys<CoinId>(COIN_LOOKS).filter((c) => c !== 'coin-silver'))
+  for (const id of keys<CoinId>(COIN_LOOKS))
     it(`${id}: the size every coin has, flat rims, three groups`, () => {
-      const g = coinGeometry(id as Exclude<CoinId, 'coin-silver'>);
+      const g = coinGeometry(id);
       sound(g);
       const p = g.attributes.position;
       let far = 0;
@@ -78,6 +78,14 @@ describe('toss coins', () => {
       expect(side(1)).toBeGreaterThan(0);
       expect(side(2)).toBeLessThan(0);
       expect(tris(g)).toBeLessThan(10_000);
+      // the top of the head points to +x and the top of the cross to -x, neither mirrored: the toss lays the coin by that
+      const uv = g.attributes.uv;
+      for (const [k, way] of [[1, 1], [2, -1]])
+        for (let n = 0; n < g.groups[k].count; n += 97) {
+          const i = g.index!.getX(g.groups[k].start + n);
+          expect(uv.getY(i)).toBeCloseTo(0.5 + (way * p.getX(i)) / 2, 5);
+          expect(uv.getX(i)).toBeCloseTo(0.5 + p.getZ(i) / 2, 5);
+        }
     });
 });
 
