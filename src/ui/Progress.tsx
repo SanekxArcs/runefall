@@ -510,7 +510,7 @@ export function ImportFromLink() {
 /** Small corner note for each newly unlocked achievement, one at a time. */
 type Toast = { id: string; label: string; name: string };
 
-const TOAST_LABEL: Record<CosmeticKind, Key> = { table: 'toast.table', dice: 'toast.dice', bowl: 'toast.bowl' };
+const TOAST_LABEL: Record<CosmeticKind, Key> = { table: 'toast.table', dice: 'toast.dice', bowl: 'toast.bowl', coin: 'toast.coin', gem: 'toast.gem', stone: 'toast.stone' };
 
 /** How long a notice stays up. */
 const TOAST_MS = 3500;

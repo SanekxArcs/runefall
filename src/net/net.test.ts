@@ -21,6 +21,12 @@ describe('isNetMsg', () => {
     expect(isNetMsg({ k: 'emote' })).toBe(false);
   });
 
+  it('accepts looks with or without the newer coin, gem and stone', () => {
+    const old = { table: 'oak', dice: 'bone', bowl: 'bowl-ash' };
+    expect(isNetMsg({ k: 'looks', looks: { ...old, coin: 'coin-silver', gem: 'gem-emerald', stone: 'stone-slate' } })).toBe(true);
+    expect(isNetMsg({ k: 'looks', looks: { ...old, coin: 1 } })).toBe(false);
+  });
+
   it('accepts looks only as three ids', () => {
     expect(isNetMsg({ k: 'looks', looks: { table: 'oak', dice: 'bone', bowl: 'bowl-ash' } })).toBe(true);
     for (const looks of [undefined, null, 'oak', {}, { table: 'oak', dice: 'bone' }, { table: 'oak', dice: 1, bowl: 'bowl-ash' }])

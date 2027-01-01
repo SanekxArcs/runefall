@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { sfx } from '../ui/sound';
-import { getTable } from '../ui/prefs';
-import { applySurface, coinEdgeTexture, coinFaceTextures, disposeTree, tableSurface } from './textures';
+import { getCoin, getTable } from '../ui/prefs';
+import { applySurface, disposeTree, tableSurface } from './textures';
+import { COIN_H as H, COIN_R as R, buildCoin } from './coins';
 import { hallEnvironment, tableShade } from './props';
 import { isSmallScreen } from './Scene3D';
 
@@ -9,8 +10,6 @@ import { isSmallScreen } from './Scene3D';
 // spinning end over end, then bouncing and rattling flat on the cloth.
 // The bust side up means seat 0 starts, the cross side up means seat 1 starts.
 
-const R = 1;
-const H = 0.09;
 const DELAY = 0.35;
 const AIR = 1.25;
 const PEAK = 3.1;
@@ -73,19 +72,7 @@ export class CoinScene {
     warm.position.set(-4, 2.5, 1);
     this.scene.add(warm);
 
-    const bust = coinFaceTextures('bust');
-    const cross = coinFaceTextures('cross');
-    const metal = { metalness: 0.85, roughness: 0.42, bumpScale: 3, envMapIntensity: 2.6 };
-    const geo = new THREE.CylinderGeometry(R, R * 0.99, H, 96, 1);
-    this.coin = new THREE.Mesh(geo, [
-      new THREE.MeshStandardMaterial({ map: coinEdgeTexture(), metalness: 0.9, roughness: 0.45 }),
-      new THREE.MeshStandardMaterial({ map: bust.map, bumpMap: bust.bump, ...metal }),
-      new THREE.MeshStandardMaterial({ map: cross.map, bumpMap: cross.bump, ...metal }),
-    ]);
-    // hammered coins are never perfectly round
-    this.coin.scale.set(1, 1, 0.97);
-    this.coin.castShadow = true;
-    this.coin.receiveShadow = true;
+    this.coin = buildCoin(getCoin());
     this.scene.add(this.coin);
 
     this.obs = new ResizeObserver(() => this.resize());

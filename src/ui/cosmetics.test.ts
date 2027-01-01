@@ -50,7 +50,7 @@ describe('cosmetics catalogue', () => {
 
 describe('unlocking', () => {
   it('starters are open, the rest locked on a fresh device', () => {
-    expect(C.COSMETICS.filter((c) => C.isUnlocked(c.id)).map((c) => c.id).sort()).toEqual(['bone', 'bowl-ash', 'cloth', 'oak']);
+    expect(C.COSMETICS.filter((c) => C.isUnlocked(c.id)).map((c) => c.id).sort()).toEqual(['bone', 'bowl-ash', 'cloth', 'coin-silver', 'gem-emerald', 'oak', 'stone-slate']);
     expect(C.isUnlocked('nope')).toBe(false);
   });
 
@@ -138,10 +138,17 @@ describe("the online opponent's looks", () => {
   it('shows what they own even if it is locked here', () => {
     const theirs = { table: 'aurora', dice: 'polar', bowl: 'bowl-serpent' };
     expect(C.isUnlocked('aurora')).toBe(false);
-    expect(P.readLooks(theirs)).toEqual(theirs);
+    expect(P.readLooks(theirs)).toEqual({ ...theirs, coin: C.STARTER_COIN, gem: C.STARTER_GEM, stone: C.STARTER_STONE });
   });
 
   it('turns unknown ids into the starter looks', () => {
-    expect(P.readLooks({ table: 'constructor', dice: '__proto__', bowl: '' })).toEqual({ table: C.STARTER_TABLE, dice: C.STARTER_DICE, bowl: C.STARTER_BOWL });
+    expect(P.readLooks({ table: 'constructor', dice: '__proto__', bowl: '', coin: 'x', gem: 'toString', stone: '' })).toEqual({
+      table: C.STARTER_TABLE,
+      dice: C.STARTER_DICE,
+      bowl: C.STARTER_BOWL,
+      coin: C.STARTER_COIN,
+      gem: C.STARTER_GEM,
+      stone: C.STARTER_STONE,
+    });
   });
 });

@@ -20,12 +20,15 @@ const ON_SALE = true;
 export const packsOnSale = () => ON_SALE || !!import.meta.env.VITE_PAY_URL;
 
 /** `all` opens every look that can be earned; `support` the three looks that are only sold. */
-export type PackId = 'dice' | 'tables' | 'bowls' | 'all' | 'support';
+export type PackId = 'dice' | 'tables' | 'bowls' | 'coins' | 'gems' | 'stones' | 'all' | 'support';
 /** What a pack is called on the payment site and its price there, in US dollars. */
 export const PACKS: Record<PackId, { item: string; price: number }> = {
   dice: { item: 'runefall-dice', price: 5 },
   tables: { item: 'runefall-tables', price: 5 },
   bowls: { item: 'runefall-bowls', price: 5 },
+  coins: { item: 'runefall-coins', price: 5 },
+  gems: { item: 'runefall-gems', price: 5 },
+  stones: { item: 'runefall-stones', price: 5 },
   all: { item: 'runefall-all', price: 10 },
   support: { item: 'runefall-support', price: 5 },
 };

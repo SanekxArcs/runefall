@@ -1,9 +1,12 @@
 import { isVariant, type Variant } from '../engine/engine';
 import type { BowlId } from '../three/bowlLooks';
+import type { CoinId } from '../three/coinLooks';
 import type { DiceSkinId } from '../three/diceSkins';
+import type { GemId } from '../three/gemLooks';
+import type { StoneId } from '../three/stoneLooks';
 import type { TableKind } from '../three/textures';
 import { onUnlock } from './achievements';
-import { COSMETICS, STARTER_BOWL, STARTER_DICE, STARTER_TABLE, isUnlocked } from './cosmetics';
+import { COSMETICS, STARTER_BOWL, STARTER_COIN, STARTER_DICE, STARTER_GEM, STARTER_STONE, STARTER_TABLE, isUnlocked } from './cosmetics';
 import { onPurchases } from './purchases';
 
 // Per-device look settings. Each player picks their own. Online the two devices tell each other
@@ -22,6 +25,9 @@ export const DICE_LOOKS: { id: DiceSkinId; name: string; swatch: string }[] = CO
   swatch: c.swatch,
 }));
 const BOWLS = COSMETICS.filter((c) => c.kind === 'bowl').map((c) => c.id as BowlId);
+const COINS = COSMETICS.filter((c) => c.kind === 'coin').map((c) => c.id as CoinId);
+const GEMS = COSMETICS.filter((c) => c.kind === 'gem').map((c) => c.id as GemId);
+const STONES = COSMETICS.filter((c) => c.kind === 'stone').map((c) => c.id as StoneId);
 
 /** A remembered, listenable look preference that falls back to its starter while locked. */
 function lookPref<T extends string>(key: string, ids: readonly T[], starter: T) {
@@ -80,27 +86,52 @@ export const getBowl = bowlPref.get;
 export const setBowl = bowlPref.set;
 export const onBowl = bowlPref.on;
 
+const coinPref = lookPref<CoinId>('runefall-coin', COINS, STARTER_COIN);
+export const getCoin = coinPref.get;
+export const setCoin = coinPref.set;
+export const onCoin = coinPref.on;
+
+const gemPref = lookPref<GemId>('runefall-gem', GEMS, STARTER_GEM);
+export const getGem = gemPref.get;
+export const setGem = gemPref.set;
+export const onGem = gemPref.on;
+
+const stonePref = lookPref<StoneId>('runefall-stone', STONES, STARTER_STONE);
+export const getStone = stonePref.get;
+export const setStone = stonePref.set;
+export const onStone = stonePref.on;
+
 /** Everything one side of the table is dressed in. */
 export interface Looks {
   table: TableKind;
   dice: DiceSkinId;
   bowl: BowlId;
+  /** The toss coin. One coin lies on the table: the one of seat 0 (online: the host). */
+  coin: CoinId;
+  /** Life stones. */
+  gem: GemId;
+  /** Rune stones. */
+  stone: StoneId;
 }
-export const getLooks = (): Looks => ({ table: getTable(), dice: getDice(), bowl: getBowl() });
+export const getLooks = (): Looks => ({ table: getTable(), dice: getDice(), bowl: getBowl(), coin: getCoin(), gem: getGem(), stone: getStone() });
 /** Hears of any change of this device's looks. */
 export function onLooks(f: (l: Looks) => void) {
   const tell = () => f(getLooks());
-  const off = [onTable(tell), onDice(tell), onBowl(tell)];
+  const off = [onTable(tell), onDice(tell), onBowl(tell), onCoin(tell), onGem(tell), onStone(tell)];
   return () => off.forEach((x) => x());
 }
 /**
  * Looks that came from the online opponent. They may own what is locked here, so only the ids are
- * checked: one this version does not know (an older or newer game) becomes the starter look.
+ * checked: one this version does not know (an older or newer game), or one an older game did not
+ * send, becomes the starter look.
  */
-export const readLooks = (raw: { table: string; dice: string; bowl: string }): Looks => ({
+export const readLooks = (raw: { table: string; dice: string; bowl: string; coin?: string; gem?: string; stone?: string }): Looks => ({
   table: TABLES.find((x) => x.id === raw.table)?.id ?? STARTER_TABLE,
   dice: DICE_LOOKS.find((x) => x.id === raw.dice)?.id ?? STARTER_DICE,
   bowl: BOWLS.find((x) => x === raw.bowl) ?? STARTER_BOWL,
+  coin: COINS.find((x) => x === raw.coin) ?? STARTER_COIN,
+  gem: GEMS.find((x) => x === raw.gem) ?? STARTER_GEM,
+  stone: STONES.find((x) => x === raw.stone) ?? STARTER_STONE,
 });
 
 /**
@@ -111,6 +142,9 @@ export function revalidateLooks() {
   tablePref.revalidate();
   dicePref.revalidate();
   bowlPref.revalidate();
+  coinPref.revalidate();
+  gemPref.revalidate();
+  stonePref.revalidate();
 }
 // An achievement can award a look (and a saved look that was locked comes back): re-check after
 // every unlock, whatever path unlocked it. Deferred so the achievement is stored first.

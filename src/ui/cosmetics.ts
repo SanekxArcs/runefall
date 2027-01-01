@@ -11,6 +11,9 @@
 // is saved (Saga wins raise no event). Each cosmetic is announced once per device.
 import { DICE_SKINS, DiceSkinId } from '../three/diceSkins';
 import { BOWL_LOOKS, type BowlId } from '../three/bowlLooks';
+import { COIN_LOOKS, type CoinId } from '../three/coinLooks';
+import { GEM_LOOKS, type GemId } from '../three/gemLooks';
+import { STONE_LOOKS, type StoneId } from '../three/stoneLooks';
 import type { TableKind } from '../three/textures';
 import { SAGA, loadProgress } from '../engine/campaign';
 import { ACHIEVEMENTS, loadUnlocked, onUnlock } from './achievements';
@@ -18,10 +21,11 @@ import { ownsPack, type PackId, packsOnSale } from './purchases';
 import { t, tKey } from '../i18n';
 import { foeName } from '../i18n/game';
 
-export type CosmeticKind = 'table' | 'dice' | 'bowl';
+/** `gem`: the life stones; `stone`: the rune stones. */
+export type CosmeticKind = 'table' | 'dice' | 'bowl' | 'coin' | 'gem' | 'stone';
 
 /** The smallest paid pack that opens the earnable looks of a kind. */
-const PACK_OF: Record<CosmeticKind, PackId> = { table: 'tables', dice: 'dice', bowl: 'bowls' };
+const PACK_OF: Record<CosmeticKind, PackId> = { table: 'tables', dice: 'dice', bowl: 'bowls', coin: 'coins', gem: 'gems', stone: 'stones' };
 const packOf = (d: Def) => (d.by && 'pack' in d.by ? d.by.pack : PACK_OF[d.kind]);
 
 export interface Cosmetic {
@@ -45,13 +49,16 @@ export const dieSwatch = (id: DiceSkinId) => {
 
 type Unlock = { foe: string } | { ach: string } | { pack: 'support' } | null;
 interface Def {
-  id: TableKind | DiceSkinId | BowlId;
+  id: TableKind | DiceSkinId | BowlId | CoinId | GemId | StoneId;
   kind: CosmeticKind;
   swatch: string;
   by: Unlock;
 }
 
 const bowl = (id: BowlId, by: Unlock): Def => ({ id, kind: 'bowl', by, swatch: BOWL_LOOKS[id].swatch });
+const coin = (id: CoinId, by: Unlock): Def => ({ id, kind: 'coin', by, swatch: COIN_LOOKS[id].swatch });
+const gem = (id: GemId, by: Unlock): Def => ({ id, kind: 'gem', by, swatch: GEM_LOOKS[id].swatch });
+const stone = (id: StoneId, by: Unlock): Def => ({ id, kind: 'stone', by, swatch: STONE_LOOKS[id].swatch });
 
 const DEFS: Def[] = [
   // ---- tables ----
@@ -97,6 +104,31 @@ const DEFS: Def[] = [
   bowl('bowl-ember', { ach: 'phoenix' }),
   bowl('bowl-bone', { ach: 'wins-10' }),
   bowl('bowl-rune', { ach: 'all-runes' }),
+  // ---- toss coins ----
+  coin('coin-silver', null),
+  coin('coin-bronze', { foe: 'tbd' }),
+  coin('coin-iron', { foe: 'tbd' }),
+  coin('coin-raven', { foe: 'tbd' }),
+  coin('coin-rune', { foe: 'tbd' }),
+  coin('coin-wolf', { foe: 'tbd' }),
+  coin('coin-bone', { ach: 'regular' }),
+  coin('coin-gold', { ach: 'wins-50' }),
+  // ---- life stones ----
+  gem('gem-emerald', null),
+  gem('gem-ruby', { foe: 'tbd' }),
+  gem('gem-amber', { foe: 'tbd' }),
+  gem('gem-amethyst', { foe: 'tbd' }),
+  gem('gem-ice', { foe: 'tbd' }),
+  gem('gem-ember', { foe: 'tbd' }),
+  gem('gem-moon', { ach: 'last-breath' }),
+  // ---- rune stones ----
+  stone('stone-slate', null),
+  stone('stone-birch', { foe: 'tbd' }),
+  stone('stone-iron', { foe: 'tbd' }),
+  stone('stone-ice', { foe: 'tbd' }),
+  stone('stone-ember', { foe: 'tbd' }),
+  stone('stone-bone', { ach: 'no-runes' }),
+  stone('stone-gold', { ach: 'rune-variety' }),
   // ---- the supporter set: only sold ----
   {
     id: 'aurora',
@@ -142,6 +174,9 @@ export const listed = (c: Cosmetic) => c.pack !== 'support' || packsOnSale() || 
 export const STARTER_TABLE: TableKind = 'cloth';
 export const STARTER_DICE: DiceSkinId = 'bone';
 export const STARTER_BOWL: BowlId = 'bowl-ash';
+export const STARTER_COIN: CoinId = 'coin-silver';
+export const STARTER_GEM: GemId = 'gem-emerald';
+export const STARTER_STONE: StoneId = 'stone-slate';
 
 /** Saga foe id → the cosmetic it awards. The final boss gives the frost dice. */
 export const SAGA_REWARDS: Record<string, string> = Object.fromEntries(
