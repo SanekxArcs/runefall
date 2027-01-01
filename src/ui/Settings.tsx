@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from 'react';
+import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from 'react';
 import '../cosmetics.css';
 import { DICE_SKINS, DiceSkinId } from '../three/diceSkins';
 import { COSMETICS, Cosmetic, CosmeticKind, isUnlocked, listed } from './cosmetics';
@@ -8,27 +8,36 @@ import {
   SPEEDS,
   getBattleSpeed,
   getBowl,
+  getCoin,
   getDice,
+  getGem,
   getHaptics,
   getShowEmotes,
   getShowTally,
   getShowTray,
+  getStone,
   getTable,
   onBattleSpeed,
   onBowl,
+  onCoin,
   onDice,
+  onGem,
   onHaptics,
   onShowEmotes,
   onShowTally,
   onShowTray,
+  onStone,
   onTable,
   setBattleSpeed,
   setBowl,
+  setCoin,
   setDice,
+  setGem,
   setHaptics,
   setShowEmotes,
   setShowTally,
   setShowTray,
+  setStone,
   setTable,
 } from './prefs';
 import { canVibrate, haptic } from './haptics';
@@ -37,6 +46,20 @@ import { getSound, onSound, setSound, sfx } from './sound';
 import { t } from '../i18n/react';
 import { InstallButton } from './Progress';
 import { PackOffer, PurchaseBox, usePurchases } from './Shop';
+import type { PackId } from './purchases';
+
+/** A small preview of a look; `plain` leaves the glyph off a die. */
+function Swatch({ look, plain }: { look: Cosmetic; plain?: boolean }) {
+  if (look.kind === 'dice')
+    return (
+      <i className="die-swatch" style={{ background: look.swatch, color: DICE_SKINS[look.id as DiceSkinId]?.ink }}>
+        {!plain && <Icon name="axe" />}
+      </i>
+    );
+  // coins and stones are drawn with their own outline, so their box has none
+  const cls = look.kind === 'table' ? undefined : look.kind === 'bowl' ? 'bowl-swatch' : 'drawn-swatch';
+  return <i className={cls} style={{ background: look.swatch }} />;
+}
 
 /** A grid of looks of one kind: open ones pick on tap, locked ones show how to earn them. */
 function LookPicker({ kind, label, value, onPick }: { kind: CosmeticKind; label: string; value: string; onPick: (id: string) => void }) {
@@ -67,13 +90,7 @@ function LookPicker({ kind, label, value, onPick }: { kind: CosmeticKind; label:
             className={`table-pick look ${value === c.id ? 'on' : ''} ${open ? '' : 'locked'}`}
             onClick={() => pick(c, open)}
           >
-            {kind === 'dice' ? (
-              <i className="die-swatch" style={{ background: c.swatch, color: DICE_SKINS[c.id as DiceSkinId]?.ink }}>
-                {open && <Icon name="axe" />}
-              </i>
-            ) : (
-              <i className={kind === 'bowl' ? 'bowl-swatch' : undefined} style={{ background: c.swatch }} />
-            )}
+            <Swatch look={c} plain={!open} />
             {!open && <LockIcon className="look-lock" />}
             <span className="look-name">{c.name}</span>
             {!open && <span className="look-src">{c.source}</span>}
@@ -93,6 +110,78 @@ const openCount = (kind: CosmeticKind) => {
   return `${all.filter((c) => isUnlocked(c.id)).length}/${all.length}`;
 };
 
+type Pref = { get: () => string; set: (v: never) => void; on: (f: () => void) => () => void };
+/** The kinds of looks in the order of the tabs. */
+const KINDS: { kind: CosmeticKind; label: 'set.table' | 'set.dice' | 'set.bowl' | 'set.coin' | 'set.gem' | 'set.stone'; pack: PackId; pref: Pref }[] = [
+  { kind: 'table', label: 'set.table', pack: 'tables', pref: { get: getTable, set: setTable, on: onTable } },
+  { kind: 'dice', label: 'set.dice', pack: 'dice', pref: { get: getDice, set: setDice, on: onDice } },
+  { kind: 'bowl', label: 'set.bowl', pack: 'bowls', pref: { get: getBowl, set: setBowl, on: onBowl } },
+  { kind: 'gem', label: 'set.gem', pack: 'gems', pref: { get: getGem, set: setGem, on: onGem } },
+  { kind: 'stone', label: 'set.stone', pack: 'stones', pref: { get: getStone, set: setStone, on: onStone } },
+  { kind: 'coin', label: 'set.coin', pack: 'coins', pref: { get: getCoin, set: setCoin, on: onCoin } },
+];
+/** The tab stays where it was between openings of the settings. */
+let lastTab = 0;
+
+/** Six kinds of looks, one at a time: every tab shows what is worn now and how many are open. */
+function Looks() {
+  const id = useId();
+  const bought = usePurchases();
+  const [tab, setTab] = useState(lastTab);
+  const [worn, setWorn] = useState(() => KINDS.map((k) => k.pref.get()));
+  useEffect(() => {
+    const off = KINDS.map((k) => k.pref.on(() => setWorn(KINDS.map((x) => x.pref.get()))));
+    return () => off.forEach((f) => f());
+  }, []);
+  const counts = useMemo(() => KINDS.map((k) => openCount(k.kind)), [bought]);
+  const tabs = useRef<(HTMLButtonElement | null)[]>([]);
+  const go = (i: number) => {
+    lastTab = i;
+    setTab(i);
+  };
+  const onKey = (e: KeyboardEvent) => {
+    const step = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: 3, ArrowUp: -3 }[e.key];
+    const to = e.key === 'Home' ? 0 : e.key === 'End' ? KINDS.length - 1 : step ? (tab + step + KINDS.length) % KINDS.length : -1;
+    if (to < 0) return;
+    e.preventDefault();
+    go(to);
+    tabs.current[to]?.focus();
+  };
+  const { kind, label, pack, pref } = KINDS[tab];
+  return (
+    <section>
+      <h4>{t('set.looks')}</h4>
+      <div className="look-tabs" role="tablist" aria-label={t('set.looks')} onKeyDown={onKey}>
+        {KINDS.map((k, i) => (
+          <button
+            key={k.kind}
+            ref={(el) => (tabs.current[i] = el)}
+            id={`${id}-t${i}`}
+            role="tab"
+            aria-selected={i === tab}
+            aria-controls={`${id}-p`}
+            tabIndex={i === tab ? 0 : -1}
+            className={`look-tab ${i === tab ? 'on' : ''}`}
+            onClick={() => {
+              if (i !== tab) sfx.select();
+              go(i);
+            }}
+          >
+            <Swatch look={COSMETICS.find((c) => c.id === worn[i])!} />
+            <span>{t(k.label)}</span>
+            <span className="look-count">{counts[i]}</span>
+          </button>
+        ))}
+      </div>
+      <div className="look-panel" id={`${id}-p`} role="tabpanel" aria-labelledby={`${id}-t${tab}`}>
+        <LookPicker key={kind} kind={kind} label={t(label)} value={worn[tab]} onPick={(v) => pref.set(v as never)} />
+        <PackOffer key={`offer-${pack}`} pack={pack} />
+      </div>
+      <p className="muted small">{t('set.looksNote')}</p>
+    </section>
+  );
+}
+
 export function Settings({
   onClose,
   onLeave,
@@ -110,15 +199,7 @@ export function Settings({
   onAbout: () => void;
 }) {
   const [snd, setSnd] = useState(getSound());
-  const [table, setT] = useState(getTable());
   useEffect(() => onSound(() => setSnd(getSound())), []);
-  useEffect(() => onTable(setT), []);
-  const [dice, setD] = useState(getDice());
-  useEffect(() => onDice(setD), []);
-  const [bowl, setB] = useState(getBowl());
-  useEffect(() => onBowl(setB), []);
-  const bought = usePurchases();
-  const counts = useMemo(() => ({ table: openCount('table'), dice: openCount('dice'), bowl: openCount('bowl') }), [bought]);
   const [speed, setSpeed] = useState(getBattleSpeed());
   useEffect(() => onBattleSpeed(setSpeed), []);
   const [showEmotes, setSE] = useState(getShowEmotes());
@@ -198,30 +279,7 @@ export function Settings({
         </div>
       </section>
 
-      <section>
-        <h4>
-          {t('set.table')} <span className="look-count">{counts.table}</span>
-        </h4>
-        <LookPicker kind="table" label={t('set.table')} value={table} onPick={(id) => setTable(id as typeof table)} />
-        <PackOffer pack="tables" />
-      </section>
-
-      <section>
-        <h4>
-          {t('set.dice')} <span className="look-count">{counts.dice}</span>
-        </h4>
-        <LookPicker kind="dice" label={t('set.dice')} value={dice} onPick={(id) => setDice(id as typeof dice)} />
-        <PackOffer pack="dice" />
-      </section>
-
-      <section>
-        <h4>
-          {t('set.bowl')} <span className="look-count">{counts.bowl}</span>
-        </h4>
-        <LookPicker kind="bowl" label={t('set.bowl')} value={bowl} onPick={(id) => setBowl(id as typeof bowl)} />
-        <PackOffer pack="bowls" />
-        <p className="muted small">{t('set.looksNote')}</p>
-      </section>
+      <Looks />
 
       <PackOffer pack="all" />
       <PackOffer pack="support" />

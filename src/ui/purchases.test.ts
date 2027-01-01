@@ -128,9 +128,52 @@ describe('packs', () => {
     expect(C.newlyUnlocked().map((c) => c.id)).toEqual(['wool']);
   });
 
+  it('every kind of look has a pack of its own, and the one with everything opens all six', async () => {
+    const kinds = ['table', 'dice', 'bowl', 'coin', 'gem', 'stone'];
+    for (const [k, pack] of (['coins', 'gems', 'stones'] as const).entries()) {
+      mem.clear();
+      paid(`runefall-${pack}`);
+      expect(await S.redeem(`cs_test_${pack}PACK0000001`)).toEqual({ status: 'paid', packs: [pack] });
+      expect(kinds.filter((kind) => !locked(kind))).toEqual([kinds[k + 3]]);
+    }
+    mem.clear();
+    paid('runefall-all');
+    await S.redeem('cs_test_allALLall00000003');
+    expect(kinds.map(locked)).toEqual([0, 0, 0, 0, 0, 0]);
+  });
+
   it('links carry the item, the tip only the project, both the language', () => {
     expect(S.packUrl('tables')).toBe('https://pay.o-d.dev/?item=runefall-tables&lang=uk');
     expect(S.tipUrl()).toBe('https://pay.o-d.dev/?project=runefall&lang=uk');
+  });
+});
+
+describe('the sale switch', () => {
+  it('offers only what the payment site can sell: not yet coins, life stones and rune stones', () => {
+    const on = (Object.keys(S.PACKS) as (keyof typeof S.PACKS)[]).filter(S.onSale);
+    expect(on.sort()).toEqual(['all', 'bowls', 'dice', 'support', 'tables']);
+    expect(S.packsOnSale()).toBe(true);
+  });
+
+  it('a custom payment site puts every pack on sale', async () => {
+    vi.stubEnv('VITE_PAY_URL', 'http://localhost:3210');
+    vi.resetModules();
+    const L = await import('./purchases');
+    expect((Object.keys(L.PACKS) as (keyof typeof L.PACKS)[]).every(L.onSale)).toBe(true);
+    expect(L.packUrl('gems')).toBe('http://localhost:3210/?item=runefall-gems&lang=uk');
+    // all six on sale: everything at once is the better deal while more than two are missing
+    expect(L.allWorthIt(['dice', 'bowls', 'gems'])).toBe(true);
+    expect(L.allWorthIt(['dice', 'bowls'])).toBe(false);
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+
+  it('everything at once is offered to an owner of a small pack while it still opens more for the money', () => {
+    expect(S.allWorthIt(S.SINGLE_PACKS)).toBe(true);
+    // the only way to buy coins today
+    expect(S.allWorthIt(['coins'])).toBe(true);
+    expect(S.allWorthIt(['tables'])).toBe(false);
+    expect(S.allWorthIt([])).toBe(false);
   });
 });
 

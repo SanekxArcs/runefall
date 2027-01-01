@@ -1,4 +1,4 @@
-// The paid packs (all dice, all tables, all bowls, or every look at once): one-time purchases on the shared payment page
+// The paid packs (every look of one kind, or every look at once): one-time purchases on the shared payment page
 // (pay.o-d.dev). There are no accounts, so the code from the payment page is the proof of purchase.
 //
 // The way back: the buyer returns to `/#unlock=CODE`. The code is stored first, then taken out of
@@ -12,12 +12,6 @@ import { giftPacks, isGift } from './gifts';
 /** The payment site; another address (a local copy) for development: VITE_PAY_URL. */
 export const PAY_URL = String(import.meta.env.VITE_PAY_URL || 'https://pay.o-d.dev').replace(/\/+$/, '');
 
-/**
- * False hides the offers, for when the live payment site cannot sell the packs; owners keep theirs.
- * Offers always show with a custom VITE_PAY_URL.
- */
-const ON_SALE = true;
-export const packsOnSale = () => ON_SALE || !!import.meta.env.VITE_PAY_URL;
 
 /** `all` opens every look that can be earned; `support` the three looks that are only sold. */
 export type PackId = 'dice' | 'tables' | 'bowls' | 'coins' | 'gems' | 'stones' | 'all' | 'support';
@@ -33,6 +27,35 @@ export const PACKS: Record<PackId, { item: string; price: number }> = {
   support: { item: 'runefall-support', price: 5 },
 };
 const PACK_IDS = Object.keys(PACKS) as PackId[];
+
+/**
+ * What the live payment site can sell today. False hides every offer of a pack, so nobody is sent
+ * to a page that cannot take the money; owners keep theirs, and codes still work. Turn a pack on
+ * once its item exists on the payment site.
+ */
+const ON_SALE: Record<PackId, boolean> = {
+  dice: true,
+  tables: true,
+  bowls: true,
+  coins: false,
+  gems: false,
+  stones: false,
+  all: true,
+  support: true,
+};
+/** With a custom VITE_PAY_URL (a local copy of the payment site) everything is on sale. */
+export const onSale = (pack: PackId) => ON_SALE[pack] || !!import.meta.env.VITE_PAY_URL;
+export const packsOnSale = () => PACK_IDS.some(onSale);
+
+/** The packs of one kind each; `all` holds what they hold. */
+export const SINGLE_PACKS = ['tables', 'dice', 'bowls', 'coins', 'gems', 'stones'] as const satisfies readonly PackId[];
+/**
+ * Whether the pack with every earnable look is a fair offer next to the single ones. `closed`: the
+ * single packs that still have something to open here. It is, when the missing ones would cost more
+ * one by one, or when one of them cannot be bought alone.
+ */
+export const allWorthIt = (closed: readonly PackId[]) =>
+  closed.some((p) => !onSale(p)) || closed.reduce((sum, p) => sum + PACKS[p].price, 0) > PACKS.all.price;
 const packOfItem = (item: unknown) => PACK_IDS.find((p) => PACKS[p].item === item);
 
 export const packUrl = (pack: PackId) => `${PAY_URL}/?${new URLSearchParams({ item: PACKS[pack].item, lang: getLang() })}`;
