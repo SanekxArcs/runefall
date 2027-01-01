@@ -159,16 +159,17 @@ export function Morph({ k, children, className = '' }: { k: string; children: Re
  * FLIP for the direct children of a panel: after each render, an item that moved (because a hint
  * appeared above it, a title got a second line, or the panel grew) glides from where it was to
  * where it is now, with transform only. New items are left to their CSS enter animation. Reads
- * all positions first, then writes, so it costs one layout per render at most.
+ * all positions first, then writes, so it costs one layout per render at most. `on` is false while
+ * the panel itself is still on its way in: the places measured then are not where the items live.
  */
-export function useFlip(ref: RefObject<HTMLElement>, duration = 220) {
+export function useFlip(ref: RefObject<HTMLElement>, on = true, duration = 220) {
   const tops = useRef(new WeakMap<Element, number>());
   const anims = useRef(new WeakMap<Element, Animation>());
   useLayoutEffect(() => {
     const box = ref.current;
     if (!box) return;
     const kids = Array.from(box.children) as HTMLElement[];
-    if (reducedMotion()) {
+    if (!on || reducedMotion()) {
       for (const el of kids) tops.current.delete(el);
       return;
     }
