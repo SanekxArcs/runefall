@@ -8,6 +8,8 @@ import {
   type Outcome,
   PACKS,
   type PackId,
+  SINGLE_PACKS,
+  allWorthIt,
   announcePack,
   arrivedCode,
   closeArrival,
@@ -17,6 +19,7 @@ import {
   loadPurchases,
   onArrival,
   onPurchases,
+  onSale,
   openedBy,
   packUrl,
   packsOnSale,
@@ -40,16 +43,19 @@ const outcomeText = (r: Outcome, code: string) =>
 const canRetry = (r: Outcome) => r.status === 'pending' || r.status === 'error' || r.status === 'offline';
 
 /**
- * One pack with its price; nothing once it has nothing left to open. The pack with every earnable look is
- * not offered to an owner of a smaller one, who would pay twice for the same looks. The first
- * press tells what the buyer has to know, the link to the payment page comes after that.
+ * One pack with its price; nothing while the payment site does not sell it, or once it has nothing
+ * left to open. The pack with every earnable look is offered only while it is the better deal (see
+ * allWorthIt), and an owner of a smaller pack is told that it is in there too. The first press tells
+ * what the buyer has to know, the link to the payment page comes after that.
  */
 export function PackOffer({ pack }: { pack: PackId }) {
   usePurchases();
   const [asked, setAsked] = useState(false);
   const { owned } = loadPurchases();
-  if (!packsOnSale() || (pack === 'all' && (owned.dice || owned.tables || owned.bowls))) return null;
-  if (COSMETICS.every((c) => !(c.pack === pack || (pack === 'all' && c.pack !== 'support')) || isUnlocked(c.id))) return null;
+  const closed = (p: PackId) => COSMETICS.some((c) => c.pack === p && !isUnlocked(c.id));
+  if (!onSale(pack)) return null;
+  if (pack === 'all' ? !allWorthIt(SINGLE_PACKS.filter(closed)) : !closed(pack)) return null;
+  const note = pack === 'all' && SINGLE_PACKS.some((p) => owned[p]) ? 'shop.noteAllOwner' : PACK_NOTE[pack];
   const { price } = PACKS[pack];
   const name = t(PACK_NAME[pack]);
   return (
@@ -57,7 +63,7 @@ export function PackOffer({ pack }: { pack: PackId }) {
       {pack === 'support' && <img src="/support-set.webp" width={880} height={440} alt={t('shop.supportAlt')} loading="lazy" />}
       <p>
         <b>{name}</b>
-        <span className="muted small">{t(PACK_NOTE[pack])}</span>
+        <span className="muted small">{t(note)}</span>
       </p>
       {!asked && (
         <button className="btn small" aria-label={t('shop.buyLabel', { name, price })} onClick={() => setAsked(true)}>

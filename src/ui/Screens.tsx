@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { POWERS, POWERS_PER_PLAYER, POWER_IDS, PowerId } from '../engine/data';
 import { powerName } from '../i18n/game';
+import { getCoin, onCoin } from './prefs';
 import { MAX_SETS, addSet, loadSets, removeSet, sameSet } from './runeSets';
 import type { GameState, Seat } from '../engine/engine';
 import { Coach } from './Coach';
@@ -219,9 +220,8 @@ export function Draft({
 
 export type CoinSide = 0 | 1; // 0: the bust (Голова), 1: the cross (Хрест)
 
-/** A small picture of one coin face, cut from the same texture the 3D coin wears. */
-function faceImage(side: CoinSide, coinFaceTextures: (s: 'bust' | 'cross') => { map: { image: unknown; dispose(): void }; bump: { dispose(): void } }) {
-  const tex = coinFaceTextures(side === 0 ? 'bust' : 'cross');
+/** A small picture of one face of the coin that will be tossed, by lamplight. */
+function faceImage(side: CoinSide, { coinFace }: typeof import('../three/coinArt')) {
   try {
     const c = document.createElement('canvas');
     c.width = c.height = 192;
@@ -230,13 +230,11 @@ function faceImage(side: CoinSide, coinFaceTextures: (s: 'bust' | 'cross') => { 
     x.beginPath();
     x.arc(96, 96, 96, 0, Math.PI * 2);
     x.clip();
-    x.drawImage(tex.map.image as CanvasImageSource, 0, 0, 192, 192);
+    // the coin on the table is the one of seat 0, and only seat 0 calls a side: this device's own
+    x.drawImage(coinFace(getCoin(), side === 0 ? 'bust' : 'cross').picture, 0, 0, 192, 192);
     return c.toDataURL('image/png');
   } catch {
     return '';
-  } finally {
-    tex.map.dispose();
-    tex.bump.dispose();
   }
 }
 
@@ -282,9 +280,14 @@ export function Coin({
   useEffect(() => {
     if (!pickSide) return;
     let gone = false;
-    import('../three/textures').then(
-      (tx) => {
-        if (!gone) setFaces([faceImage(0, tx.coinFaceTextures), faceImage(1, tx.coinFaceTextures)]);
+    let off: (() => void) | undefined;
+    import('../three/coinArt').then(
+      (art) => {
+        if (gone) return;
+        const show = () => setFaces([faceImage(0, art), faceImage(1, art)]);
+        show();
+        // another coin may be picked in the settings meanwhile
+        off = onCoin(show);
       },
       () => {
         /* no pictures: the buttons still show the names */
@@ -292,6 +295,7 @@ export function Coin({
     );
     return () => {
       gone = true;
+      off?.();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

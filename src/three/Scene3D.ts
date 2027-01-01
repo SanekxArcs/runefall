@@ -25,12 +25,7 @@ import {
   RUNE_CHOSEN,
   RUNE_IDLE,
   contactShadowTexture,
-  gemGeometries,
-  gemMaterial,
   hallEnvironment,
-  runeStoneGeometry,
-  runeStoneMaterial,
-  stoneSideMaterial,
   tableShade,
   wovenBand,
 } from './props';
@@ -55,6 +50,9 @@ import {
 import { type Looks, getLooks, onLooks } from '../ui/prefs';
 import { auroraTime, setAurora } from './aurora';
 import { type BowlKit, bowlKit, buildBowl } from './bowls';
+import { type GemKit, disposeGems, dressGem, gemKit } from './gems';
+import { GEM_LOOKS, type GemId } from './gemLooks';
+import { type StoneKit, buildRuneStone, disposeRuneStone, disposeStoneKit, stoneKit } from './stones';
 import { type Layout, LOW_H, STACK, TALL, WIDE, coinSpot, extent, gemRows, gemSpot, tokenSpot } from './layout';
 import { type CoinFace, type TossEvents, TossCoin, tossShot } from './tossCoin';
 
@@ -126,6 +124,9 @@ interface Particle {
   grow: number;
   spin: number;
 }
+
+/** A kind of spark, or the sparks of a seat's life stones. */
+type Spark = 'spark' | 'blood' | 'gold' | 'steal' | 'bolt' | { gemsOf: Seat };
 
 const faceMaterials = new Map<string, THREE.MeshStandardMaterial>();
 function faceMat(kind: FaceKind, gold: boolean, skinId: DiceSkinId) {
@@ -364,17 +365,23 @@ export class Scene3D {
   private mat = {
     gold: new THREE.MeshStandardMaterial({ color: '#d9a441', metalness: 0.62, roughness: 0.36, envMapIntensity: 1.8 }),
     tokenTop: new THREE.MeshStandardMaterial({ ...tokenMaps(), metalness: 0.62, roughness: 0.34, envMapIntensity: 2.2 }),
-    gem: gemMaterial(),
-    stone: stoneSideMaterial(),
   };
-  private sprites = {
+  private sprites: Record<'spark' | 'blood' | 'gold' | 'steal' | 'bolt', THREE.Texture> = {
     spark: glowTexture('rgba(255,255,255,1)', 'rgba(140,200,255,.8)'),
     blood: glowTexture('rgba(255,200,180,1)', 'rgba(200,40,30,.8)'),
     gold: glowTexture('rgba(255,250,210,1)', 'rgba(240,170,50,.8)'),
-    heal: glowTexture('rgba(230,255,235,1)', 'rgba(40,210,140,.8)'),
     steal: glowTexture('rgba(240,230,255,1)', 'rgba(140,90,255,.8)'),
     bolt: glowTexture('rgba(255,255,230,1)', 'rgba(255,220,90,.9)'),
   };
+  /** Sparks in the colours of the life stones on the table, painted when first needed. */
+  private gemSparks = new Map<GemId, THREE.Texture>();
+  private spriteOf(kind: Spark) {
+    if (typeof kind === 'string') return this.sprites[kind];
+    const id = this.looks[kind.gemsOf].gem;
+    let t = this.gemSparks.get(id);
+    if (!t) this.gemSparks.set(id, (t = glowTexture(...GEM_LOOKS[id].spark)));
+    return t;
+  }
 
   constructor(
     private host: HTMLElement,
@@ -467,8 +474,12 @@ export class Scene3D {
       ...Object.values(this.geo),
       ...Object.values(this.mat),
       ...Object.values(this.sprites),
+      ...this.gemSparks.values(),
       ...faceMaterials.values(),
     ]);
+    // parts of a look that are not on the table at this moment
+    this.gemKits.forEach(disposeGems);
+    this.stoneKits.forEach(disposeStoneKit);
     resetDieMats();
     this.scene.environment = null;
     this.env.dispose();
@@ -497,7 +508,7 @@ export class Scene3D {
 
   // ---------- building ----------
 
-  // Each seat has its own half of the table, dice and bowl. All of it wears this device's looks,
+  // Each seat has its own half of the table, dice, bowl, life stones and rune stones. All of it wears this device's looks,
   // except the side of an online opponent whose looks are known.
   private looks!: [Looks, Looks];
   private foe: FoeLooks | null = null;
@@ -519,6 +530,8 @@ export class Scene3D {
       if (now.table !== was.table) this.setSurface(s);
       if (now.dice !== was.dice) this.dice[s].forEach((d, i) => (d.mesh.material = dieMats(i, now.dice)));
       if (now.bowl !== was.bowl) this.swapBowl(s);
+      if (now.gem !== was.gem) this.swapGems(s);
+      if (now.stone !== was.stone) this.swapTablets(s);
       // one coin for the table: the one of seat 0
       if (s === 0 && now.coin !== was.coin) this.coin.setLook(now.coin);
     }
@@ -626,15 +639,17 @@ export class Scene3D {
     }
   }
 
-  private gemShapes = gemGeometries();
+  /** Shapes and materials of each seat's life stones; two seats with the same ones share them. */
+  private gemKits: GemKit[] = [];
+  private gemKitFor(seat: Seat) {
+    const id = this.looks[seat].gem;
+    return (this.gemKits[seat] = this.gemKits.find((k) => k?.id === id) ?? gemKit(id));
+  }
   private buildGems(seat: Seat) {
-    const shapes = this.gemShapes;
+    const kit = this.gemKitFor(seat);
     for (let j = 0; j < HP_LIMIT; j++) {
-      const mat = this.mat.gem.clone();
-      mat.color.offsetHSL((Math.random() - 0.5) * 0.03, 0, (Math.random() - 0.5) * 0.07);
-      // Material.clone() does not carry the shader hook over
-      mat.onBeforeCompile = this.mat.gem.onBeforeCompile;
-      const m = new THREE.Mesh(shapes[j % shapes.length], mat);
+      const m = new THREE.Mesh();
+      dressGem(m, kit, j);
       m.castShadow = true;
       m.receiveShadow = true;
       m.rotation.y = Math.random() * Math.PI * 2;
@@ -643,6 +658,13 @@ export class Scene3D {
       this.scene.add(m);
       this.gems[seat].push(m);
     }
+  }
+  /** Other stones in the same places; the old ones are freed unless the other seat wears them. */
+  private swapGems(seat: Seat) {
+    const old = this.gemKits[seat];
+    const kit = this.gemKitFor(seat);
+    this.gems[seat].forEach((g, j) => dressGem(g, kit, j));
+    if (!this.gemKits.includes(old)) disposeGems(old);
   }
 
   private buildTokens(seat: Seat) {
@@ -658,31 +680,49 @@ export class Scene3D {
     }
   }
 
+  /** What the rune stones of each seat share; two seats with the same look share it too. */
+  private stoneKits: StoneKit[] = [];
+  private stoneKitFor(seat: Seat) {
+    const id = this.looks[seat].stone;
+    return (this.stoneKits[seat] = this.stoneKits.find((k) => k?.id === id) ?? stoneKit(id));
+  }
   private ensureTablets(seat: Seat, ids: PowerId[]) {
     if (this.tabletIds[seat].join() === ids.join()) return;
     for (const id of this.tabletIds[seat]) {
       const t = this.tablets.get(`${seat}:${id}`);
       if (t) {
         this.scene.remove(t);
-        // the sides' material is shared; the front face (with its own textures) and the geometry are not
-        const front = (t.material as THREE.Material[])[0] as THREE.MeshStandardMaterial;
-        for (const x of [front.map, front.normalMap, front.emissiveMap]) x?.dispose();
-        front.dispose();
-        t.geometry.dispose();
+        disposeRuneStone(t);
       }
       this.tablets.delete(`${seat}:${id}`);
     }
     this.tabletIds[seat] = ids.slice();
+    const kit = this.stoneKitFor(seat);
     ids.forEach((id, k) => {
-      const def = POWERS[id];
-      const m = new THREE.Mesh(runeStoneGeometry(seat * 3 + k + 1), [runeStoneMaterial(def.rune, def.hue), this.mat.stone]);
-      m.castShadow = true;
-      m.receiveShadow = true;
+      const m = buildRuneStone(kit, seat * 3 + k + 1, POWERS[id].rune, POWERS[id].hue);
       m.userData = { kind: 'tablet', seat, id };
       this.scene.add(m);
       this.tablets.set(`${seat}:${id}`, m);
     });
     this.placeStatics();
+  }
+  /** Re-cuts a seat's rune stones in the look in effect, each where it lies (or flies: a cast goes on). */
+  private swapTablets(seat: Seat) {
+    const old = this.stoneKits[seat];
+    const kit = this.stoneKitFor(seat);
+    this.tabletIds[seat].forEach((id, k) => {
+      const m = this.tablets.get(`${seat}:${id}`);
+      if (!m) return;
+      const was = (m.material as THREE.Material[])[0] as THREE.MeshStandardMaterial;
+      const made = buildRuneStone(kit, seat * 3 + k + 1, POWERS[id].rune, POWERS[id].hue);
+      const front = (made.material as THREE.Material[])[0] as THREE.MeshStandardMaterial;
+      front.emissiveIntensity = was.emissiveIntensity;
+      front.color.copy(was.color);
+      disposeRuneStone(m);
+      m.geometry = made.geometry;
+      m.material = made.material;
+    });
+    if (old && !this.stoneKits.includes(old)) disposeStoneKit(old);
   }
 
   // ---------- coordinates ----------
@@ -1401,19 +1441,19 @@ export class Scene3D {
 
   private breakGem(seat: Seat, j: number) {
     const g = this.gems[seat][j];
-    const mat = g.material as THREE.MeshPhysicalMaterial;
     const home = this.gemPos(seat, j);
     const s0 = g.userData.s;
     const dir = new THREE.Vector3((Math.random() - 0.5) * 0.8, 1, (Math.random() - 0.5) * 0.8);
     const id = (g.userData.anim = (g.userData.anim ?? 0) + 1);
-    this.burst(home.clone().add(new THREE.Vector3(0, 0.15, 0)), 'blood', 10, 0.5);
+    this.burst(home.clone().add(new THREE.Vector3(0, 0.15, 0)), { gemsOf: seat }, 10, 0.5);
     this.sound('gem', 140, () => sfx.gem());
     this.tweens.add(
       750,
       (k) => {
         if (g.userData.anim !== id) return;
-        mat.emissive.set(k < 0.3 ? '#ff3020' : '#06402a');
-        mat.emissiveIntensity = k < 0.3 ? 1.5 : 0.6;
+        // lit from inside for a moment (read live: the look may change meanwhile)
+        if (k < 0.3) g.material = this.gemKits[seat].hit;
+        else dressGem(g, this.gemKits[seat], j);
         g.position.copy(home).addScaledVector(dir, k * 1.1);
         g.position.y += Math.sin(k * Math.PI) * 0.4;
         g.rotation.x += 0.2;
@@ -1422,8 +1462,7 @@ export class Scene3D {
       {
         ease: ease.linear,
         done: () => {
-          mat.emissive.set('#06402a');
-          mat.emissiveIntensity = 0.6;
+          dressGem(g, this.gemKits[seat], j);
           if (g.userData.anim !== id) return;
           g.userData.anim = 0;
           g.visible = false;
@@ -1442,7 +1481,7 @@ export class Scene3D {
     g.visible = true;
     g.position.copy(this.gemPos(seat, j));
     g.scale.setScalar(0.001);
-    this.burst(g.position.clone().add(new THREE.Vector3(0, 0.1, 0)), 'heal', 6, 0.4);
+    this.burst(g.position.clone().add(new THREE.Vector3(0, 0.1, 0)), { gemsOf: seat }, 6, 0.4);
     // during a battle the healing projectile's landing is the sound; this is only the fallback
     if (j % 3 === 0 && this.clock >= this.quietUntil.gem[seat]) this.sound('heal', 200, () => sfx.heal());
     this.tweens.add(600, (k) => g.userData.anim === id && g.scale.setScalar(Math.max(0.001, s0 * k)), {
@@ -1677,11 +1716,11 @@ export class Scene3D {
 
   // ---------- effects ----------
 
-  private burst(at: THREE.Vector3, kind: keyof Scene3D['sprites'], n = 12, size = 0.35) {
+  private burst(at: THREE.Vector3, kind: Spark, n = 12, size = 0.35) {
     if (this.flushing) return;
     for (let k = 0; k < n; k++) {
       const s = new THREE.Sprite(
-        new THREE.SpriteMaterial({ map: this.sprites[kind], transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }),
+        new THREE.SpriteMaterial({ map: this.spriteOf(kind), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }),
       );
       s.position.copy(at);
       s.scale.setScalar(size * (0.5 + Math.random()));
@@ -1697,9 +1736,9 @@ export class Scene3D {
     }
   }
 
-  private flash(at: THREE.Vector3, kind: keyof Scene3D['sprites'], size = 1.4, life = 0.5) {
+  private flash(at: THREE.Vector3, kind: Spark, size = 1.4, life = 0.5) {
     if (this.reducedMotion || this.flushing) return;
-    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.sprites[kind], transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.spriteOf(kind), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
     s.position.copy(at);
     s.scale.setScalar(size * 0.4);
     this.scene.add(s);
@@ -1717,12 +1756,16 @@ export class Scene3D {
     return el;
   }
 
-  private float(at: THREE.Vector3, text: string, cls: string, delay = 0) {
+  private float(at: THREE.Vector3, text: string, cls: string, delay = 0, color?: string) {
     // the delay runs on the scene clock; the DOM animation is shortened by the same speed
     this.tweens.after(delay, () => {
       if (this.flushing || document.hidden) return;
-      floatText(this.anchor(at), text, cls, 0, { duration: 1400 / this.speed, reduced: this.reducedMotion });
+      floatText(this.anchor(at), text, cls, 0, { duration: 1400 / this.speed, reduced: this.reducedMotion, color });
     });
+  }
+  /** "+3" over a healed pile, in the colour of its stones. */
+  private floatHeal(seat: Seat, n: number, delay: number) {
+    this.float(this.gemLabel(seat), `+${n}`, 'heal', delay, GEM_LOOKS[this.looks[seat].gem].text);
   }
 
   /**
@@ -1741,9 +1784,9 @@ export class Scene3D {
     kind: 'arrow' | 'axe' | 'coin' | 'bolt' | 'heal',
     from: THREE.Vector3,
     to: THREE.Vector3,
-    opts: { delay?: number; dur?: number; arc?: number; onLand?: () => void; onLaunch?: () => void } = {},
+    opts: { delay?: number; dur?: number; arc?: number; seat?: Seat; onLand?: () => void; onLaunch?: () => void } = {},
   ) {
-    const { delay = 0, dur = 520, arc = 0.8, onLand, onLaunch } = opts;
+    const { delay = 0, dur = 520, arc = 0.8, seat = 0, onLand, onLaunch } = opts;
     let obj: THREE.Object3D;
     if (kind === 'coin') {
       obj = new THREE.Mesh(this.geo.token, [this.mat.gold, this.mat.gold, this.mat.tokenTop, this.mat.gold, this.mat.gold, this.mat.gold]);
@@ -1766,7 +1809,7 @@ export class Scene3D {
       g.add(handle, blade);
       obj = g;
     } else {
-      obj = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.sprites[kind === 'bolt' ? 'bolt' : 'heal'], transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+      obj = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.spriteOf(kind === 'bolt' ? 'bolt' : { gemsOf: seat }), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
       obj.scale.setScalar(0.7);
     }
     obj.visible = false;
@@ -1916,7 +1959,8 @@ export class Scene3D {
     if (!m) return;
     // read live: a resize during the cast moves the stone's place
     const home = (): THREE.Vector3 => m.userData.home;
-    const front = (m.material as THREE.Material[])[0] as THREE.MeshStandardMaterial;
+    // so is the face: the look may be swapped while the stone is up
+    const front = () => (m.material as THREE.Material[])[0] as THREE.MeshStandardMaterial;
     const up = home().clone().lerp(new THREE.Vector3(0, 0, 0), 0.25);
     up.y = 1.4;
     m.userData.casting = true;
@@ -1929,7 +1973,7 @@ export class Scene3D {
         // face the camera while raised
         camQ.copy(this.camera.quaternion);
         m.quaternion.slerpQuaternions(m.userData.homeQ, camQ, a);
-        front.emissiveIntensity = ok ? RUNE_IDLE + a * (RUNE_CAST - RUNE_IDLE) * (this.reducedMotion ? 0.85 : 0.85 + Math.sin(raw * 30) * 0.15) : RUNE_IDLE * (1 - a);
+        front().emissiveIntensity = ok ? RUNE_IDLE + a * (RUNE_CAST - RUNE_IDLE) * (this.reducedMotion ? 0.85 : 0.85 + Math.sin(raw * 30) * 0.15) : RUNE_IDLE * (1 - a);
       },
       {
         ease: ease.linear,
@@ -2127,8 +2171,8 @@ export class Scene3D {
         // one sound per landing projectile; the gems/tokens Board updates at the same moment stay silent
         if (e.kind === 'heal') {
           this.quiet('gem', e.p);
-          this.projectile('heal', this.centre(), this.gemsCenter(e.p), { delay: EFFECT_GO, dur: HEAL_DUR, arc: 0.6, onLand: () => this.sound('heal', 200, () => sfx.heal()) });
-          this.float(this.gemLabel(e.p), `+${e.amount}`, 'heal', EFFECT_GO + HEAL_DUR);
+          this.projectile('heal', this.centre(), this.gemsCenter(e.p), { delay: EFFECT_GO, dur: HEAL_DUR, arc: 0.6, seat: e.p, onLand: () => this.sound('heal', 200, () => sfx.heal()) });
+          this.floatHeal(e.p, e.amount, EFFECT_GO + HEAL_DUR);
         } else {
           this.quiet('token', e.p);
           for (let k = 0; k < Math.min(MAX_COINS, e.amount); k++)
@@ -2167,8 +2211,8 @@ export class Scene3D {
             break;
           case 'apple':
             this.quiet('gem', e.p);
-            this.projectile('heal', c, this.gemsCenter(e.p), { delay: go, dur: HEAL_DUR, onLand: () => this.sound('heal', 200, () => sfx.heal()) });
-            this.float(this.gemLabel(e.p), `+${amt}`, 'heal', go + 500);
+            this.projectile('heal', c, this.gemsCenter(e.p), { delay: go, dur: HEAL_DUR, seat: e.p, onLand: () => this.sound('heal', 200, () => sfx.heal()) });
+            this.floatHeal(e.p, amt, go + 500);
             break;
           case 'skald':
           case 'offering':

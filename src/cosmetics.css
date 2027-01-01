@@ -72,3 +72,72 @@
   min-height: 0;
   margin: 0;
 }
+
+/* coins and stones come as drawings with their own outline: no frame, a shadow that follows it */
+.table-pick.look .drawn-swatch,
+.look-tab .drawn-swatch {
+  border-radius: 0;
+  box-shadow: none;
+  filter: drop-shadow(0 2px 2px #0006);
+}
+.table-pick.look .drawn-swatch {
+  height: 54px;
+}
+/* six kinds of looks, one open at a time */
+.look-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.look-tab {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr);
+  column-gap: 8px;
+  align-items: center;
+  min-height: 52px;
+  padding: 6px 8px;
+  border: 2px solid transparent;
+  border-radius: 10px;
+  background: #00000010;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.15;
+  text-align: left;
+  cursor: pointer;
+}
+.look-tab.on {
+  border-color: #a0661c;
+  background: #e0ac3e55;
+}
+.look-tab:focus-visible {
+  outline: 3px solid var(--gold);
+  outline-offset: 2px;
+}
+.look-tab i {
+  grid-row: 1 / 3;
+  display: block;
+  width: 30px;
+  height: 30px;
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px #0005;
+}
+.look-tab .bowl-swatch.bowl-swatch {
+  width: 30px;
+}
+.look-tab .die-swatch {
+  display: grid;
+  place-items: center;
+}
+.look-tab .die-swatch svg {
+  width: 20px;
+  height: 20px;
+}
+.look-tab .look-count {
+  margin: 0;
+  font-weight: 500;
+}
+.look-panel {
+  margin: 10px 0 8px;
+}

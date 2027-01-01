@@ -68,10 +68,9 @@ The game speaks Ukrainian. All UI text lives in `src/i18n/uk.ts`; runes and foes
 
 ## Looks and paid packs
 
-Tables, dice skins and dice bowls only change how the game looks. All of them can be earned (Saga foes and achievements,
-`src/ui/cosmetics.ts`); one-time packs open all dice ($5), all
-tables ($5), all bowls ($5) or everything that can be earned, bowls included
-($10). The supporter set ($5) is a table, dice and a bowl that are only sold; their moving light is `src/three/aurora.ts`.
+Tables, dice, bowls, life stones, rune stones and toss coins only change how the game looks. All of them can be earned
+(Saga foes and achievements, `src/ui/cosmetics.ts`); one-time packs open one kind ($5 each) or everything that can be
+earned, all six kinds ($10). The supporter set ($5) is a table, dice and a bowl that are only sold; their moving light is `src/three/aurora.ts`.
 
 ![The dice bowls](docs/screenshots/bowls/all.webp)
 
@@ -82,9 +81,13 @@ tables ($5), all bowls ($5) or everything that can be earned, bowls included
 - Gift codes (`src/ui/gifts.ts`) open packs without a payment; only their hashes are in the repository. New ones:
   `node scripts/gift-codes.mjs c 3`.
 - Purchases are kept in `rf-purchases`: a progress export carries them, and an import or a reset never removes them.
-- `ON_SALE` in `src/ui/purchases.ts` hides the offers when the payment site cannot sell; owners keep their looks.
+- `ON_SALE` in `src/ui/purchases.ts` says pack by pack what the payment site can sell. A pack that is off is offered
+  nowhere; owners keep their looks. Coins, life stones and rune stones are off until the site sells them, and come only
+  with everything at once. `VITE_PAY_URL` turns every pack on.
 - To test against a local copy of the payment site: `VITE_PAY_URL=http://localhost:3210 npm run dev`.
 - Every bowl has the same inside, which matches the physics walls (`src/three/bowls.ts`), so a look never changes a throw.
+- Coins share one size (`src/three/coins.ts`), life stones one place in the pile (`src/three/gems.ts`), rune stones one
+  footprint (`src/three/stones.ts`); `looks.test.ts` checks that and that every rune stands out on every stone.
 
 ## Hosting
 
@@ -108,11 +111,12 @@ that still asks for an old chunk gets a 404 (the SPA rewrite skips `/assets/`) a
 
 - `src/engine` – pure rules (`apply(state, action)`), dice and rune data, tests
 - `src/net` – host/guest link (PeerJS, MQTT relay fallback); the host is authoritative and sends state to the guest
-- `src/three` – the 3D table (three.js): dice physics (cannon-es), bowls, emerald gems, gold token stacks, rune tablets, battle animations
+- `src/three` – the 3D table (three.js): dice physics (cannon-es), bowls, life stones, gold token stacks, rune stones, battle animations
   - `layout.ts` says where everything lies on the table; `tossCoin.ts` is the coin toss that opens a game on that same table,
     and the coin that stays on the winner's side
-  - `paint.ts` paints materials at runtime (noise, normal maps, the plait ornament), `bowls.ts` builds the dice bowls and
-    `props.ts` what else lies on the table (rune stones, gems, the woven band, reflections), `HeroScene.ts` is the live
+  - `paint.ts` paints materials at runtime (noise, normal maps, the plait ornament), `relief.ts` turns silhouettes into relief.
+    `bowls.ts`, `coins.ts` with `coinArt.ts`, `gems.ts` and `stones.ts` build the looks; each `*Looks.ts` holds their
+    colours and previews. `props.ts` is what else lies on the table (the woven band, reflections), `HeroScene.ts` is the live
     table behind the menu; each menu step moves its camera
 - `src/ui` – HUD and screens over the 3D table, cards, sounds; `transitions.tsx` holds the motion helpers (sheets, exits,
   FLIP), `DiceTray.tsx` the dice in the action panel. `src/feel.css` and `src/hall.css` load last and win
@@ -124,5 +128,5 @@ that still asks for an old chunk gets a 404 (the SPA rewrite skips `/assets/`) a
 Dice are thrown with real physics: the rolling player's browser simulates the throw, the face that ends on top is the
 result, and dice that land cocked or stacked get flipped again. The recorded throw is sent with the action, so both
 players see the same roll. In hotseat the table turns to whoever is acting; online each player keeps their own side,
-and each side wears the table, dice and bowl its owner picked (sent once on joining and again on a change).
+and each side wears the looks its owner picked (sent once on joining and again on a change).
 The camera zooms in on the bowl while someone rolls and on the kept dice while runes are chosen.

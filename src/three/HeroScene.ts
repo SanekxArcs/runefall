@@ -1,18 +1,20 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { POWERS, type PowerId } from '../engine/data';
-import { getBowl, getDice, getTable, onBowl, onDice, onTable } from '../ui/prefs';
+import { getBowl, getDice, getGem, getStone, getTable, onBowl, onDice, onGem, onStone, onTable } from '../ui/prefs';
 import { sfx } from '../ui/sound';
 import { DIE, simulateRoll, type RollAnim } from './physics';
 import type { BowlId } from './bowlLooks';
 import { auroraTime } from './aurora';
 import { bowlKit, buildBowl } from './bowls';
-import { Motes, contactShadowTexture, gemGeometries, gemMaterial, hallEnvironment, runeStoneGeometry, runeStoneMaterial, stoneSideMaterial, tableShade } from './props';
+import { type GemKit, disposeGems, dressGem, gemKit } from './gems';
+import { type StoneKit, buildRuneStone, disposeRuneStone, disposeStoneKit, stoneKit } from './stones';
+import { Motes, contactShadowTexture, hallEnvironment, tableShade } from './props';
 import { dieMats, isSmallScreen, resetDieMats } from './Scene3D';
 import { applySurface, disposeTree, glowTexture, tableSurface, tokenMaps } from './textures';
 import { rng } from './paint';
 
-// The table behind the main menu: the player's own table and dice by firelight. The dice are
+// The table behind the main menu: the player's own table, dice and stones by firelight. The dice are
 // thrown once when it appears (the real physics) and again whenever someone taps the bowl.
 
 /** Where the camera stands: each step of the menu looks at its own corner of the table. */
@@ -57,6 +59,8 @@ export class HeroScene {
   private dirty = true;
   private disposed = false;
   private off: (() => void)[] = [];
+  private gemKit: GemKit | null = null;
+  private stoneKit: StoneKit | null = null;
   /** In front (main menu) or dimmed behind another screen: then it holds still. */
   private front = true;
   private shot: Shot = 'menu';
@@ -133,19 +137,38 @@ export class HeroScene {
     shadow.position.y = 0.006;
     s.add(shadow);
 
-    const side = stoneSideMaterial();
-    STONES.forEach((id, k) => {
-      const m = new THREE.Mesh(runeStoneGeometry(k + 2), [runeStoneMaterial(POWERS[id].rune, POWERS[id].hue), side]);
-      m.rotation.set(-Math.PI / 2, 0, [0.5, 0.12, -0.32][k]);
-      put(m, [-2.15, -0.98, 0.35][k], 0.03, [0.98, 1.98, 2.12][k]);
-    });
+    let runes: THREE.Mesh[] = [];
+    const setStones = () => {
+      for (const m of runes) {
+        s.remove(m);
+        disposeRuneStone(m);
+      }
+      if (this.stoneKit) disposeStoneKit(this.stoneKit);
+      const kit = (this.stoneKit = stoneKit(getStone()));
+      runes = STONES.map((id, k) => {
+        const m = buildRuneStone(kit, k + 2, POWERS[id].rune, POWERS[id].hue);
+        m.rotation.set(-Math.PI / 2, 0, [0.5, 0.12, -0.32][k]);
+        put(m, [-2.15, -0.98, 0.35][k], 0.03, [0.98, 1.98, 2.12][k]);
+        return m;
+      });
+      this.dirty = true;
+    };
+    setStones();
     const r0 = rng(5);
-    const gems = gemGeometries();
+    const gems: THREE.Mesh[] = [];
     for (let i = 0; i < 9; i++) {
-      const m = new THREE.Mesh(gems[i % gems.length], gemMaterial());
+      const m = new THREE.Mesh();
       m.rotation.y = r0() * 6;
       put(m, 1.72 + (i % 3) * 0.37 + r0() * 0.14, 0.08, 0.75 + Math.floor(i / 3) * 0.36 + r0() * 0.12);
+      gems.push(m);
     }
+    const setGems = () => {
+      if (this.gemKit) disposeGems(this.gemKit);
+      const kit = (this.gemKit = gemKit(getGem()));
+      gems.forEach((m, i) => dressGem(m, kit, i));
+      this.dirty = true;
+    };
+    setGems();
     const coin = new RoundedBoxGeometry(0.34, 0.055, 0.34, 2, 0.014);
     const gold = new THREE.MeshStandardMaterial({ color: '#d9a441', metalness: 0.62, roughness: 0.36, envMapIntensity: 1.8 });
     const top = new THREE.MeshStandardMaterial({ ...tokenMaps(), metalness: 0.62, roughness: 0.34, envMapIntensity: 2.2 });
@@ -171,6 +194,8 @@ export class HeroScene {
     this.off = [
       onTable(surface),
       onBowl(setBowl),
+      onGem(setGems),
+      onStone(setStones),
       onDice((d) => {
         this.dice.forEach((m, i) => (m.material = dieMats(i, d)));
         this.dirty = true;
@@ -298,6 +323,7 @@ export class HeroScene {
     this.obs.disconnect();
     document.removeEventListener('visibilitychange', this.onVisibility);
     disposeTree(this.scene);
+    if (this.gemKit) disposeGems(this.gemKit);
     resetDieMats();
     this.scene.environment = null;
     this.env.dispose();

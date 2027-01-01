@@ -1,5 +1,5 @@
-// Table surfaces, dice skins and dice bowls. Two tables, the bone dice and the ash bowl are there
-// from the start; every Saga foe awards one more table or dice skin the first time it falls, and
+// Table surfaces, dice skins, dice bowls, toss coins, life stones and rune stones. Two tables and one
+// look of every other kind are there from the start; every Saga foe awards one more table or dice skin the first time it falls, and
 // achievements award the rest, all the bowls among them.
 // Unlocks are never stored separately: they are read from the Saga progress ('rf-campaign') and
 // the achievements ('rf-achievements'), so a progress reset locks them again. A paid pack
@@ -17,7 +17,7 @@ import { STONE_LOOKS, type StoneId } from '../three/stoneLooks';
 import type { TableKind } from '../three/textures';
 import { SAGA, loadProgress } from '../engine/campaign';
 import { ACHIEVEMENTS, loadUnlocked, onUnlock } from './achievements';
-import { ownsPack, type PackId, packsOnSale } from './purchases';
+import { ownsPack, type PackId, onSale } from './purchases';
 import { t, tKey } from '../i18n';
 import { foeName } from '../i18n/game';
 
@@ -168,7 +168,7 @@ export const COSMETICS: Cosmetic[] = DEFS.map((d) => ({
 }));
 
 /** Looks to list in the menus: those that are only sold stay out of sight while they cannot be bought. */
-export const listed = (c: Cosmetic) => c.pack !== 'support' || packsOnSale() || ownsPack('support');
+export const listed = (c: Cosmetic) => c.pack !== 'support' || onSale('support') || ownsPack('support');
 
 /** Starting looks: always unlocked, used whenever a saved choice is locked. */
 export const STARTER_TABLE: TableKind = 'cloth';
