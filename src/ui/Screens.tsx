@@ -1,6 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { POWERS, POWERS_PER_PLAYER, POWER_IDS, PowerId } from '../engine/data';
 import { powerName } from '../i18n/game';
+import type { CoinId } from '../three/coinLooks';
+import { getCoin } from './prefs';
 import { MAX_SETS, addSet, loadSets, removeSet, sameSet } from './runeSets';
 import type { GameState, Seat } from '../engine/engine';
 import { Coach } from './Coach';
@@ -220,9 +222,9 @@ export function Draft({
 type CoinSide = 0 | 1; // 0: the bust (Голова), 1: the cross (Хрест)
 type CoinMod = typeof import('../three/CoinScene');
 
-/** A small picture of one coin face, cut from the same texture the 3D coin wears. */
-function faceImage(side: CoinSide, coinFaceTextures: (s: 'bust' | 'cross') => { map: { image: unknown; dispose(): void }; bump: { dispose(): void } }) {
-  const tex = coinFaceTextures(side === 0 ? 'bust' : 'cross');
+/** A small picture of one face of the player's coin, cut from the same texture the 3D coin wears. */
+function faceImage(side: CoinSide, coinFaceTextures: (s: 'bust' | 'cross', coin: CoinId) => { map: { image: unknown; dispose(): void }; bump: { dispose(): void } }) {
+  const tex = coinFaceTextures(side === 0 ? 'bust' : 'cross', getCoin());
   try {
     const c = document.createElement('canvas');
     c.width = c.height = 192;

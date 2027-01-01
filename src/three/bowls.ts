@@ -3,7 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { setAurora } from './aurora';
 import { BOWL_LOOKS, type BowlId } from './bowlLooks';
 import { BOWL_INNER_R, FLOOR_Y } from './physics';
-import { RELIEF, canvas, cells, colorTex, dataTex, fbm, heightOf, noise2, normalCanvas, paintPixels, plait, rng } from './paint';
+import { RELIEF, STAVES, canvas, cells, colorTex, dataTex, fbm, heightOf, noise2, normalCanvas, paintPixels, plait, rng } from './paint';
 
 // The dice bowls. Every bowl has the same inside (`insideGeometry`), which matches the physics
 // walls: a look never changes a throw. What differs is outside it: silhouette, material, ornament.
@@ -433,22 +433,6 @@ function inside(id: BowlId, relief: number, o: THREE.MeshStandardMaterialParamet
   });
   return std({ ...m, vertexColors: true, side: THREE.DoubleSide, envMapIntensity: 0.6, ...o });
 }
-
-/** Elder Futhark staves as strokes, in a 1 x 1 box (fonts on phones often lack them). */
-const STAVES: number[][][] = [
-  [[0.3, 1, 0.3, 0], [0.3, 0.38, 0.8, 0.06], [0.3, 0.64, 0.8, 0.32]],
-  [[0.25, 1, 0.25, 0, 0.75, 0.3, 0.75, 1]],
-  [[0.32, 1, 0.32, 0], [0.32, 0.24, 0.74, 0.5, 0.32, 0.76]],
-  [[0.3, 1, 0.3, 0, 0.75, 0.3], [0.3, 0.3, 0.75, 0.6]],
-  [[0.25, 1, 0.25, 0, 0.72, 0.25, 0.25, 0.5, 0.75, 1]],
-  [[0.7, 0.1, 0.3, 0.5, 0.7, 0.9]],
-  [[0.22, 0, 0.22, 1], [0.78, 0, 0.78, 1], [0.22, 0.38, 0.78, 0.62]],
-  [[0.5, 0, 0.5, 1], [0.25, 0.38, 0.75, 0.62]],
-  [[0.7, 0, 0.3, 0.33, 0.7, 0.62, 0.3, 1]],
-  [[0.5, 1, 0.5, 0], [0.2, 0.3, 0.5, 0, 0.8, 0.3]],
-  [[0.25, 1, 0.25, 0, 0.7, 0.25, 0.25, 0.5, 0.7, 0.75, 0.25, 1]],
-  [[0.25, 1, 0.75, 0.45, 0.5, 0.1, 0.25, 0.45, 0.75, 1]],
-];
 
 const PAINT: Record<BowlId, () => Mats> = {
   'bowl-ash': () => {

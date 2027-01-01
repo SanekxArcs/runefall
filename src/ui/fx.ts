@@ -73,6 +73,8 @@ export interface FloatOpts {
   duration?: number;
   /** Fade only, no scale pop or long drift. */
   reduced?: boolean;
+  /** Instead of the colour of the class. */
+  color?: string;
 }
 
 export function floatText(target: Element | null, text: string, cls: string, delay = 0, opts: FloatOpts = {}) {
@@ -84,7 +86,7 @@ export function floatText(target: Element | null, text: string, cls: string, del
   el.style.left = `${p.x}px`;
   el.style.top = `${p.y}px`;
   el.style.opacity = '0';
-  const color = COLORS[cls];
+  const color = opts.color ?? COLORS[cls];
   if (color) el.style.color = color;
   el.style.textShadow = OUTLINE;
   el.style.letterSpacing = '0.02em';

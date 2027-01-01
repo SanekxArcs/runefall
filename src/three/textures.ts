@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { coinFace } from './coinArt';
+import type { CoinId } from './coinLooks';
 import type { FaceKind } from '../engine/data';
 import { ICON } from '../ui/gameIcons';
 import { DICE_SKINS, DiceSkin, DiceSkinId } from './diceSkins';
@@ -624,8 +626,12 @@ function paintLayer(S: number, color: string, painter: Painter) {
   return c;
 }
 
-/** Colour and bump maps for one face of the coin. */
-export function coinFaceTextures(side: 'bust' | 'cross') {
+/**
+ * Colour and bump maps for one face of the coin, for the flat pictures too; the sculpted coins
+ * (./coinArt) come as a picture in lamplight, since their colour alone says little of the relief.
+ */
+export function coinFaceTextures(side: 'bust' | 'cross', id: CoinId = 'coin-silver') {
+  if (id !== 'coin-silver') return { map: tex(coinFace(id, side).picture), bump: new THREE.Texture() };
   const S = 1024;
   const painter = side === 'bust' ? bust : cross;
   // colour: worn silver with the relief catching light and dark in the recesses
