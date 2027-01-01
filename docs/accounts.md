@@ -12,7 +12,7 @@ One account gives a player the same progress, looks, settings and purchases on e
 - **When:** in the main menu only: at start, after a game, when the app comes to the front or the network returns. Progress from elsewhere is never written during a game.
 - **Lost answers:** `src/sync/sync.ts` explains how a round that was cut off is recognised. The tests run random games, cut-offs and waiting writes on three devices and count every game once.
 - **Not synced:** sound, vibration, language and the second player's name belong to the device.
-- **Limits:** one mail a minute and 5 an hour per address, 10 sign-ins an hour per network, 90 mails a day in total, 5 guesses per code.
+- **Limits:** one mail a minute and 5 an hour per address, 10 sign-ins an hour per network, 50 mails a day in total, 5 guesses per code.
 
 Progress can be edited by its owner, as before: there is no leaderboard. Purchase codes travel in the save and are not checked by the account server.
 

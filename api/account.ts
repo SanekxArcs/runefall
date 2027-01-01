@@ -12,7 +12,7 @@ function start() {
   return accounts({
     db: { query: async <T>(text: string, params: unknown[] = []) => (await sql.query(text, params)) as T[] },
     secret: AUTH_SECRET,
-    mailsADay: 90,
+    mailsADay: 50, // Resend gives 100 a day to all projects of the account together
     async send(to, subject, text) {
       const res = await fetch('https://api.resend.com/emails', {
         method: 'POST',
