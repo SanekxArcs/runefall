@@ -55,48 +55,8 @@ import {
 import { type Looks, getLooks, onLooks } from '../ui/prefs';
 import { auroraTime, setAurora } from './aurora';
 import { type BowlKit, bowlKit, buildBowl } from './bowls';
-
-// ---------- Layout ----------
-// Positions are given for seat 0 (the near side, +z); seat 1 is mirrored through the centre.
-
-interface Layout {
-  bowl: [number, number];
-  row: { z: number; x0: number; step: number };
-  gems: { x: number; z: number; cols: number; d: number };
-  tokens: { x: number; z: number; cols: number; d: number };
-  tablets: { x: number; z: number; dx: number; dz: number };
-  cam: { y: number; z: number; fov: number; look: number };
-}
-
-const WIDE: Layout = {
-  bowl: [0, 2.7],
-  row: { z: 0.72, x0: -1.75, step: 0.7 },
-  gems: { x: -4.3, z: 2.7, cols: 5, d: 0.42 },
-  tokens: { x: 3.55, z: 1.55, cols: 4, d: 0.46 },
-  tablets: { x: 3.55, z: 2.95, dx: 0.98, dz: 0 },
-  cam: { y: 10.4, z: 7.4, fov: 40, look: 0.45 },
-};
-// Phones: gems and tokens on the left, the bowl in the middle, rune tablets in a column on the right,
-// so the table is about as wide as a phone screen is.
-const TALL: Layout = {
-  bowl: [0.12, 2.65],
-  row: { z: 0.62, x0: -1.6, step: 0.64 },
-  gems: { x: -2.42, z: 2.55, cols: 3, d: 0.4 },
-  tokens: { x: -2.45, z: 4.4, cols: 3, d: 0.44 },
-  tablets: { x: 2.38, z: 2.75, dx: 0, dz: 1.3 },
-  cam: { y: 17.5, z: 6.2, fov: 42, look: 0.5 },
-};
-
-/** Seat-0 table extents for a layout: x range and how far from the centre line it reaches. */
-function extent(l: Layout) {
-  const R = BOWL_INNER_R + 0.3;
-  const xs = [l.bowl[0] - R, l.bowl[0] + R, l.row.x0 - 0.3, l.row.x0 + 5 * l.row.step + 0.3];
-  xs.push(l.gems.x - (l.gems.cols / 2) * l.gems.d - 0.1, l.gems.x + (l.gems.cols / 2) * l.gems.d + 0.1);
-  xs.push(l.tokens.x - (l.tokens.cols / 2) * l.tokens.d, l.tokens.x + (l.tokens.cols / 2) * l.tokens.d);
-  xs.push(l.tablets.x - l.tablets.dx - 0.45, l.tablets.x + l.tablets.dx + 0.45);
-  const zs = [l.bowl[1] + R, l.gems.z + 1.1, l.tokens.z + 0.3, l.tablets.z + l.tablets.dz + 0.65];
-  return { x0: Math.min(...xs), x1: Math.max(...xs), z1: Math.max(...zs) };
-}
+import { type Layout, STACK, TALL, WIDE, coinSpot, extent, gemRows, gemSpot, tokenSpot } from './layout';
+import { type CoinFace, type TossEvents, TossCoin, tossShot } from './tossCoin';
 
 export type Focus = { kind: 'all' } | { kind: 'bowl'; seat: Seat } | { kind: 'rows' } | { kind: 'dice' };
 /** Screen space (px) covered by the HUD, which the framed part of the table should avoid. */
@@ -113,7 +73,6 @@ const KEY_POS = new THREE.Vector3(-2.6, 12, 3.4);
 const FILL_POS = new THREE.Vector3(5, 6, -6);
 const FIRE_POS = new THREE.Vector3(-6, 3, 1);
 const TOKEN_H = 0.055;
-const STACK = 5;
 const MAX_TOKENS = 90;
 /** Your side is marked warm gold, the opponent's cool steel. */
 
@@ -393,6 +352,9 @@ export class Scene3D {
   private fill!: THREE.DirectionalLight;
   private env: THREE.WebGLRenderTarget;
   private motes: Motes;
+  private coin: TossCoin;
+  /** Whose side the toss coin lies on. */
+  private coinSeat: Seat = 0;
 
   private geo = {
     die: new RoundedBoxGeometry(DIE, DIE, DIE, 4, 0.055),
@@ -468,6 +430,7 @@ export class Scene3D {
       this.buildTokens(s);
     }
 
+    this.coin = new TossCoin(this.scene, this.looks[0].coin);
     this.motes = new Motes(small ? 22 : 44, new THREE.Vector3(12, 4.5, 11), this.sprites.gold);
     this.scene.add(this.motes.points);
     this.resizeObs = new ResizeObserver(() => this.resize());
@@ -556,6 +519,8 @@ export class Scene3D {
       if (now.table !== was.table) this.setSurface(s);
       if (now.dice !== was.dice) this.dice[s].forEach((d, i) => (d.mesh.material = dieMats(i, now.dice)));
       if (now.bowl !== was.bowl) this.swapBowl(s);
+      // one coin for the table: the one of seat 0
+      if (s === 0 && now.coin !== was.coin) this.coin.setLook(now.coin);
     }
     this.dirty = true;
   }
@@ -747,31 +712,14 @@ export class Scene3D {
     // put the glyph upright for the owner
     return this.yaw(seat).multiply(q);
   }
-  /**
-   * Rows of the gem pile: `base` is the usual pile (MAX_HP gems), `extra` how many more (or, for a
-   * smaller game, fewer: negative) rows this game's full health needs. Extra rows grow toward the
-   * middle of the table, so the far edge (which the camera framing uses) stays where it was.
-   */
-  private gemRows() {
-    const cols = this.layout.gems.cols;
-    const base = Math.ceil(MAX_HP / cols);
-    return { base, extra: Math.ceil(this.gemCap / cols) - base };
-  }
   private gemPos(seat: Seat, j: number) {
-    const g = this.layout.gems;
-    const { base, extra } = this.gemRows();
-    const col = j % g.cols;
-    const row = Math.floor(j / g.cols) - extra;
+    const [x, z] = gemSpot(this.layout, this.gemCap, j);
     const m = this.gems[seat][j].userData;
-    return this.P(seat, g.x + (col - (g.cols - 1) / 2) * g.d + (row % 2 ? g.d * 0.25 : 0) + m.jx, 0.08, g.z + (row - (base - 1) / 2) * g.d + m.jz);
+    return this.P(seat, x + m.jx, 0.08, z + m.jz);
   }
   private tokenPos(seat: Seat, k: number) {
-    const t = this.layout.tokens;
-    const stack = Math.floor(k / STACK);
-    const level = k % STACK;
-    const col = stack % t.cols;
-    const row = Math.floor(stack / t.cols);
-    return this.P(seat, t.x + (col - (t.cols - 1) / 2) * t.d, TOKEN_H / 2 + level * TOKEN_H, t.z - row * t.d);
+    const [x, z] = tokenSpot(this.layout, k);
+    return this.P(seat, x, TOKEN_H / 2 + (k % STACK) * TOKEN_H, z);
   }
 
   private placeStatics() {
@@ -809,6 +757,51 @@ export class Scene3D {
       m.userData.homeQ = q.clone();
       if (!m.userData.casting) m.quaternion.copy(q);
     }
+  }
+
+  // ---------- the toss coin ----------
+
+  /** Close-up of the middle of the table, before the toss. */
+  aimCoin() {
+    this.coin.aim();
+    this.coldView = true;
+    this.dirty = true;
+  }
+  /** The whole table has not been drawn yet, only the close-up. */
+  private coldView = false;
+  /**
+   * Draws the whole table once, unseen (the close-up goes over it in the same frame), so that nothing
+   * is compiled or uploaded for the first time while the camera pulls back.
+   */
+  private warmView() {
+    this.coldView = false;
+    this.coin.showAll(true);
+    this.updateCamera(0, 0, true);
+    this.renderer.shadowMap.needsUpdate = true;
+    this.renderer.render(this.scene, this.camera);
+    this.coin.showAll(false);
+    this.updateCamera(0, 0, true);
+  }
+  /** Tosses the coin and then lays it on `seat`'s side while the camera pulls back. */
+  tossCoin(seat: Seat, up: CoinFace, events: TossEvents) {
+    this.coinSeat = seat;
+    this.coin.toss(up, this.reducedMotion, events);
+    this.dirty = true;
+  }
+  /** The game has moved on: no more waiting for the toss. */
+  hurryCoin() {
+    this.coin.hurry();
+    this.dirty = true;
+  }
+  /** The coin is already on `seat`'s side (a game under way). */
+  restCoin(seat: Seat, up: CoinFace) {
+    this.coinSeat = seat;
+    this.coin.rest(up);
+    this.dirty = true;
+  }
+  private coinPlace() {
+    const [x, z] = coinSpot(this.layout, this.gemCap);
+    return { spot: this.P(this.coinSeat, x, 0, z), azimuth: this.azimuth };
   }
 
   // ---------- view ----------
@@ -921,8 +914,7 @@ export class Scene3D {
       // Phones are width-bound in portrait, so there only the inner half of the gem pile is
       // required to be in view; the tall screen has room to reach the gems' far edge anyway.
       const g = l.gems;
-      const gemRows = Math.ceil(MAX_HP / g.cols);
-      const gemFar = g.z + ((gemRows - 1) / 2) * g.d + 0.2;
+      const gemFar = g.z + ((Math.ceil(MAX_HP / g.cols) - 1) / 2) * g.d + 0.2;
       const tall = l === TALL;
       const gx0 = tall ? g.x - g.d * 0.5 : g.x - (g.cols / 2) * g.d;
       const zFar = Math.max(r.z + 0.3, gemFar);
@@ -1017,13 +1009,18 @@ export class Scene3D {
       else this.look = stepLook(this.look, this.lookTarget, dt, 9);
     }
     const tr = this.trans;
+    const pull = this.coin.pull;
+    // under the close-up of the toss the usual camera goes straight to its place
+    if (pull < 0.02) snap = true;
     const moving =
+      pull !== this.camPull ||
       this.cam.look.distanceToSquared(t.look) > 1e-6 ||
       Math.abs(t.dist - this.cam.dist) > 1e-3 ||
       Math.abs(t.offX - this.cam.offX) > 0.05 ||
       Math.abs(t.offY - this.cam.offY) > 0.05;
     if (!moving && !lookMoving && !tr && !snap && this.camAz === this.azimuth && !this.dirty) return false;
     this.camAz = this.azimuth;
+    this.camPull = pull;
     if (tr && !snap && this.cam.dist !== 0) {
       // close-up ease: a fixed-length glide (scene clock, so it follows the speed setting)
       tr.t += dt * 1000;
@@ -1044,20 +1041,34 @@ export class Scene3D {
     }
 
     const c = this.layout.cam;
-    const elev = Math.max(0.17, Math.min(1.48, Math.atan2(c.y, c.z) - lookPitch(this.look)));
+    let elev = Math.max(0.17, Math.min(1.48, Math.atan2(c.y, c.z) - lookPitch(this.look)));
     const dir = new THREE.Vector3(0, Math.sin(elev), Math.cos(elev)).applyAxisAngle(UP, this.azimuth + this.look.yaw);
     // a little slide toward the opponent's side when tilting that way
     const at = new THREE.Vector3(0, 0, -1).applyAxisAngle(UP, this.azimuth).multiplyScalar(lookPan(this.look) * this.cam.dist).add(this.cam.look);
-    this.camera.position.copy(at).addScaledVector(dir, this.cam.dist);
+    let { dist, offX, offY } = this.cam;
+    this.camera.fov = c.fov;
+    if (pull < 1) {
+      // from the close-up of the toss to the usual framing
+      const shot = tossShot(this.camera.aspect);
+      at.lerpVectors(new THREE.Vector3(0, shot.lookY, 0), at, pull);
+      // by ratio, so the table shrinks at an even pace
+      dist = shot.dist * Math.pow(dist / shot.dist, pull);
+      elev = shot.elev + (elev - shot.elev) * pull;
+      offX *= pull;
+      offY *= pull;
+      this.camera.fov = shot.fov + (c.fov - shot.fov) * pull;
+      dir.set(0, Math.sin(elev), Math.cos(elev)).applyAxisAngle(UP, this.azimuth + this.look.yaw);
+    }
+    this.camera.position.copy(at).addScaledVector(dir, dist);
     this.camera.lookAt(at);
     const w = this.host.clientWidth || 1;
     const h = this.host.clientHeight || 1;
-    if (Math.abs(this.cam.offX) > 0.5 || Math.abs(this.cam.offY) > 0.5) this.camera.setViewOffset(w, h, this.cam.offX, this.cam.offY, w, h);
+    if (Math.abs(offX) > 0.5 || Math.abs(offY) > 0.5) this.camera.setViewOffset(w, h, offX, offY, w, h);
     else this.camera.clearViewOffset();
     this.camera.updateProjectionMatrix();
     const fog = this.scene.fog as THREE.Fog;
-    fog.near = this.cam.dist * 0.95 + 4;
-    fog.far = this.cam.dist * 1.5 + 12;
+    fog.near = dist * 0.95 + 4;
+    fog.far = dist * 1.5 + 12;
     // the lights turn with the table view, so shadows always fall away from the player
     this.key.position.copy(KEY_POS).applyAxisAngle(UP, this.azimuth);
     this.fill.position.copy(FILL_POS).applyAxisAngle(UP, this.azimuth);
@@ -1066,6 +1077,7 @@ export class Scene3D {
     return moving || lookMoving || !!tr;
   }
   private camAz = NaN;
+  private camPull = NaN;
 
   // ---------- input ----------
 
@@ -1615,6 +1627,8 @@ export class Scene3D {
     this.tweens.tick(this.clock);
     this.stepRolls();
     this.turnTablets();
+    // on real time: the battle speed does not hurry the toss
+    if (this.coin.step(realMs, this.coinPlace())) busy = true;
     // dice ease toward their targets unless scripted
     const k = 1 - Math.exp(-dt * 12);
     for (const s of [0, 1] as Seat[])
@@ -1656,6 +1670,7 @@ export class Scene3D {
       auroraTime.value = now / 1000;
     }
     // the shadows only change when something moved, not with the flicker of the fire
+    if (this.coldView) this.warmView();
     this.renderer.shadowMap.needsUpdate = moved;
     this.renderer.render(this.scene, this.camera);
   };
@@ -1883,7 +1898,7 @@ export class Scene3D {
   /** Where damage/heal numbers go: just past the gem pile, toward the middle of the table (not on the gems). */
   private gemLabel(seat: Seat) {
     const g = this.layout.gems;
-    const { base, extra } = this.gemRows();
+    const { base, extra } = gemRows(this.layout, this.gemCap);
     return this.P(seat, g.x, 0.5, g.z - (base / 2 + Math.max(0, extra)) * g.d - 0.25);
   }
   /** Over the middle of a seat's blocking dice (or its kept row when none are given). */

@@ -217,8 +217,7 @@ export function Draft({
   );
 }
 
-type CoinSide = 0 | 1; // 0: the bust (Голова), 1: the cross (Хрест)
-type CoinMod = typeof import('../three/CoinScene');
+export type CoinSide = 0 | 1; // 0: the bust (Голова), 1: the cross (Хрест)
 
 /** A small picture of one coin face, cut from the same texture the 3D coin wears. */
 function faceImage(side: CoinSide, coinFaceTextures: (s: 'bust' | 'cross') => { map: { image: unknown; dispose(): void }; bump: { dispose(): void } }) {
@@ -242,25 +241,30 @@ function faceImage(side: CoinSide, coinFaceTextures: (s: 'bust' | 'cross') => { 
 }
 
 /**
- * The coin toss for the first throw. With `pickSide` the player (seat 0) first calls a side; the
+ * What is written over the coin toss for the first throw; the coin itself is tossed on the 3D table
+ * (see Board and three/tossCoin.ts). With `pickSide` the player (seat 0) first calls a side; the
  * engine has already decided who starts, so the coin lands on the called side when seat 0 starts
- * and on the other one otherwise. `onToss` fires when the coin leaves the hand.
+ * and on the other one otherwise. `onToss` fires when the coin leaves the hand, with the face that
+ * will come up.
  */
 export function Coin({
   state,
-  onDone,
   pickSide = false,
   onToss,
+  landed,
+  leaving = false,
   note,
 }: {
   state: GameState;
-  onDone?: () => void;
   pickSide?: boolean;
-  onToss?: () => void;
+  onToss: (up: CoinSide) => void;
+  /** The coin is down: tell the result. */
+  landed: boolean;
+  /** The coin is being laid on its side: the words fade away. */
+  leaving?: boolean;
   /** Training: what the toss is for. */
   note?: string;
 }) {
-  const [landed, setLanded] = useState(false);
   const [called, setCalled] = useState<CoinSide | null>(null);
   /** The side just tapped: it lifts off the table for a moment, then the toss begins. */
   const [taken, setTaken] = useState<CoinSide | null>(null);
@@ -270,22 +274,16 @@ export function Coin({
     return () => clearTimeout(id);
   }, [taken]);
   const [faces, setFaces] = useState<[string, string] | null>(null);
-  const host = useRef<HTMLDivElement>(null);
   const r = (state.coinResult ?? state.first) as Seat;
   const tossing = !pickSide || called !== null;
   // the face that comes up: seat 0 is the bust unless the player called a side
   const up: CoinSide = called === null ? r : r === 0 ? called : ((1 - called) as CoinSide);
-  const latest = useRef({ onDone, onToss });
-  latest.current = { onDone, onToss };
 
-  // three.js loads on demand, so the menu does not wait for it; fetch it while the player chooses
-  const mod = useRef<Promise<CoinMod> | null>(null);
-  const load = () => (mod.current ??= import('../three/CoinScene'));
   useEffect(() => {
     if (!pickSide) return;
     let gone = false;
-    Promise.all([load(), import('../three/textures')]).then(
-      ([, tx]) => {
+    import('../three/textures').then(
+      (tx) => {
         if (!gone) setFaces([faceImage(0, tx.coinFaceTextures), faceImage(1, tx.coinFaceTextures)]);
       },
       () => {
@@ -299,30 +297,7 @@ export function Coin({
   }, []);
 
   useEffect(() => {
-    if (!tossing) return;
-    let scene: { dispose(): void } | null = null;
-    let t: ReturnType<typeof setTimeout> | undefined;
-    let gone = false;
-    load().then(
-      ({ CoinScene, COIN_TOTAL_MS }) => {
-        if (gone || !host.current) return;
-        scene = new CoinScene(host.current, up, () => setLanded(true));
-        latest.current.onToss?.();
-        t = setTimeout(() => latest.current.onDone?.(), COIN_TOTAL_MS + 1600);
-      },
-      () => {
-        // no 3D coin (e.g. offline before it was cached): just show the result
-        if (gone) return;
-        latest.current.onToss?.();
-        setLanded(true);
-        t = setTimeout(() => latest.current.onDone?.(), 1800);
-      },
-    );
-    return () => {
-      gone = true;
-      clearTimeout(t);
-      scene?.dispose();
-    };
+    if (tossing) onToss(up);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tossing]);
 
@@ -331,8 +306,7 @@ export function Coin({
   const owner = (s: CoinSide) => state.players[called === null ? s : s === called ? 0 : 1].name;
 
   return (
-    <div className="coin-screen3d">
-      <div className="scene-host" ref={host} />
+    <div className={`coin-screen3d ${tossing ? '' : 'picking'} ${leaving ? 'leaving' : ''}`}>
       {!tossing ? (
         <div className={`coin-pick ${taken !== null ? 'done' : ''}`} role="group" aria-labelledby="coin-pick-title">
           <h2 id="coin-pick-title">{t('coin.pickTitle')}</h2>
@@ -376,6 +350,31 @@ export function Coin({
         )}
       </div>
     </div>
+  );
+}
+
+/** How long the result stays when there is no 3D table to toss the coin on. */
+export const PLAIN_TOSS_MS = 1800;
+
+/** The toss without the table (its code did not load): just the result, and the game goes on. */
+export function PlainCoin({ onDone, onToss, ...rest }: Omit<Parameters<typeof Coin>[0], 'landed' | 'leaving'> & { onDone?: () => void }) {
+  const [landed, setLanded] = useState(false);
+  const done = useRef(onDone);
+  done.current = onDone;
+  useEffect(() => {
+    if (!landed) return;
+    const id = setTimeout(() => done.current?.(), PLAIN_TOSS_MS);
+    return () => clearTimeout(id);
+  }, [landed]);
+  return (
+    <Coin
+      {...rest}
+      landed={landed}
+      onToss={(up) => {
+        onToss(up);
+        setLanded(true);
+      }}
+    />
   );
 }
 
