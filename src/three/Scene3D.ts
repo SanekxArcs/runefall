@@ -47,7 +47,8 @@ import {
   tapCloseup,
   toggleCloseup,
 } from './cameraCtl';
-import { type Looks, getLooks, onLooks } from '../ui/prefs';
+import { type Looks, getGfx, getLooks, onGfx, onLooks } from '../ui/prefs';
+import { GFX_PLAN, pixelRatio } from './gfx';
 import { auroraTime, setAurora } from './aurora';
 import { type BowlKit, bowlKit, buildBowl } from './bowls';
 import { type GemKit, disposeGems, dressGem, gemKit } from './gems';
@@ -74,7 +75,7 @@ const TOKEN_H = 0.055;
 const MAX_TOKENS = 90;
 /** Your side is marked warm gold, the opponent's cool steel. */
 
-/** Phones and tablets: cheaper pixel ratio and shadows. */
+/** Phones and tablets. */
 export function isSmallScreen() {
   const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
   return Math.min(window.innerWidth, window.innerHeight) < 700 || coarse;
@@ -319,6 +320,20 @@ export class Scene3D {
   private quiet(kind: 'gem' | 'token', seat: Seat, ms = 3000) {
     this.quietUntil[kind][seat] = Math.max(this.quietUntil[kind][seat], this.clock + ms);
   }
+  private plan = GFX_PLAN[getGfx()];
+  /** Edge smoothing stays as it was: it comes with the next table. */
+  private unGfx = onGfx((g) => {
+    this.plan = GFX_PLAN[g];
+    const { shadow } = this.key;
+    shadow.mapSize.setScalar(this.plan.shadow);
+    shadow.map?.dispose();
+    shadow.map = null;
+    this.sharpen();
+    this.dirty = true;
+  });
+  private sharpen() {
+    this.renderer.setPixelRatio(pixelRatio(getGfx(), this.host.clientWidth, this.host.clientHeight, window.devicePixelRatio));
+  }
   setReducedMotion(on: boolean) {
     this.reducedMotion = on;
     this.dirty = true;
@@ -390,9 +405,8 @@ export class Scene3D {
   ) {
     this.foe = foe;
     this.looks = [this.looksOf(0), this.looksOf(1)];
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    this.renderer = new THREE.WebGLRenderer({ antialias: this.plan.antialias, powerPreference: 'high-performance' });
     const small = isSmallScreen();
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, small ? 1.5 : 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
@@ -413,7 +427,7 @@ export class Scene3D {
     const key = (this.key = new THREE.DirectionalLight('#ffe0ba', 2.7));
     key.position.copy(KEY_POS);
     key.castShadow = true;
-    key.shadow.mapSize.set(small ? 1024 : 2048, small ? 1024 : 2048);
+    key.shadow.mapSize.setScalar(this.plan.shadow);
     key.shadow.camera.left = -9;
     key.shadow.camera.right = 9;
     key.shadow.camera.top = 9;
@@ -459,6 +473,7 @@ export class Scene3D {
     cancelAnimationFrame(this.raf);
     this.raf = 0;
     this.unLooks?.();
+    this.unGfx();
     this.resizeObs.disconnect();
     document.removeEventListener('visibilitychange', this.onVisibility);
     this.renderer.domElement.removeEventListener('pointerdown', this.onPointer);
@@ -869,6 +884,7 @@ export class Scene3D {
   private resize() {
     const w = this.host.clientWidth || 1;
     const h = this.host.clientHeight || 1;
+    this.sharpen();
     this.renderer.setSize(w, h);
     const aspect = w / h;
     const next = aspect < 0.9 ? TALL : WIDE;
@@ -1657,6 +1673,7 @@ export class Scene3D {
   private loop = (now: number) => {
     if (this.disposed) return;
     this.raf = requestAnimationFrame(this.loop);
+    if (now - this.last < this.plan.moveMs) return;
     // real time since the last frame (capped, so a stalled tab doesn't jump), scaled by speed
     const realMs = Math.min(100, Math.max(0, now - this.last));
     this.last = now;
@@ -1695,10 +1712,10 @@ export class Scene3D {
       return true;
     });
     if (this.updateCamera(dt, Math.min(0.05, realMs / 1000))) busy = true;
-    // Render on demand: every frame while something moves; when idle only ~20 fps for the
-    // firelight flicker, and not at all with reduced motion (the light is steady then).
-    const flicker = !this.reducedMotion;
-    if (!busy && !this.dirty && (!flicker || now - this.lastRender < 50)) return;
+    // Render on demand: every frame while something moves; when idle as often as the graphics level
+    // allows for the firelight flicker, and not at all without it (the light is steady then).
+    const flicker = !this.reducedMotion && this.plan.alive;
+    if (!busy && !this.dirty && (!flicker || now - this.lastRender < this.plan.idleMs)) return;
     this.fire.intensity = flicker ? 8 + Math.sin(now * 0.011) * 1.2 + Math.sin(now * 0.027) * 0.8 + Math.random() * 0.6 : 8.6;
     const moved = busy || this.dirty;
     this.dirty = false;

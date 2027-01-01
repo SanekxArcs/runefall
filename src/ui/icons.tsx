@@ -63,3 +63,14 @@ export function SpeechIcon({ className }: { className?: string }) {
     </svg>
   );
 }
+
+/** A battery, for the switch that shows the charge. */
+export function BatteryIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden className={className}>
+      <rect x="2" y="7" width="17" height="10" rx="2.5" fill="none" stroke="currentColor" strokeWidth="1.8" />
+      <rect x="20.4" y="10" width="2" height="4" rx="1" fill="currentColor" />
+      <rect x="4.4" y="9.4" width="8" height="5.2" rx="1" fill="currentColor" />
+    </svg>
+  );
+}

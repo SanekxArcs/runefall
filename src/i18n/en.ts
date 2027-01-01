@@ -812,6 +812,16 @@ export const en: Dict = {
   'set.tally': 'Show the dice count and battle forecast',
   'set.tray': 'Show the dice in a separate row',
   'set.haptics': 'Vibration',
+  'set.gfx': 'Graphics',
+  'set.gfx.max': 'Maximum',
+  'set.gfx.low': 'Light',
+  'set.gfx.save': 'Saver',
+  'set.gfxNote.max': 'No limits: full sharpness and as many frames as the screen can show.',
+  'set.gfxNote.low': 'If the game stutters: less sharpness and simpler shadows. Edge smoothing changes with the next table.',
+  'set.gfxNote.save': 'Spares the battery: less sharpness, 30 frames a second, no flickering fire or sparks.',
+  'set.battery': 'Show the battery level',
+  'battery.level': 'Battery: {n}%',
+  'battery.charging': 'Battery: {n}%, charging',
   'set.locked': '{name}. Locked. {src}',
 
   // ---------- paid packs ----------

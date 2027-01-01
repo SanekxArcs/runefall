@@ -23,8 +23,8 @@ export interface ProgressPayload {
 /** Keys that belong in an export: anything the game saves, minus per-session scratch keys. */
 export function isGameKey(k: string): boolean {
   if (!k.startsWith('rf-') && !k.startsWith('runefall-')) return false;
-  // the language belongs to the device, like the sound; rf-sync is the tie to the account (src/sync)
-  if (k === 'rf-lang' || k === 'rf-sync' || k === 'rf-chunk-reload' || k.startsWith('runefall-duel-')) return false;
+  // the language, the graphics and the battery sign belong to the device; rf-sync is the tie to the account (src/sync)
+  if (k === 'rf-lang' || k === 'rf-gfx' || k === 'rf-battery' || k === 'rf-sync' || k === 'rf-chunk-reload' || k.startsWith('runefall-duel-')) return false;
   return true;
 }
 

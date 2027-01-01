@@ -5,13 +5,16 @@ import { COSMETICS, Cosmetic, CosmeticKind, isUnlocked, listed } from './cosmeti
 import { Icon, LockIcon } from './icons';
 import { Modal } from './Modal';
 import {
+  GFX,
   SPEEDS,
   getBattleSpeed,
   getBowl,
   getCoin,
   getDice,
   getGem,
+  getGfx,
   getHaptics,
+  getShowBattery,
   getShowEmotes,
   getShowTally,
   getShowTray,
@@ -22,7 +25,9 @@ import {
   onCoin,
   onDice,
   onGem,
+  onGfx,
   onHaptics,
+  onShowBattery,
   onShowEmotes,
   onShowTally,
   onShowTray,
@@ -33,15 +38,18 @@ import {
   setCoin,
   setDice,
   setGem,
+  setGfx,
   setHaptics,
+  setShowBattery,
   setShowEmotes,
   setShowTally,
   setShowTray,
   setStone,
   setTable,
 } from './prefs';
+import { canReadBattery } from './Battery';
 import { canVibrate, haptic } from './haptics';
-import { SpeechIcon } from './icons';
+import { BatteryIcon, SpeechIcon } from './icons';
 import { getSound, onSound, setSound, sfx } from './sound';
 import { LANGS, LANG_NAMES, type Lang, setLang } from '../i18n';
 import { t, useLang } from '../i18n/react';
@@ -227,6 +235,36 @@ function LangPicker() {
   );
 }
 
+/** How much the device draws: for a strong one, for one that stutters, for a long way from a socket. */
+function GfxPicker() {
+  const [gfx, setG] = useState(getGfx);
+  useEffect(() => onGfx(setG), []);
+  return (
+    <section>
+      <h4>{t('set.gfx')}</h4>
+      <div className="speed-pick lang-pick" role="radiogroup" aria-label={t('set.gfx')}>
+        {GFX.map((g) => (
+          <button
+            key={g}
+            role="radio"
+            aria-checked={gfx === g}
+            className={`table-pick speed ${gfx === g ? 'on' : ''}`}
+            onClick={() => {
+              sfx.select();
+              setGfx(g);
+            }}
+          >
+            <b>{t(`set.gfx.${g}`)}</b>
+          </button>
+        ))}
+      </div>
+      <p className="muted small" aria-live="polite">
+        {t(`set.gfxNote.${gfx}`)}
+      </p>
+    </section>
+  );
+}
+
 export function Settings({
   onClose,
   onLeave,
@@ -256,6 +294,12 @@ export function Settings({
   useEffect(() => onShowTally(setST), []);
   const [showTray, setTray] = useState(getShowTray());
   useEffect(() => onShowTray(setTray), []);
+  const [battery, setBattery] = useState(getShowBattery);
+  useEffect(() => {
+    const read = () => setBattery(getShowBattery());
+    const off = [onShowBattery(read), onGfx(read)];
+    return () => off.forEach((f) => f());
+  }, []);
   const [vibe, setV] = useState(getHaptics());
   useEffect(() => onHaptics(setV), []);
   const titleId = useId();
@@ -364,6 +408,8 @@ export function Settings({
         <p className="muted small">{t('set.speedNote')}</p>
       </section>
 
+      <GfxPicker />
+
       <section>
         <h4>{t('set.other')}</h4>
         <div className="set-toggles">
@@ -400,6 +446,19 @@ export function Settings({
             <Icon name="axe" />
             {t('set.tally')}
           </button>
+          {canReadBattery() && (
+            <button
+              className={`toggle ${battery ? 'on' : ''}`}
+              aria-pressed={battery}
+              onClick={() => {
+                sfx.select();
+                setShowBattery(!battery);
+              }}
+            >
+              <BatteryIcon />
+              {t('set.battery')}
+            </button>
+          )}
           {canVibrate() && (
             <button
               className={`toggle ${vibe ? 'on' : ''}`}

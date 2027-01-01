@@ -10,6 +10,7 @@ import {
   recordForfeitFor,
   recordOutcome,
 } from './engine/campaign';
+import { Battery } from './ui/Battery';
 import { Campaign, foeKicker, foeRewardLine } from './ui/Campaign';
 import { FoeIntro } from './ui/FoeIntro';
 import { StoryScene } from './ui/StoryScene';
@@ -761,6 +762,7 @@ export default function App() {
       ) : (
         mode === 'menu' && <NameChip name={name1} onChange={setName1} />
       )}
+      <Battery />
       <button className="icon-btn set-btn" title={t('toolbar.settings')} aria-label={t('toolbar.settings')} onClick={() => setSettings(true)}>
         <Icon name="settings" />
       </button>

@@ -5,6 +5,7 @@ import { watchChunkErrors } from './reload';
 import { startUpdates } from './update';
 import { startPurchases } from './ui/purchases';
 import { startSync } from './sync/run';
+import { getGfx, onGfx } from './ui/prefs';
 import './styles.css';
 import './hud.css';
 import './nav.css';
@@ -17,6 +18,11 @@ watchChunkErrors();
 startUpdates();
 startPurchases();
 startSync();
+
+// nav.css stops the endless animations when saving the battery
+const markGfx = () => (document.documentElement.dataset.gfx = getGfx());
+markGfx();
+onGfx(markGfx);
 
 // the texts first: nothing flashes up in another language
 void startLang().then(() => createRoot(document.getElementById('root')!).render(<App />));

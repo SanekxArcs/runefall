@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { POWERS, type PowerId } from '../engine/data';
-import { getBowl, getDice, getGem, getStone, getTable, onBowl, onDice, onGem, onStone, onTable } from '../ui/prefs';
+import { getBowl, getDice, getGem, getGfx, getStone, getTable, onBowl, onDice, onGem, onGfx, onStone, onTable } from '../ui/prefs';
 import { sfx } from '../ui/sound';
 import { DIE, simulateRoll, type RollAnim } from './physics';
 import type { BowlId } from './bowlLooks';
@@ -10,6 +10,7 @@ import { bowlKit, buildBowl } from './bowls';
 import { type GemKit, disposeGems, dressGem, gemKit } from './gems';
 import { type StoneKit, buildRuneStone, disposeRuneStone, disposeStoneKit, stoneKit } from './stones';
 import { Motes, contactShadowTexture, hallEnvironment, tableShade } from './props';
+import { GFX_PLAN, pixelRatio } from './gfx';
 import { dieMats, isSmallScreen, resetDieMats } from './Scene3D';
 import { applySurface, disposeTree, glowTexture, tableSurface, tokenMaps } from './textures';
 import { rng } from './paint';
@@ -58,6 +59,7 @@ export class HeroScene {
   private lastRender = 0;
   private dirty = true;
   private disposed = false;
+  private plan = GFX_PLAN[getGfx()];
   private off: (() => void)[] = [];
   private gemKit: GemKit | null = null;
   private stoneKit: StoneKit | null = null;
@@ -72,8 +74,7 @@ export class HeroScene {
     private still: boolean,
   ) {
     const small = isSmallScreen();
-    const r = (this.renderer = new THREE.WebGLRenderer({ antialias: true }));
-    r.setPixelRatio(Math.min(window.devicePixelRatio, small ? 1.5 : 2));
+    const r = (this.renderer = new THREE.WebGLRenderer({ antialias: this.plan.antialias, powerPreference: 'high-performance' }));
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFShadowMap;
     r.toneMapping = THREE.ACESFilmicToneMapping;
@@ -91,7 +92,7 @@ export class HeroScene {
     const key = new THREE.DirectionalLight('#ffd9ab', 2.6);
     key.position.set(-5, 8, 1.5);
     key.castShadow = true;
-    key.shadow.mapSize.setScalar(small ? 1024 : 2048);
+    key.shadow.mapSize.setScalar(this.plan.shadow);
     Object.assign(key.shadow.camera, { left: -4.5, right: 4.5, top: 4.5, bottom: -4.5 });
     key.shadow.radius = 5;
     key.shadow.bias = -0.0006;
@@ -192,6 +193,13 @@ export class HeroScene {
     s.add(this.motes.points);
 
     this.off = [
+      onGfx((g) => {
+        this.plan = GFX_PLAN[g];
+        key.shadow.mapSize.setScalar(this.plan.shadow);
+        key.shadow.map?.dispose();
+        key.shadow.map = null;
+        this.resize();
+      }),
       onTable(surface),
       onBowl(setBowl),
       onGem(setGems),
@@ -280,6 +288,7 @@ export class HeroScene {
   private resize() {
     const w = this.host.clientWidth || 1;
     const h = this.host.clientHeight || 1;
+    this.renderer.setPixelRatio(pixelRatio(getGfx(), w, h, window.devicePixelRatio));
     this.renderer.setSize(w, h);
     this.camera.aspect = w / h;
     this.move = null;
@@ -299,14 +308,15 @@ export class HeroScene {
   private loop = (now: number) => {
     if (this.disposed) return;
     this.raf = requestAnimationFrame(this.loop);
+    if (now - this.lastRender < this.plan.moveMs) return;
     this.stepRoll(now);
     this.stepMove(now);
-    const alive = this.front && !this.still;
-    // idle: firelight and motes at ~30 fps, nothing at all behind other screens
-    if (!this.dirty && (!alive || now - this.lastRender < 32)) return;
+    const alive = this.front && !this.still && this.plan.alive;
+    // idle: only firelight and motes, nothing at all behind other screens
+    if (!this.dirty && (!alive || now - this.lastRender < this.plan.idleMs)) return;
     this.dirty = false;
     this.lastRender = now;
-    this.motes.points.visible = !this.still;
+    this.motes.points.visible = !this.still && this.plan.alive;
     if (alive) {
       this.motes.update(now / 1000);
       auroraTime.value = now / 1000;

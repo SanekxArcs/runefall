@@ -812,6 +812,16 @@ export const pl: Dict = {
   'set.tally': 'Pokazuj licznik kości i prognozę bitwy',
   'set.tray': 'Pokazuj kości w osobnym rzędzie',
   'set.haptics': 'Wibracje',
+  'set.gfx': 'Grafika',
+  'set.gfx.max': 'Maksimum',
+  'set.gfx.low': 'Lekka',
+  'set.gfx.save': 'Oszczędna',
+  'set.gfxNote.max': 'Bez ograniczeń: pełna ostrość i tyle klatek, ile pokaże ekran.',
+  'set.gfxNote.low': 'Gdy gra się zacina: mniejsza ostrość i prostsze cienie. Wygładzanie krawędzi zmieni się przy następnym stole.',
+  'set.gfxNote.save': 'Oszczędza baterię: mniejsza ostrość, 30 klatek na sekundę, bez migotania ognia i iskier.',
+  'set.battery': 'Pokazuj poziom baterii',
+  'battery.level': 'Bateria: {n}%',
+  'battery.charging': 'Bateria: {n}%, ładuje się',
   'set.locked': '{name}. Zablokowane. {src}',
 
   // ---------- paid packs ----------

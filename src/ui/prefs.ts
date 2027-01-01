@@ -251,3 +251,22 @@ const hapticsPref = storedPref('rf-haptics', true, bool, showBool);
 export const getHaptics = hapticsPref.get;
 export const setHaptics = hapticsPref.set;
 export const onHaptics = hapticsPref.on;
+
+/**
+ * Graphics: 'max' has no limits, 'low' draws fewer pixels for a device that stutters, 'save' also halves the
+ * frame rate and stops what moves for beauty only, for the battery. What each means is in ../three/gfx.
+ */
+export type Gfx = 'max' | 'low' | 'save';
+export const GFX: Gfx[] = ['max', 'low', 'save'];
+const gfxPref = storedPref<Gfx>('rf-gfx', 'max', (raw) => GFX.find((g) => g === raw));
+export const getGfx = gfxPref.get;
+export const setGfx = gfxPref.set;
+export const onGfx = gfxPref.on;
+
+/** The battery's charge by the settings button. Until the player decides: on phones with the game installed, and when saving. */
+const batteryPref = storedPref<boolean | null>('rf-battery', null, bool, (v) => showBool(!!v));
+export const getShowBattery = () =>
+  batteryPref.get() ??
+  (gfxPref.get() === 'save' || (typeof matchMedia === 'function' && matchMedia('(pointer: coarse) and (display-mode: standalone), (pointer: coarse) and (display-mode: fullscreen)').matches));
+export const setShowBattery = (v: boolean) => batteryPref.set(v);
+export const onShowBattery = batteryPref.on;
