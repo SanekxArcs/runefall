@@ -23,8 +23,12 @@ export interface Foe {
   profile: BotProfile;
   /** Starting health: [player, foe]. The player always starts at full health. */
   hp: [number, number];
-  /** Starting tokens: [player, foe]. Only some trial foes bring a purse. */
+  /** Starting tokens: [player, foe]. Only some trial foes and chapter bosses bring a purse. */
   tokens?: [number, number];
+  /** Full health of the fight when it is not MAX_HP: healing stops there, for both sides. */
+  maxHp?: number;
+  /** Plays with the very runes the player picks (`runes` are only a fallback). */
+  mirror?: boolean;
   /** 0 = easy, 1 = normal, 2 = hard (and a bit beyond). */
   strength: number;
 }
@@ -40,6 +44,7 @@ export interface FoeGen {
 
 /** Game setup for a fight against `foe`: pass it to newGame(names, foeGameOptions(foe)). */
 export const foeGameOptions = (foe: Foe): GameOptions => ({
+  ...(foe.maxHp ? { maxHp: foe.maxHp } : {}),
   hp: [...foe.hp],
   ...(foe.tokens ? { tokens: [...foe.tokens] } : {}),
 });
@@ -50,27 +55,64 @@ interface SagaDef {
   strength: number;
   /** The foe's starting health; the player always starts at MAX_HP. */
   foeHp: number;
+  /** Chapter bosses: what makes the fight special (told to the player as foe.<id>.edge). */
+  maxHp?: number;
+  tokens?: [number, number];
+  mirror?: boolean;
 }
 
-// Order and strengths come from simulation (a bot preset playing the player's side): for the
-// normal preset the chance to win falls from ~98% against the first foe to ~33% against the last;
-// for the easy preset (a beginner) it is ~90%, ~65% at the 4th foe, ~47% at the 6th.
+// The story is in docs/saga.md. Order and strengths come from simulation (scripts/saga-odds.mjs: a
+// bot preset plays the player's side).
 // Strength alone is not the difficulty: the runes matter as much, hence the uneven numbers.
-const SAGA_DEFS: SagaDef[] = [
-  { id: 'gunnvald', strength: 0, foeHp: 10, runes: ['aim', 'apple', 'plenty'] },
-  { id: 'solvi', strength: 0.1, foeHp: 10, runes: ['wisdom', 'watch', 'apple'] },
-  { id: 'eyolf', strength: 0.35, foeHp: 12, runes: ['fury', 'grip', 'might'] },
-  { id: 'ragna', strength: 0.2, foeHp: 13, runes: ['unbroken', 'watch', 'thunder'] },
-  { id: 'viglaf', strength: 0.7, foeHp: 14, runes: ['trick', 'thief', 'doom'] },
-  { id: 'hallvard', strength: 0.25, foeHp: 13, runes: ['skald', 'wisdom', 'thunder'] },
-  { id: 'ingvild', strength: 0.45, foeHp: 15, runes: ['hunt', 'aim', 'apple'] },
-  { id: 'groa', strength: 1.2, foeHp: 15, runes: ['doom', 'trick', 'wisdom'] },
-  { id: 'ulfrik', strength: 1.2, foeHp: 15, runes: ['fury', 'hunt', 'thief'] },
-  { id: 'sveinn', strength: 0.7, foeHp: 14, runes: ['offering', 'bloodpledge', 'thunder'] },
-  { id: 'harek', strength: 1.45, foeHp: 15, runes: ['might', 'fury', 'apple'] },
-  { id: 'sigrun', strength: 1.6, foeHp: 15, runes: ['thunder', 'plenty', 'watch'] },
-  { id: 'hrimgar', strength: 1.5, foeHp: 15, runes: ['thunder', 'fury', 'thief'] },
+const CHAPTER_DEFS: SagaDef[][] = [
+  // 1. The second bowl
+  [
+    { id: 'gunnvald', strength: 0, foeHp: 10, runes: ['aim', 'apple', 'plenty'] },
+    { id: 'solvi', strength: 0.1, foeHp: 10, runes: ['wisdom', 'watch', 'apple'] },
+    { id: 'finn', strength: 0.3, foeHp: 11, runes: ['skald', 'might', 'plenty'] },
+    { id: 'eyolf', strength: 0.4, foeHp: 12, runes: ['fury', 'grip', 'might'] },
+    { id: 'ragna', strength: 0.2, foeHp: 12, tokens: [0, 3], runes: ['unbroken', 'watch', 'thunder'] },
+  ],
+  // 2. The fair
+  [
+    { id: 'viglaf', strength: 0.65, foeHp: 13, runes: ['trick', 'thief', 'doom'] },
+    { id: 'thorunn', strength: 0.35, foeHp: 12, runes: ['doom', 'skald', 'thunder'] },
+    { id: 'bruni', strength: 0.5, foeHp: 13, runes: ['apple', 'grip', 'plenty'] },
+    { id: 'hallvard', strength: 0.2, foeHp: 12, tokens: [0, 3], runes: ['skald', 'wisdom', 'thunder'] },
+  ],
+  // 3. Wolf Pass
+  [
+    { id: 'ingvild', strength: 0.4, foeHp: 14, runes: ['hunt', 'aim', 'apple'] },
+    { id: 'raven', strength: 0.95, foeHp: 13, runes: ['thief', 'trick', 'aim'] },
+    { id: 'groa', strength: 0.85, foeHp: 14, runes: ['doom', 'trick', 'wisdom'] },
+    { id: 'ulfrik', strength: 0.8, foeHp: 14, tokens: [0, 3], runes: ['fury', 'hunt', 'thief'] },
+  ],
+  // 4. The Ice Throne
+  [
+    { id: 'sveinn', strength: 0.7, foeHp: 13, runes: ['offering', 'bloodpledge', 'thunder'] },
+    { id: 'harek', strength: 0.8, foeHp: 14, runes: ['might', 'fury', 'apple'] },
+    { id: 'sigrun', strength: 1.05, foeHp: 14, runes: ['thunder', 'plenty', 'watch'] },
+    { id: 'isgerd', strength: 0.7, foeHp: 14, runes: ['thunder', 'unbroken', 'might'] },
+    { id: 'hrimgar', strength: 0.75, foeHp: 16, maxHp: 20, runes: ['thunder', 'fury', 'thief'] },
+  ],
+  // 5. The thaw
+  [
+    { id: 'varga', strength: 1.3, foeHp: 14, runes: ['hunt', 'fury', 'grip'] },
+    { id: 'thorkel', strength: 1.2, foeHp: 14, runes: ['fury', 'might', 'thunder'] },
+    { id: 'asa', strength: 1.25, foeHp: 14, runes: ['thunder', 'watch', 'aim'] },
+    { id: 'gudlaug', strength: 1, foeHp: 15, tokens: [3, 7], runes: ['thunder', 'vengeance', 'apple'] },
+  ],
+  // 6. Under the roots
+  [
+    { id: 'eldrid', strength: 1.25, foeHp: 15, runes: ['thunder', 'fury', 'apple'] },
+    { id: 'urd', strength: 1.35, foeHp: 15, runes: ['thunder', 'thief', 'apple'] },
+    { id: 'verdandi', strength: 1.2, foeHp: 15, runes: ['thunder', 'aim', 'might'] },
+    { id: 'astrid', strength: 1.45, foeHp: 15, mirror: true, runes: ['thunder', 'fury', 'apple'] },
+    { id: 'skuld', strength: 1.1, foeHp: 15, tokens: [0, 4], runes: ['thunder', 'thief', 'fury'] },
+  ],
 ];
+
+const SAGA_DEFS = CHAPTER_DEFS.flat();
 
 export const SAGA: Foe[] = SAGA_DEFS.map(({ foeHp, ...d }, index) => ({
   ...d,
@@ -81,8 +123,25 @@ export const SAGA: Foe[] = SAGA_DEFS.map(({ foeHp, ...d }, index) => ({
   profile: scaledProfile(d.strength, [...d.runes]),
 }));
 
-/** Trials open once this saga foe (the 6th) has been beaten. */
-export const TRIALS_AFTER = 5;
+/** One chapter of the Saga: its foes, the last of them the boss. */
+export interface Chapter {
+  /** 1-based, as in the texts (chapter.1.title). */
+  n: number;
+  foes: Foe[];
+}
+
+export const CHAPTERS: Chapter[] = CHAPTER_DEFS.map((defs, i) => ({
+  n: i + 1,
+  foes: defs.map((d) => SAGA.find((f) => f.id === d.id)!),
+}));
+
+export const chapterOf = (foe: Foe): Chapter => CHAPTERS.find((c) => c.foes.some((f) => f.id === foe.id)) ?? CHAPTERS[0];
+export const isBoss = (foe: Foe) => foe.kind === 'saga' && chapterOf(foe).foes.slice(-1)[0].id === foe.id;
+
+/** Trials open once this saga foe (the last one of chapter 2) has been beaten. */
+export const TRIALS_AFTER = SAGA.findIndex((f) => f.id === 'hallvard');
+/** The last foe of the Saga as it was before it grew to 27. */
+const OLD_LAST = 'hrimgar';
 
 // ---------- Trials: endless generated foes ----------
 
@@ -352,9 +411,16 @@ export interface CampaignProgress {
   bestStreak: number;
   /** Seed of the current trial run. */
   trialSeed: number;
+  /** Finished the Saga when it had 13 foes and ended with Hrimgar: that still counts as done. */
+  veteran?: true;
 }
 
+/** What is stored: places on the ladder change between versions, so the front is kept by id too. */
+type SavedProgress = Partial<CampaignProgress> & { front?: string };
+
 export const STORAGE_KEY = 'rf-campaign';
+/** What the player has read of the Saga's story and how the fights went (ui/story.ts). */
+export const STORY_KEY = 'rf-saga-story';
 
 export const freshProgress = (): CampaignProgress => ({
   unlocked: 0,
@@ -365,6 +431,16 @@ export const freshProgress = (): CampaignProgress => ({
 });
 
 const nonNeg = (x: unknown, d = 0) => (typeof x === 'number' && Number.isFinite(x) && x >= 0 ? Math.floor(x) : d);
+
+/** The ladder of the saves without a `front`: their `unlocked` is a place on this one. */
+const OLD_LADDER = ['gunnvald', 'solvi', 'eyolf', 'ragna', 'viglaf', 'hallvard', 'ingvild', 'groa', 'ulfrik', 'sveinn', 'harek', 'sigrun', OLD_LAST];
+
+/** The place on today's ladder of the furthest foe a save had open. */
+function savedFront(r: SavedProgress): number {
+  // an id this version does not know comes from a newer one: the wins have to do
+  const id = typeof r.front === 'string' ? r.front : OLD_LADDER[Math.min(nonNeg(r.unlocked), OLD_LADDER.length - 1)];
+  return Math.max(0, SAGA.findIndex((f) => f.id === id));
+}
 
 /**
  * The furthest saga foe that can be fought, judged by wins per foe id: one past the furthest foe
@@ -383,18 +459,20 @@ function frontFromWins(wins: Record<string, number>): number {
 export function sanitize(raw: unknown): CampaignProgress {
   const base = freshProgress();
   if (!raw || typeof raw !== 'object') return base;
-  const r = raw as Partial<CampaignProgress>;
+  const r = raw as SavedProgress;
   const wins: Record<string, number> = {};
   if (r.wins && typeof r.wins === 'object') {
     for (const [k, v] of Object.entries(r.wins)) if (typeof k === 'string' && nonNeg(v) > 0) wins[k] = nonNeg(v);
   }
   const streak = nonNeg(r.streak);
+  const veteran = r.veteran === true || (typeof r.front !== 'string' && (wins[OLD_LAST] ?? 0) > 0);
   return {
-    unlocked: Math.min(SAGA.length - 1, Math.max(nonNeg(r.unlocked), frontFromWins(wins))),
+    unlocked: Math.min(SAGA.length - 1, Math.max(savedFront(r), frontFromWins(wins))),
     wins,
     streak,
     bestStreak: Math.max(streak, nonNeg(r.bestStreak)),
     trialSeed: nonNeg(r.trialSeed, base.trialSeed) || base.trialSeed,
+    ...(veteran ? { veteran } : {}),
   };
 }
 
@@ -408,8 +486,9 @@ export function loadProgress(): CampaignProgress {
 }
 
 export function saveProgress(p: CampaignProgress) {
+  const saved: SavedProgress = { ...p, front: SAGA[p.unlocked]?.id };
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(p));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
   } catch {
     /* storage may be blocked: progress just lives for this visit */
   }
@@ -419,16 +498,37 @@ export function saveProgress(p: CampaignProgress) {
 export function resetCampaignProgress() {
   try {
     localStorage.removeItem(STORAGE_KEY);
+    localStorage.removeItem(STORY_KEY);
   } catch {
     /* ignore */
   }
 }
 
-/** The whole saga is beaten once the last foe has a win. */
-export const sagaDone = (p: CampaignProgress) => (p.wins[SAGA[SAGA.length - 1].id] ?? 0) > 0;
+const beat = (p: CampaignProgress, id: string) => (p.wins[id] ?? 0) > 0;
 
-/** Trials open once the 6th saga foe has fallen (or the whole saga, for very old saves). */
-export const trialsOpen = (p: CampaignProgress) => (p.wins[SAGA[TRIALS_AFTER].id] ?? 0) > 0 || sagaDone(p);
+/** The whole saga is beaten once the last foe has a win. */
+export const sagaDone = (p: CampaignProgress) => beat(p, SAGA[SAGA.length - 1].id);
+
+/** Trials open with chapter 2 done. Whoever beat Hrimgar had them open, even in very old saves. */
+export const trialsOpen = (p: CampaignProgress) => beat(p, SAGA[TRIALS_AFTER].id) || beat(p, OLD_LAST) || sagaDone(p);
+
+/** The chapter's boss has fallen. */
+export const chapterDone = (p: CampaignProgress, c: Chapter) => beat(p, c.foes[c.foes.length - 1].id);
+
+/**
+ * The saga foe to fight next: the furthest open one, or, once that has fallen, the first foe that
+ * was passed by (foes added later stand open before the front of an older save). Null when all are beaten.
+ */
+export const nextSagaFoe = (p: CampaignProgress): Foe | null => {
+  const front = SAGA[p.unlocked];
+  return beat(p, front.id) ? (SAGA.find((f) => !beat(p, f.id)) ?? null) : front;
+};
+
+/** Where a win over `foe` leads: the next open foe not beaten yet, or simply the next one on the ladder. */
+export function foeAfter(p: CampaignProgress, foe: Foe): Foe | undefined {
+  const ahead = SAGA.slice(foe.index + 1, p.unlocked + 1);
+  return ahead.find((f) => !beat(p, f.id)) ?? nextSagaFoe(p) ?? ahead[0];
+}
 
 /** Saga foes beaten at least once. */
 export const sagaBeaten = (p: CampaignProgress) => SAGA.filter((f) => (p.wins[f.id] ?? 0) > 0).length;

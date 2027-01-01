@@ -4,14 +4,15 @@ import {
   DAILY_FIGHTS,
   type DailyProgress,
   type Foe,
-  SAGA,
   currentDaily,
   dailyStreak,
   dailyWins,
+  foeAfter,
 } from '../engine/campaign';
 import { t } from '../i18n';
-import { foeName, foeText } from '../i18n/game';
+import { foeText } from '../i18n/game';
 import { rewardFor } from './cosmetics';
+import { knownName } from './story';
 
 // What the end screen of a campaign fight says and where its buttons lead. The note must match what
 // was really booked (a fight may not count), so it lives apart from App and is tested for every kind of foe.
@@ -25,6 +26,8 @@ export interface CampaignEndFacts {
   progress: CampaignProgress;
   /** Daily progress as of now: midnight may have passed since the fight was booked. */
   daily: DailyProgress;
+  /** Saga wins: the story goes on, and the buttons lead through it first. */
+  story?: boolean;
 }
 
 export interface CampaignEnd {
@@ -37,13 +40,17 @@ export interface CampaignEnd {
   note?: string;
 }
 
-/** After a win: straight on to the next foe's intro, if the ladder goes on. */
-function sagaEnd({ foe, won, outcome, progress }: CampaignEndFacts): CampaignEnd {
-  const next = won && progress.unlocked > foe.index ? SAGA[foe.index + 1] : undefined;
+/** After a win: straight on to the next foe's intro, if the ladder goes on. Unread story comes first. */
+function sagaEnd({ foe, won, outcome, progress, story }: CampaignEndFacts): CampaignEnd {
+  const after = won ? foeAfter(progress, foe) : undefined;
+  // not booked yet: the furthest open foe is still this one
+  const next = after?.id === foe.id ? undefined : after;
   const prize = rewardFor(foe.id);
   const firstWin = !!outcome && won && !(outcome.before.wins[foe.id] ?? 0);
   const note = !won ? undefined : prize && firstWin ? t('over.reward', { name: prize.name }) : t('over.trophy', { name: foeText(foe).reward });
-  if (next) return { main: { to: 'foe', foe: next }, mainLabel: t('over.next', { name: foeName(next) }), sagaLabel: t('over.toSaga'), note };
+  if (next) return { main: { to: 'foe', foe: next }, mainLabel: story ? t('over.story') : t('over.next', { name: knownName(next, progress) }), sagaLabel: t('over.toSaga'), note };
+  // the end of the whole Saga
+  if (won && story) return { main: { to: 'saga' }, mainLabel: t('over.story'), sagaLabel: null, note };
   return { main: { to: 'rematch' }, sagaLabel: won ? t('over.onSaga') : t('over.toSaga'), note };
 }
 

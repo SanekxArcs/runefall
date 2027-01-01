@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { ImportError, QR_MAX, applyProgress, collectKeys, extractCode, isGameKey, packProgress, localDay, parseDay, qrData, toB64url, unpackProgress } from './progressIO';
 import { addGame, emptyStats, parseStats } from './stats';
-import { SAGA } from '../engine/campaign';
+import { SAGA, STORY_KEY, sanitize, trialsOpen } from '../engine/campaign';
+import { COSMETICS } from './cosmetics';
+import { SCENE_IDS } from './story';
 import { ACHIEVEMENTS } from './achievements';
 import { POWER_IDS } from '../engine/data';
 
@@ -79,6 +81,34 @@ describe('progress export/import', () => {
     const link = `https://runefall.example/?import=${await packProgress(small, '2026-12-09T10:00:00.000Z')}`;
     expect(link.length).toBeLessThanOrEqual(QR_MAX);
     expect(qrData({ 'rf-stats': 'nope' })).toEqual({ 'rf-stats': 'nope' });
+  });
+
+  it('a finished Saga with its whole story still fits a QR', async () => {
+    const ids = SAGA.map((f) => f.id);
+    const data = {
+      'rf-campaign': JSON.stringify({ unlocked: 26, front: 'skuld', wins: Object.fromEntries(ids.map((id, i) => [id, 1 + (i % 4)])), streak: 4, bestStreak: 19, trialSeed: 912345678, veteran: true }),
+      [STORY_KEY]: JSON.stringify({ seen: SCENE_IDS, lost: Object.fromEntries(ids.map((id, i) => [id, 1 + (i % 5)])), hp: Object.fromEntries(ids.map((id, i) => [id, 1 + (i % 15)])) }),
+      'rf-achievements': JSON.stringify(Object.fromEntries(ACHIEVEMENTS.map((a, i) => [a.id, new Date(Date.UTC(2026, 10, 1 + i, 13, i)).toISOString()]))),
+      'rf-cosmetics-seen': JSON.stringify(COSMETICS.map((c) => c.id)),
+      'rf-daily': JSON.stringify({ date: '2026-12-09', results: [true, false], streak: 5, bestStreak: 8, lastWin: '2026-12-09' }),
+      'rf-name1': 'Сігрід',
+    };
+    expect(Object.keys(data).every(isGameKey)).toBe(true);
+    const link = `https://runefall.example/?import=${await packProgress(qrData(data), '2026-12-09T10:00:00.000Z')}`;
+    expect(link.length).toBeLessThanOrEqual(QR_MAX);
+  });
+
+  it('a code made before the Saga grew brings everything along', async () => {
+    const old = { unlocked: 12, wins: { gunnvald: 2, ragna: 1, hallvard: 1, hrimgar: 3 }, streak: 2, bestStreak: 11, trialSeed: 99 };
+    const s = new MemStore();
+    s.setItem(STORY_KEY, '{"seen":["prologue"]}');
+    applyProgress(await unpackProgress(await packProgress({ 'rf-campaign': JSON.stringify(old) })), s as unknown as Storage);
+    const p = sanitize(JSON.parse(s.getItem('rf-campaign')!));
+    expect(p).toMatchObject({ wins: old.wins, streak: 2, bestStreak: 11, trialSeed: 99, veteran: true });
+    expect(SAGA[p.unlocked].id).toBe('varga');
+    expect(trialsOpen(p)).toBe(true);
+    // the story of the other save does not stay behind
+    expect(s.getItem(STORY_KEY)).toBeNull();
   });
 
   it('round-trips (compressed, with unicode)', async () => {

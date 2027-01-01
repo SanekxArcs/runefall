@@ -51,6 +51,13 @@ Every screen in three sizes (`phone`, `land`, `desk`) is in [`docs/screenshots/`
 New to the game? "Як грати" in the main menu is a guided match: picking runes, throwing, keeping dice, casting a rune
 and the battle, then play on or go back to the menu.
 
+## Saga
+
+27 foes in six chapters, with a story: whose is the second dice bowl, and why has everybody forgotten? Scenes play once
+between the fights, can always be skipped and read again on the Saga screen; a rematch never waits for them. The plot,
+the cast and the rules for its texts are in [`docs/saga.md`](docs/saga.md) (spoilers). Foes, runes and health are in
+`src/engine/campaign.ts`; after changing them run `node scripts/saga-odds.mjs` to measure the win rates.
+
 ## Run
 
 ```bash
@@ -62,7 +69,7 @@ npm run build      # static build in dist/
 
 ## Language
 
-The game speaks Ukrainian. All UI text lives in `src/i18n/uk.ts`; runes and foes are looked up by id
+The game speaks Ukrainian. All UI text lives in `src/i18n/uk.ts` (the Saga's in `uk-saga.ts`); runes and foes are looked up by id
 (`src/i18n/game.ts`), so the engine stays language-agnostic. `i18n.test.ts` checks the texts. The `Lang` type and
 `useLang()` are kept so another language can be added as one more dictionary with the same keys.
 
@@ -123,6 +130,8 @@ that still asks for an old chunk gets a 404 (the SPA rewrite skips `/assets/`) a
   - `Coach.tsx` and `lesson.ts` are the training match (what to say and when), `back.ts` the Back button, `leave.ts` what
     leaving a game costs, `campaignEnd.ts` what the end of a campaign fight says and offers, `playback.ts` what a battle
     beat shows, `About.tsx` the about window with links, sharing and updates
+  - the Saga: `Campaign.tsx` (the journey), `story.ts` (which scenes play when, what was read), `StoryScene.tsx` (the
+    pages), `sagaArt.ts` (the pictures, painted on a canvas at runtime)
 - `src/i18n` – the Ukrainian dictionary, `t()` / plural helpers, `useLang()`
 
 Dice are thrown with real physics: the rolling player's browser simulates the throw, the face that ends on top is the

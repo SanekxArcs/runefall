@@ -12,6 +12,8 @@ import {
 } from './engine/campaign';
 import { Campaign, foeKicker, foeRewardLine } from './ui/Campaign';
 import { FoeIntro } from './ui/FoeIntro';
+import { StoryScene } from './ui/StoryScene';
+import { type SceneId, type StoryState, entryScenes, knownName, loadStory, markSeen, noteFight, scenesAfter, scenesBefore } from './ui/story';
 import { Action, GameState, Seat, VARIANTS, VARIANT_HP, Variant, apply, newGame, redactFor, variantOptions } from './engine/engine';
 import { CODE_LEN, Link, NetMsg, host, join, normalizeCode } from './net/net';
 import { type CoinSide, Draft, GameOver, PlainCoin, Rules } from './ui/Screens';
@@ -40,7 +42,7 @@ import { checkCosmeticUnlocks } from './ui/cosmetics';
 import { type Looks, getLooks, getShowEmotes, getVariant, onLooks, readLooks, revalidateLooks, setVariant as saveVariant } from './ui/prefs';
 import { EMOTE_GAP, rateGate } from './ui/emotes';
 import { t } from './i18n/react';
-import { foeName } from './i18n/game';
+import { foeText } from './i18n/game';
 
 // the 3D board pulls in three.js and the physics engine: load it only when a game starts
 const loadBoard = () => import('./ui/Board').then((m) => ({ default: m.Board }));
@@ -49,11 +51,11 @@ const Board = lazy(loadBoard);
 // the live table behind the menu: the same lazily loaded 3D code, the menu works without it
 const HeroBackdrop = lazy(() => import('./ui/HeroBackdrop').then((m) => ({ default: m.HeroBackdrop })));
 
-// 'saga' is the campaign screen, 'intro' a foe stepping up before a fight, 'campaign' a game
-// against a saga, trial or daily foe
+// 'saga' is the campaign screen, 'story' its scenes, 'intro' a foe stepping up before a fight,
+// 'campaign' a game against a saga, trial or daily foe
 // 'pick-*' are the setup steps of the main menu (bot strength, second player, online room)
 // 'pick-learn' offers the training match ('learn': a real game against an easy bot, with hints) and the rules
-type Mode = 'menu' | 'pick-learn' | 'learn' | 'pick-bot' | 'pick-local' | 'pick-net' | 'local' | 'bot' | 'host' | 'guest' | 'saga' | 'intro' | 'campaign';
+type Mode = 'menu' | 'pick-learn' | 'learn' | 'pick-bot' | 'pick-local' | 'pick-net' | 'local' | 'bot' | 'host' | 'guest' | 'saga' | 'story' | 'intro' | 'campaign';
 
 function BackArrow() {
   return (
@@ -458,8 +460,23 @@ export default function App() {
     setFoe(f);
     setSagaResult(null);
     setMode('campaign');
-    commit(newGame([name1 || t('player.1'), foeName(f)], foeGameOptions(f)));
+    commit(newGame([name1 || t('player.1'), knownName(f, loadProgress())], foeGameOptions(f)));
   };
+  /** The story scenes on screen: what they lead to and where Back goes. */
+  const [tale, setTale] = useState<null | { ids: SceneId[]; story: StoryState; end: string; then: () => void; back: () => void }>(null);
+  /** The Saga screen opens on this chapter after a scene was read again there. */
+  const [sagaChapter, setSagaChapter] = useState<number | undefined>();
+  const play = (ids: SceneId[], end: string, then: () => void, back: () => void = backToSaga) => {
+    if (!ids.length) return then();
+    gameRef.current = null;
+    setGame(null);
+    setTale({ ids, story: loadStory(), end, then, back });
+    setMode('story');
+  };
+  /** From the menu: how it all began comes first, once. */
+  const openSaga = () => play(entryScenes(loadProgress(), loadStory()), t('story.next'), backToSaga, () => setMode('menu'));
+  /** Into the fight, through the scenes that lead up to it (each plays once). */
+  const fightFoe = (f: Foe) => play(scenesBefore(f, loadProgress(), loadStory()), t('story.fight'), () => startFoe(f));
   /** Every campaign, trial and daily fight starts with the foe's intro screen. */
   const showIntro = (f: Foe) => {
     gameRef.current = null;
@@ -471,6 +488,7 @@ export default function App() {
   const backToSaga = () => {
     gameRef.current = null;
     setGame(null);
+    setSagaChapter(undefined);
     setMode('saga');
   };
   // record each finished campaign game once (a rematch is a new game). Reset only while the game
@@ -480,6 +498,7 @@ export default function App() {
     if (sagaRecorded.current) return;
     sagaRecorded.current = true;
     const won = g.winner === 0;
+    noteFight(f, won, g.players[0].hp, loadProgress());
     setSagaResult({ won, ...recordOutcome(f, won) });
     // a saga win may open a table or dice skin; announce it (listeners live in AchievementToasts)
     checkCosmeticUnlocks();
@@ -500,7 +519,10 @@ export default function App() {
   useEffect(() => {
     const vsBot = mode === 'bot' || mode === 'learn' || (mode === 'campaign' && foe);
     if (!vsBot || game?.phase !== 'draft' || game.players[BOT_SEAT].draftDone) return;
-    const powers = mode === 'campaign' && foe ? botDraft(foe.profile) : botDraft(mode === 'learn' ? 'easy' : botLevel);
+    const mirror = mode === 'campaign' && foe?.mirror;
+    // this foe plays with the player's own runes: wait for the pick
+    if (mirror && !game.players[0].draftDone) return;
+    const powers = mirror ? [...game.players[0].powers] : mode === 'campaign' && foe ? botDraft(foe.profile) : botDraft(mode === 'learn' ? 'easy' : botLevel);
     const timer = setTimeout(() => dispatch({ type: 'draft', by: BOT_SEAT, powers }), 500);
     return () => clearTimeout(timer);
   }, [mode, game, botLevel, foe, dispatch]);
@@ -697,14 +719,16 @@ export default function App() {
       ? () => setMode('menu')
       : mode === 'saga'
         ? leave
-        : mode === 'intro'
-          ? backToSaga
-          : (mode === 'host' || mode === 'guest') && !game
-            ? () => {
-                leave();
-                setMode('pick-net');
-              }
-            : null;
+        : mode === 'story' && tale
+          ? tale.back
+          : mode === 'intro'
+            ? backToSaga
+            : (mode === 'host' || mode === 'guest') && !game
+              ? () => {
+                  leave();
+                  setMode('pick-net');
+                }
+              : null;
   usePadHandler(
     (b) => {
       // the foe intro handles B itself
@@ -771,7 +795,7 @@ export default function App() {
           <div className="logo-sub">{t('menu.tagline')}</div>
         </div>
         <nav className="menu-nav" aria-label={t('menu.navAria')}>
-          <MenuEntry main icon="axe" title={t('menu.saga.title')} hint={t('menu.saga.short')} onClick={nav(() => setMode('saga'))} />
+          <MenuEntry main icon="axe" title={t('menu.saga.title')} hint={t('menu.saga.short')} onClick={nav(openSaga)} />
           <MenuEntry icon="helm" title={t('menu.bot.title')} hint={t('menu.bot.short')} onClick={nav(() => setMode('pick-bot'))} />
           <MenuEntry icon="shield" title={t('menu.local.title')} hint={t('menu.local.short')} onClick={nav(() => setMode('pick-local'))} />
           <MenuEntry icon="arrow" title={t('menu.net.title')} hint={t('menu.net.short')} onClick={nav(() => setMode('pick-net'))} />
@@ -882,9 +906,34 @@ export default function App() {
     );
   } else if (mode === 'saga') {
     // the open foe's card in the Saga is the intro: "До бою" starts the fight right away
-    body = <Campaign onFight={nav(startFoe)} />;
+    body = (
+      <Campaign
+        chapter={sagaChapter}
+        onFight={nav(fightFoe)}
+        onRead={nav((ids: SceneId[], n: number) => {
+          const back = () => {
+            backToSaga();
+            setSagaChapter(n);
+          };
+          play(ids, t('story.end'), back, back);
+        })}
+      />
+    );
+  } else if (mode === 'story' && tale) {
+    const own = name1.trim();
+    body = (
+      <StoryScene
+        key={tale.ids.join()}
+        ids={tale.ids}
+        story={tale.story}
+        name={own === t('player.1') ? '' : own}
+        endLabel={tale.end}
+        onSeen={markSeen}
+        onDone={nav(tale.then)}
+      />
+    );
   } else if (mode === 'intro' && foe) {
-    body = <FoeIntro key={foe.id} foe={foe} kicker={foeKicker(foe)} reward={foeRewardLine(foe)} onFight={nav(() => startFoe(foe))} onBack={nav(backToSaga)} />;
+    body = <FoeIntro key={foe.id} foe={foe} kicker={foeKicker(foe)} reward={foeRewardLine(foe)} onFight={nav(() => fightFoe(foe))} onBack={nav(backToSaga)} />;
   } else if (!game) {
     const url = `${location.origin}${location.pathname}?join=${code}`;
     body = (
@@ -945,18 +994,16 @@ export default function App() {
   } else if (game.phase === 'over') {
     const rematch = () => dispatch({ type: 'rematch', by: seat });
     if (mode === 'campaign' && foe) {
-      const end = campaignEnd({
-        foe,
-        won: sagaResult ? sagaResult.won : game.winner === 0,
-        outcome: sagaResult,
-        progress: sagaResult?.after ?? loadProgress(),
-        daily: loadDaily(),
-      });
+      const after = sagaResult?.after ?? loadProgress();
+      const won = sagaResult ? sagaResult.won : game.winner === 0;
+      /** What the win brought on in the story, up to `next`; then on to wherever the button leads. */
+      const told = (next?: Foe) => (won ? scenesAfter(foe, after, loadStory(), next) : []);
+      const end = campaignEnd({ foe, won, outcome: sagaResult, progress: after, daily: loadDaily(), story: told().length > 0 });
       const { main } = end;
       const onMain = () => {
-        if (main.to === 'foe') showIntro(main.foe);
+        if (main.to === 'foe') play(told(main.foe), t('story.next'), () => showIntro(main.foe));
         else if (main.to === 'trial') showIntro(currentTrial(loadProgress()));
-        else if (main.to === 'saga') backToSaga();
+        else if (main.to === 'saga') play(told(), t('story.next'), backToSaga);
         else rematch();
       };
       body = (
@@ -968,9 +1015,10 @@ export default function App() {
           rematchLabel={end.mainLabel}
           rematchMain={main.to !== 'rematch'}
           onMenu={leave}
-          onSaga={end.sagaLabel === null ? undefined : backToSaga}
+          onSaga={end.sagaLabel === null ? undefined : () => play(told(), t('story.next'), backToSaga)}
           sagaLabel={end.sagaLabel ?? undefined}
           note={end.note}
+          quote={foe.kind === 'saga' && game.winner !== 'draw' ? (won ? foeText(foe).fall : foeText(foe).again) : undefined}
         />
       );
     } else body = <GameOver state={game} bottom={seat} local={local} onRematch={rematch} onMenu={leave} />;
@@ -1029,8 +1077,8 @@ export default function App() {
         {toolbar}
         {rules && <Rules onClose={() => setRules(false)} />}
         {progress && <Progress onClose={() => setProgress(false)} />}
-        {/* notices wait while a round plays back, so they never give its outcome away */}
-        <AchievementToasts hold={phase === 'resolve'} />
+        {/* notices wait while a round plays back, so they never give its outcome away, and while a story is told */}
+        <AchievementToasts hold={phase === 'resolve' || mode === 'story'} />
         <ImportFromLink />
         <PurchaseReturn onLooks={() => setSettings(true)} />
         {settings && (

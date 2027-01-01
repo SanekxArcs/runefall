@@ -17,17 +17,21 @@ export interface FoeText {
   blurb: string;
   taunt: string;
   reward: string;
-  /** A trial foe's extra edge (its starting purse). */
+  /** Saga foes: what they say after beating the player, and when they fall. */
+  again?: string;
+  fall?: string;
+  /** What makes the fight special: a trial foe's purse, a chapter boss's edge. */
   note?: string;
 }
 
 /** Everything a foe says or is called, in the current language. */
 export function foeText(foe: Foe): FoeText {
-  const note = foe.tokens && foe.tokens[1] > 0 ? t('foe.purse', { n: foe.tokens[1] }) : undefined;
+  const purse = foe.tokens && foe.tokens[1] > 0 ? t('foe.purse', { n: foe.tokens[1] }) : undefined;
   const g = foe.gen;
   if (foe.kind === 'saga' || !g) {
     const k = (f: string) => tKey(`foe.${foe.id}.${f}`);
-    return { name: k('name'), title: k('title'), blurb: k('blurb'), taunt: k('taunt'), reward: k('reward'), note };
+    const edge = tKey(`foe.${foe.id}.edge`, { you: foe.tokens?.[0] ?? 0, n: foe.tokens?.[1] ?? 0, hp: foe.hp[1], max: foe.maxHp ?? foe.hp[0] });
+    return { name: k('name'), title: k('title'), blurb: k('blurb'), taunt: k('taunt'), reward: k('reward'), again: k('again'), fall: k('fall'), note: edge || purse };
   }
   return {
     name: `${tKey(`gen.first.${g.first}`)} ${tKey(`gen.epithet.${g.epithet}`)}`,
@@ -38,7 +42,7 @@ export function foeText(foe: Foe): FoeText {
       foe.kind === 'daily'
         ? t('foe.dailyReward', { i: foe.index + 1, n: DAILY_FIGHTS })
         : t('foe.trialReward', { n: foe.index + 1 }),
-    note,
+    note: purse,
   };
 }
 
