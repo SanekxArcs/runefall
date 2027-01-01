@@ -112,6 +112,8 @@ that still asks for an old chunk gets a 404 (the SPA rewrite skips `/assets/`) a
 - `src/engine` – pure rules (`apply(state, action)`), dice and rune data, tests
 - `src/net` – host/guest link (PeerJS, MQTT relay fallback); the host is authoritative and sends state to the guest
 - `src/three` – the 3D table (three.js): dice physics (cannon-es), bowls, life stones, gold token stacks, rune stones, battle animations
+  - `layout.ts` says where everything lies on the table; `tossCoin.ts` is the coin toss that opens a game on that same table,
+    and the coin that stays on the winner's side
   - `paint.ts` paints materials at runtime (noise, normal maps, the plait ornament), `relief.ts` turns silhouettes into relief.
     `bowls.ts`, `coins.ts` with `coinArt.ts`, `gems.ts` and `stones.ts` build the looks; each `*Looks.ts` holds their
     colours and previews. `props.ts` is what else lies on the table (the woven band, reflections), `HeroScene.ts` is the live

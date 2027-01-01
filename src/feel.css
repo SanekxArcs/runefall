@@ -360,6 +360,29 @@
 .hud-foot > .plate.bottom {
   animation: fromBottom 0.5s var(--ease-rune) 0.15s both;
 }
+/* after the toss they come in while the camera is pulling back */
+.board3d.arriving > .plate.top,
+.board3d.arriving .hud-foot > .plate.bottom {
+  animation-delay: 0.7s;
+}
+.board3d.arriving .round-pill {
+  animation: fadeIn 0.5s ease-out 0.75s both;
+}
+.board3d.arriving .dock {
+  animation-delay: 0.75s;
+  animation-fill-mode: both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .board3d.arriving :is(.plate.top, .plate.bottom, .round-pill, .dock) {
+    animation-delay: 0s !important;
+  }
+}
+.board3d::before {
+  transition: opacity 0.9s ease-in-out 0.3s;
+}
+.board3d.tossing::before {
+  opacity: 0;
+}
 @keyframes fromTop {
   from {
     opacity: 0;
@@ -720,8 +743,49 @@
 }
 
 /* ---------- the coin ---------- */
-.coin-screen3d {
-  background: radial-gradient(ellipse 80% 46% at 50% 52%, #4a26107a, #0b080600);
+/* the words over the toss; the coin itself lies on the 3D table behind them. While a side is called
+   the table is dimmed, and it clears as the coin is taken. */
+.coin-screen3d::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse 80% 46% at 50% 52%, #2a170ccc, #0b0806e0);
+  opacity: 0;
+  transition: opacity 0.4s ease-out;
+}
+.coin-screen3d.picking::before {
+  opacity: 1;
+}
+.coin-screen3d > * {
+  transition: opacity 0.45s ease-out;
+}
+.coin-screen3d.leaving {
+  pointer-events: none;
+}
+.coin-screen3d.leaving > * {
+  opacity: 0;
+}
+/* a soft dark pool under the words: they lie over the cloth or over a bowl */
+.coin-screen3d .coin-result > * {
+  position: relative;
+}
+.coin-screen3d .coin-result::before {
+  content: '';
+  position: absolute;
+  inset: -34px max(0px, 50% - 380px);
+  background: radial-gradient(closest-side, #0b0705d9, #0b070599 55%, #0b070500);
+}
+@media (max-height: 500px) {
+  .coin-screen3d .coin-result::before {
+    inset: -8px max(0px, 50% - 260px) -24px;
+  }
+}
+.coin-screen3d .coin-landed {
+  color: var(--parch);
+}
+/* the result stays readable for the first part of the way */
+.coin-screen3d.leaving > .coin-result {
+  transition: opacity 0.5s ease-in 0.35s;
 }
 .coin-pick h2 {
   font-size: 34px;

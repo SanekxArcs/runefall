@@ -14,7 +14,7 @@ import { Campaign, foeKicker, foeRewardLine } from './ui/Campaign';
 import { FoeIntro } from './ui/FoeIntro';
 import { Action, GameState, Seat, VARIANTS, VARIANT_HP, Variant, apply, newGame, redactFor, variantOptions } from './engine/engine';
 import { CODE_LEN, Link, NetMsg, host, join, normalizeCode } from './net/net';
-import { Coin, Draft, GameOver, Rules } from './ui/Screens';
+import { type CoinSide, Draft, GameOver, PlainCoin, Rules } from './ui/Screens';
 import { usePadHandler } from './ui/gamepad';
 import type { IconName } from './ui/gameIcons';
 import { Icon } from './ui/icons';
@@ -43,7 +43,8 @@ import { t } from './i18n/react';
 import { foeName } from './i18n/game';
 
 // the 3D board pulls in three.js and the physics engine: load it only when a game starts
-const Board = lazy(() => import('./ui/Board').then((m) => ({ default: m.Board })));
+const loadBoard = () => import('./ui/Board').then((m) => ({ default: m.Board }));
+const Board = lazy(loadBoard);
 
 // the live table behind the menu: the same lazily loaded 3D code, the menu works without it
 const HeroBackdrop = lazy(() => import('./ui/HeroBackdrop').then((m) => ({ default: m.HeroBackdrop })));
@@ -302,6 +303,8 @@ export default function App() {
    * state outside the coin phase (a new game or a rematch starts at the draft) and on leaving.
    */
   const tossed = useRef(false);
+  /** The face of the coin that came up in the current game, when the player called a side. */
+  const coinUp = useRef<CoinSide | null>(null);
   const [ask, setAsk] = useState<null | (() => void)>(null);
   const [code, setCode] = useState('');
   const [net, setNet] = useState('');
@@ -383,6 +386,7 @@ export default function App() {
 
   const commit = useCallback((n: GameState) => {
     if (n.phase !== 'coin') tossed.current = false;
+    if (n.phase === 'draft') coinUp.current = null;
     gameRef.current = n;
     setGame(n);
     if (link.current && modeRef.current === 'host') link.current.send({ k: 'state', state: redactFor(n, 1) });
@@ -747,7 +751,15 @@ export default function App() {
 
   // which screen is shown, for the scroll reset: the in-game phases (roll, pick, ...) are one screen
   const phase = game?.phase;
-  const screen = `${mode}:${!game ? 'none' : phase === 'draft' || phase === 'coin' || phase === 'over' ? phase : 'board'}`;
+  // the coin is tossed on the board, so it is the same screen
+  const screen = `${mode}:${!game ? 'none' : phase === 'draft' || phase === 'over' ? phase : 'board'}`;
+  // the 3D table is a big chunk: fetch it while the runes are picked, so the toss starts at once
+  useEffect(() => {
+    if (phase === 'draft') loadBoard().catch(() => undefined);
+  }, [phase]);
+  // a new toss is a new table, even if a guest's relay lost everything between two games
+  const table = useRef({ n: 0, phase });
+  if (table.current.phase !== phase) table.current = { n: table.current.n + (phase === 'coin' ? 1 : 0), phase };
 
   let body: ReactNode;
   if (mode === 'menu') {
@@ -930,19 +942,6 @@ export default function App() {
   } else if (game.phase === 'draft') {
     const draftSeat: Seat | null = local ? (game.players[0].draftDone ? 1 : 0) : game.players[seat].draftDone ? null : seat;
     body = <Draft state={game} seat={draftSeat} local={local} onDone={(s, powers) => dispatch({ type: 'draft', by: s, powers })} onSkipCoach={coaching ? () => endCoaching(null) : undefined} />;
-  } else if (game.phase === 'coin') {
-    body = (
-      <Coin
-        key={game.seq}
-        state={game}
-        pickSide={pickSide}
-        note={coaching ? t('learn.coin') : undefined}
-        onToss={() => {
-          tossed.current = true;
-        }}
-        onDone={mode === 'guest' ? undefined : () => dispatch({ type: 'coinDone', by: 0 })}
-      />
-    );
   } else if (game.phase === 'over') {
     const rematch = () => dispatch({ type: 'rematch', by: seat });
     if (mode === 'campaign' && foe) {
@@ -976,19 +975,32 @@ export default function App() {
       );
     } else body = <GameOver state={game} bottom={seat} local={local} onRematch={rematch} onMenu={leave} />;
   } else {
+    const coin = {
+      pickSide,
+      note: coaching ? t('learn.coin') : undefined,
+      onToss: (up: CoinSide) => {
+        tossed.current = true;
+        coinUp.current = up;
+      },
+      onDone: mode === 'guest' ? undefined : () => dispatch({ type: 'coinDone', by: 0 }),
+    };
     body = (
-      <Board
-        state={game}
-        bottom={seat}
-        canAct={canAct}
-        dispatch={dispatch}
-        local={local}
-        netNote={net || error}
-        foeLooks={mode === 'host' || mode === 'guest' ? foeLooks : null}
-        emotes={mode === 'host' || mode === 'guest' ? { send: sendEmote, incoming: emoteIn } : undefined}
-        coach={coaching === 'on' ? { onDone: () => endCoaching('done'), onSkip: () => endCoaching(null) } : undefined}
-        bot={mode === 'learn' ? { seat: BOT_SEAT, profile: BOT_PROFILES.easy } : mode === 'bot' ? { seat: BOT_SEAT, profile: BOT_PROFILES[botLevel] } : mode === 'campaign' && foe ? { seat: BOT_SEAT, profile: foe.profile } : undefined}
-      />
+      <ErrorBoundary fallback={game.phase === 'coin' && <PlainCoin state={game} {...coin} />}>
+        <Board
+          key={table.current.n}
+          state={game}
+          coin={{ ...coin, up: coinUp.current }}
+          bottom={seat}
+          canAct={canAct}
+          dispatch={dispatch}
+          local={local}
+          netNote={net || error}
+          foeLooks={mode === 'host' || mode === 'guest' ? foeLooks : null}
+          emotes={mode === 'host' || mode === 'guest' ? { send: sendEmote, incoming: emoteIn } : undefined}
+          coach={coaching === 'on' ? { onDone: () => endCoaching('done'), onSkip: () => endCoaching(null) } : undefined}
+          bot={mode === 'learn' ? { seat: BOT_SEAT, profile: BOT_PROFILES.easy } : mode === 'bot' ? { seat: BOT_SEAT, profile: BOT_PROFILES[botLevel] } : mode === 'campaign' && foe ? { seat: BOT_SEAT, profile: foe.profile } : undefined}
+        />
+      </ErrorBoundary>
     );
   }
 
@@ -1008,8 +1020,8 @@ export default function App() {
         <ErrorBoundary key={mode}>
           <Suspense fallback={<p className="waiting">{t('common.loading')}</p>}>{body}</Suspense>
         </ErrorBoundary>
-        {/* the board shows it by itself; the draft, the coin and the end screen need to hear it too */}
-        {net && game && (game.phase === 'draft' || game.phase === 'coin' || game.phase === 'over') && (
+        {/* the board shows it by itself; the draft and the end screen need to hear it too */}
+        {net && game && (game.phase === 'draft' || game.phase === 'over') && (
           <div className="net-note over-screen" role="status">
             {net}
           </div>

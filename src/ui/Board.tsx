@@ -5,6 +5,7 @@ import { Action, Die, GameState, Pick, ResolveEvent, Seat, face, freeDice, maxHp
 import { forecast } from '../engine/forecast';
 import { Focus, Insets, Mark, Scene3D, SyncInfo, sceneEndMs, sceneLandMs } from '../three/Scene3D';
 import { simulateRoll } from '../three/physics';
+import { handOverMs } from '../three/tossCoin';
 import { Hint, PadBtn, usePad, usePadHandler, usePadHints } from './gamepad';
 import { FaceGlyph, Icon, SpeechIcon, TokenGlyph } from './icons';
 import { Modal, isModalOpen } from './Modal';
@@ -17,6 +18,7 @@ import { type Looks, getBattleSpeed, getShowTally, getShowTray, nextSpeed, onBat
 import { duckMusic, sfx } from './sound';
 import { haptic } from './haptics';
 import { DiceTray } from './DiceTray';
+import { Coin, type CoinSide, PLAIN_TOSS_MS } from './Screens';
 import { Delta, Morph, useExit, useFlip, useSheetDrag } from './transitions';
 import { EMOTES, EMOTE_GAP, EMOTE_SHOW, emoteText } from './emotes';
 import { fmtDec, tn } from '../i18n';
@@ -39,6 +41,17 @@ interface Props {
   emotes?: { send: (e: number) => void; incoming: { e: number; id: number } | null };
   /** The training match: hints on, until the first round is over or the learner turns them off. */
   coach?: { onDone: () => void; onSkip: () => void };
+  /** The coin toss that opens the game. */
+  coin: {
+    /** The player calls a side first. */
+    pickSide: boolean;
+    /** The face that came up, once tossed (null: nobody called a side, or not tossed yet). */
+    up: CoinSide | null;
+    onToss: (up: CoinSide) => void;
+    /** The coin goes to its side and the first round may start; not for the online guest. */
+    onDone?: () => void;
+    note?: string;
+  };
 }
 
 const STAGGER = 280;
@@ -361,11 +374,26 @@ function PickerSheet({ boxRef, onHide, children }: { boxRef: RefObject<HTMLDivEl
   );
 }
 
-export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, foeLooks = null, emotes, coach }: Props) {
+export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, foeLooks = null, emotes, coach, coin }: Props) {
   const names: [string, string] = [state.players[0].name, state.players[1].name];
   const maxHp = maxHpOf(state);
   const hostEl = useRef<HTMLDivElement>(null);
   const scene = useRef<Scene3D | null>(null);
+  /** No WebGL: the game goes on with the panels alone. */
+  const [flat, setFlat] = useState(false);
+
+  // ---------- The coin toss ----------
+  // The game opens with a close-up of the table: the coin is tossed there, then laid on the side of
+  // whoever won while the camera pulls back, and it stays for the whole game. The phase alone does
+  // not tell where that is: online the host may start the round a little earlier or later than the
+  // coin comes down here.
+  const [toss, setToss] = useState<'toss' | 'carry' | null>(state.phase === 'coin' ? 'toss' : null);
+  const [tossUp, setTossUp] = useState<CoinSide | null>(null);
+  const [coinDown, setCoinDown] = useState(false);
+  /** The plates and the action panel are on screen. */
+  const hud = toss !== 'toss' && state.phase !== 'coin';
+  /** The first round waits for the table to be in view. */
+  const opening = toss !== null || state.phase === 'coin';
 
   // phones: the settings button sits under the opponent's plate, whose height changes (rune row,
   // status line); publish it as --plate-top-h for the toolbar
@@ -379,7 +407,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, fo
       ro.disconnect();
       root.style.removeProperty('--plate-top-h');
     };
-  }, []);
+  }, [hud]);
 
   // ---------- Battle speed ----------
   // Against the computer everything speeds up; between two people only the animations, capped at 2x.
@@ -524,7 +552,9 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, fo
 
   // ---------- Turn / phase banner ----------
   const [banner, setBanner] = useState<{ key: string; text: string; show: boolean } | null>(null);
+  const tossTold = useRef(opening);
   useEffect(() => {
+    if (opening) return;
     let text = '';
     // the round pill and the action panel already say whose turn and what phase it is
     let show = false;
@@ -532,7 +562,9 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, fo
       const fresh = state.players.every((p) => p.rolls === 0) && !state.players[state.turn].hasRolled;
       const name = state.players[state.turn].name;
       text = fresh ? t('banner.roundStart', { r: state.round, name }) : t('banner.turn', { name });
-      show = fresh || local;
+      // the toss has just told who throws first
+      show = (fresh || local) && !tossTold.current;
+      tossTold.current = false;
       if (human !== null && state.turn === human) sfx.turn();
     } else if (state.phase === 'favor') text = t('banner.runes');
     else if (state.phase === 'resolve') {
@@ -544,7 +576,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, fo
     const timer = setTimeout(() => setBanner(null), 1700);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state.phase, state.round, state.turn]);
+  }, [state.phase, state.round, state.turn, opening]);
 
   // ---------- Rune picking ----------
   const pickerSeat: Seat | null = useMemo(() => {
@@ -560,7 +592,8 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, fo
 
   // ---------- Whose side of the table we look from ----------
   // Hotseat: the table turns to whoever acts. Online: always your own side.
-  const [view, setView] = useState<Seat>(bottom);
+  // It opens on the side of whoever won the toss, so the table need not turn as the camera pulls back.
+  const [view, setView] = useState<Seat>(local && state.phase === 'coin' ? state.first : bottom);
   useEffect(() => {
     if (!local) return setView(bottom);
     if (state.phase === 'roll') setView(state.turn);
@@ -604,7 +637,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, fo
   }, [rollBusy, speed, rollId]);
 
   const doRoll = () => {
-    if (rollBusy) return;
+    if (rollBusy || toss === 'toss') return;
     if (human === null || state.turn === human) haptic.roll();
     const free = freeDice(turnP.dice);
     const out = simulateRoll(state.turn, free);
@@ -644,7 +677,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, fo
   const botSeat = bot?.seat;
   const botProfile = bot?.profile;
   useEffect(() => {
-    if (botSeat === undefined || !botProfile || hold) return;
+    if (botSeat === undefined || !botProfile || hold || opening) return;
     const b = botSeat;
     const me = state.players[b];
     let t: ReturnType<typeof setTimeout> | undefined;
@@ -669,7 +702,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, fo
     }
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state, rollBusy, botSeat, botProfile, speed, hold]);
+  }, [state, rollBusy, botSeat, botProfile, speed, hold, opening]);
 
   // ---------- Card viewer (tap a tablet) ----------
   const [viewCard, setViewCard] = useState<{ seat: Seat; id: PowerId } | null>(null);
@@ -700,28 +733,37 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, fo
 
   const firstSync = useRef(true);
   useEffect(() => {
-    const sc = new Scene3D(hostEl.current!, {
-      isDieClickable: (s, i) => latest.current.clickable(s, i),
-      onDieClick: (s, i) => {
-        haptic.tap();
-        latest.current.toggleDie(s, i);
-      },
-      onTabletClick: (s, id) => {
-        sfx.page();
-        latest.current.setViewCard({ seat: s, id });
-      },
-      onBowlTap: () => {
-        if (!latest.current.canThrow) return false;
-        latest.current.doRoll();
-        return true;
-      },
-    }, foeLooks && { seat: other(bottom), looks: foeLooks });
+    let sc: Scene3D;
+    try {
+      sc = new Scene3D(hostEl.current!, {
+        isDieClickable: (s, i) => latest.current.clickable(s, i),
+        onDieClick: (s, i) => {
+          haptic.tap();
+          latest.current.toggleDie(s, i);
+        },
+        onTabletClick: (s, id) => {
+          sfx.page();
+          latest.current.setViewCard({ seat: s, id });
+        },
+        onBowlTap: () => {
+          if (!latest.current.canThrow) return false;
+          latest.current.doRoll();
+          return true;
+        },
+      }, foeLooks && { seat: other(bottom), looks: foeLooks });
+    } catch (e) {
+      console.error('No 3D table', e);
+      setFlat(true);
+      return;
+    }
     sc.skipRoll(state.rollAnim?.id);
     sc.setView(view, false);
     sc.setSpeed(speed);
     const rm = window.matchMedia?.('(prefers-reduced-motion: reduce)');
     const onRm = () => sc.setReducedMotion(!!rm?.matches);
     onRm();
+    if (state.phase === 'coin') sc.aimCoin();
+    else if (state.coinResult !== null) sc.restCoin(state.coinResult, coin.up ?? state.coinResult);
     rm?.addEventListener?.('change', onRm);
     scene.current = sc;
     firstSync.current = true;
@@ -745,10 +787,43 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, fo
     scene.current?.setFoeLooks(foeLooks && { seat: other(bottom), looks: foeLooks });
   }, [foeLooks, bottom]);
 
+  const coinDone = useRef(coin.onDone);
+  coinDone.current = coin.onDone;
+  useEffect(() => {
+    if (tossUp === null) return;
+    const sc = scene.current;
+    if (!sc) {
+      // nothing to toss it on: just tell the result
+      setCoinDown(true);
+      const id = setTimeout(() => {
+        setToss(null);
+        coinDone.current?.();
+      }, PLAIN_TOSS_MS);
+      return () => clearTimeout(id);
+    }
+    sc.tossCoin((state.coinResult ?? state.first) as Seat, tossUp, {
+      onLand: () => setCoinDown(true),
+      onCarry: () => {
+        setToss('carry');
+        coinDone.current?.();
+      },
+      onRest: () => setToss(null),
+    });
+    // the scene stands still in a hidden tab, but an online opponent must not wait for it
+    const id = setTimeout(() => coinDone.current?.(), handOverMs(sc.reducedMotion) + 400);
+    return () => clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tossUp]);
+  // the game went on without waiting for the toss here (this tab was hidden, or it loaded late)
+  const movedOn = toss === 'toss' && state.phase !== 'coin' && (state.phase !== 'roll' || state.players.some((p) => p.hasRolled));
+  useEffect(() => {
+    if (movedOn) scene.current?.hurryCoin();
+  }, [movedOn, tossUp]);
+
   // Player camera: drag to look around on your own turn (rolling or picking a rune), tap
   // close-ups whenever the battle isn't playing. Any change of turn, phase or round eases back.
-  const lookOn = !playing && ((state.phase === 'roll' && myTurn) || (state.phase === 'favor' && pickerSeat !== null));
-  const closeOn = !playing && state.phase !== 'over';
+  const lookOn = !playing && !opening && ((state.phase === 'roll' && myTurn) || (state.phase === 'favor' && pickerSeat !== null));
+  const closeOn = !playing && !opening && state.phase !== 'over';
   useEffect(() => {
     scene.current?.setLookEnabled(lookOn);
     scene.current?.setCloseupEnabled(closeOn);
@@ -822,17 +897,20 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, fo
     const obs = new ResizeObserver(apply);
     const topPlate = hostEl.current?.parentElement?.querySelector<HTMLElement>('.plate.top');
     for (const el of [footEl.current, dockEl.current, pickerEl.current, hostEl.current, topPlate]) if (el) obs.observe(el);
+    // and the plates slide in when the match opens
+    topPlate?.addEventListener('animationend', apply);
     // the rune sheet slides in: measure it again once it has settled
     const pk = pickerEl.current;
     pk?.addEventListener('animationend', apply);
     pk?.addEventListener('transitionend', apply);
     return () => {
       obs.disconnect();
+      topPlate?.removeEventListener('animationend', apply);
       pk?.removeEventListener('animationend', apply);
       pk?.removeEventListener('transitionend', apply);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focusKind, framingPicker, state.turn, state.phase, hasDock]);
+  }, [focusKind, framingPicker, state.turn, state.phase, hasDock, hud]);
 
   const doContinue = () => {
     sfx.ui();
@@ -996,6 +1074,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, fo
 
   let hints: Hint[] = [];
   if (viewCard) hints = [['b', t('hint.closeCard')]];
+  else if (opening) hints = [];
   else if (state.phase === 'roll' && myTurn && !rollBusy) {
     if (!turnP.hasRolled) hints = [['a', t('hint.roll')]];
     else if (lastRoll) hints = [['a', t('common.done')]];
@@ -1171,7 +1250,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, fo
   };
 
   // dock items glide to their new spot when the panel changes shape (a hint comes or goes, the title wraps)
-  useFlip(dockEl);
+  useFlip(dockEl, toss === null);
 
   const noRunes = !state.players[0].pick && !state.players[1].pick;
 
@@ -1232,7 +1311,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, fo
                     </div>
                   );
                 })()}
-                {showTray && (
+                {(showTray || flat) && (
                   <DiceTray
                     dice={turnP.dice}
                     busy={rollBusy}
@@ -1347,7 +1426,7 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, fo
 
   // ---------- Training ----------
   const [seen, setSeen] = useState<ReadonlySet<string>>(new Set());
-  const hint = coach
+  const hint = coach && !opening
     ? boardStep(
         {
           phase: state.phase,
@@ -1369,20 +1448,37 @@ export function Board({ state, bottom, canAct, dispatch, local, netNote, bot, fo
   useEffect(() => setHold(reading), [reading]);
 
   return (
-    <div className={`board3d ${pad ? 'has-pad' : ''} ${pickerShown ? 'picker-open' : ''} ${focusKind === 'bowl' ? 'zoom' : ''}`} tabIndex={-1} data-focus-home>
+    <div className={`board3d ${pad ? 'has-pad' : ''} ${pickerShown ? 'picker-open' : ''} ${focusKind === 'bowl' ? 'zoom' : ''} ${toss === 'toss' ? 'tossing' : toss === 'carry' ? 'arriving' : ''}`} tabIndex={-1} data-focus-home>
       <div className="scene-host" ref={hostEl} />
-      {roundPill()}
-      {renderPlate(top, 'top')}
-      <div className="hud-foot" ref={footEl}>
-        {renderPlate(view, 'bottom')}
-        {dock && (
-          <div className={`dock ${state.phase}`} ref={dockEl}>
-            {dock}
+      {hud && (
+        <>
+          {roundPill()}
+          {renderPlate(top, 'top')}
+          <div className="hud-foot" ref={footEl}>
+            {renderPlate(view, 'bottom')}
+            {dock && (
+              <div className={`dock ${state.phase}`} ref={dockEl}>
+                {dock}
+              </div>
+            )}
           </div>
-        )}
-      </div>
+        </>
+      )}
+      {toss && (
+        <Coin
+          state={state}
+          pickSide={coin.pickSide}
+          note={coin.note}
+          landed={coinDown}
+          leaving={toss === 'carry'}
+          onToss={(up) => {
+            coin.onToss(up);
+            setTossUp(up);
+          }}
+        />
+      )}
       {netNote && <div className="net-note">{netNote}</div>}
-      {emotes && (
+      {emotes && hud && (
         <div className={`emote-dock ${emoteMenu ? 'open' : ''}`}>
           {emoteMenu && (
             <div className="emote-menu" role="menu" aria-label={t('emote.open')}>
