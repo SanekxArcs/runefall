@@ -1,6 +1,6 @@
 // Table surfaces, dice skins, dice bowls, toss coins, life stones and rune stones. Two tables and one
-// look of every other kind are there from the start; every Saga foe awards one more table or dice skin the first time it falls, and
-// achievements award the rest, all the bowls among them.
+// look of every other kind are there from the start; every Saga foe awards one more look the first
+// time it falls, and achievements award the rest, all the bowls among them.
 // Unlocks are never stored separately: they are read from the Saga progress ('rf-campaign') and
 // the achievements ('rf-achievements'), so a progress reset locks them again. A paid pack
 // (./purchases) is one more way to open every look of its kind; no reset touches it. The three
@@ -178,7 +178,7 @@ export const STARTER_COIN: CoinId = 'coin-silver';
 export const STARTER_GEM: GemId = 'gem-emerald';
 export const STARTER_STONE: StoneId = 'stone-slate';
 
-/** Saga foe id → the cosmetic it awards. The final boss gives the frost dice. */
+/** Saga foe id → the cosmetic it awards. */
 export const SAGA_REWARDS: Record<string, string> = Object.fromEntries(
   DEFS.flatMap((d) => (d.by && 'foe' in d.by ? [[d.by.foe, d.id]] : [])),
 );

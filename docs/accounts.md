@@ -64,7 +64,11 @@ Adding totals counts twice; taking the larger total loses games. So counters are
 | best streaks; `winRunes`; `recent` | Larger; union; union, newest 20 |
 | `streak`, `botStreak` | Wins since the newest loss in the merged `recent`; with no loss there, the larger of that and both stored streaks |
 | `rf-campaign`: `wins` | Sum of parts per foe; a beaten foe stays beaten |
-| `unlocked`, `bestStreak` | Larger |
+| `unlocked` + `front` | Turn `front` (a foe id) into a place on this version's ladder first, then the larger; the raw numbers of two versions don't compare |
+| `bestStreak` | Larger |
+| `veteran` | Yes if either says yes |
+| `rf-saga-story`: `seen` | Union |
+| `lost`, `hp` | Larger, per foe. They only pick which line is said, so an exact sum isn't worth keeping parts |
 | `streak` + `trialSeed` | Always a pair. Same seed: longer streak. Different seeds: the run with the newer fight (first sign-in: longer streak) |
 | `rf-daily`: `results` | Later date. Same date: per slot, a win on either side is a win |
 | `streak` + `lastWin`, `bestStreak` | Each side is a run of days ending on `lastWin`: join runs that touch or overlap, else take the later one. Best: larger |
