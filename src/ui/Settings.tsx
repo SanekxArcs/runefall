@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Fragment, type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from 'react';
 import '../cosmetics.css';
 import { DICE_SKINS, DiceSkinId } from '../three/diceSkins';
 import { COSMETICS, Cosmetic, CosmeticKind, isUnlocked, listed } from './cosmetics';
@@ -66,13 +66,18 @@ function LookPicker({ kind, label, value, onPick }: { kind: CosmeticKind; label:
   // unlocks change between games or with a purchase, so reading them once per opening is enough
   const bought = usePurchases();
   const items = useMemo(() => COSMETICS.filter((c) => c.kind === kind && listed(c)).map((c) => ({ c, open: isUnlocked(c.id) })), [kind, bought]);
-  const [hint, setHint] = useState('');
+  /** The locked look just tapped: it is shown larger under its row, with the way to earn it. */
+  const [asked, setAsked] = useState('');
+  const answer = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    answer.current?.scrollIntoView({ block: 'nearest' });
+  }, [asked]);
   const pick = (c: Cosmetic, open: boolean) => {
     if (!open) {
-      setHint(`${c.name}: ${c.source}`);
+      setAsked(asked === c.id ? '' : c.id);
       return;
     }
-    setHint('');
+    setAsked('');
     if (c.id === value) return;
     sfx.select();
     onPick(c.id);
@@ -81,24 +86,34 @@ function LookPicker({ kind, label, value, onPick }: { kind: CosmeticKind; label:
     <>
       <div className="tables looks" role="radiogroup" aria-label={label}>
         {items.map(({ c, open }) => (
-          <button
-            key={c.id}
-            role="radio"
-            aria-checked={value === c.id}
-            aria-disabled={!open}
-            aria-label={open ? c.name : t('set.locked', { name: c.name, src: c.source })}
-            className={`table-pick look ${value === c.id ? 'on' : ''} ${open ? '' : 'locked'}`}
-            onClick={() => pick(c, open)}
-          >
-            <Swatch look={c} plain={!open} />
-            {!open && <LockIcon className="look-lock" />}
-            <span className="look-name">{c.name}</span>
-            {!open && <span className="look-src">{c.source}</span>}
-          </button>
+          <Fragment key={c.id}>
+            <button
+              role="radio"
+              aria-checked={value === c.id}
+              aria-disabled={!open}
+              aria-label={open ? c.name : t('set.locked', { name: c.name, src: c.source })}
+              className={`table-pick look ${value === c.id ? 'on' : ''} ${open ? '' : 'locked'} ${asked === c.id ? 'asked' : ''}`}
+              onClick={() => pick(c, open)}
+            >
+              <Swatch look={c} plain={!open} />
+              {!open && <LockIcon className="look-lock" />}
+              <span className="look-name">{c.name}</span>
+            </button>
+            {asked === c.id && (
+              <span className="look-ask" ref={answer}>
+                <Swatch look={c} plain />
+                <span>
+                  <b>{c.name}</b>
+                  {c.source}
+                </span>
+              </span>
+            )}
+          </Fragment>
         ))}
       </div>
-      <p className="muted small look-hint" aria-live="polite">
-        {hint}
+      {/* the same for screen readers: a region that is there before its text */}
+      <p className="sr-only" aria-live="polite">
+        {asked && t('set.locked', { name: COSMETICS.find((c) => c.id === asked)!.name, src: COSMETICS.find((c) => c.id === asked)!.source })}
       </p>
     </>
   );
@@ -214,10 +229,12 @@ export function Settings({
 
   return (
     <Modal onClose={onClose} labelledBy={titleId} cardClassName="modal-card settings">
-      <button className="close" onClick={onClose} aria-label={t('common.close')}>
-        ×
-      </button>
-      <h2 id={titleId}>{t('set.title')}</h2>
+      <div className="settings-head">
+        <h2 id={titleId}>{t('set.title')}</h2>
+        <button className="close" onClick={onClose} aria-label={t('common.close')}>
+          ×
+        </button>
+      </div>
 
       <div className="set-links">
         {onLearn && (

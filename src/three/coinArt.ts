@@ -159,7 +159,7 @@ const SIDES: Record<CoinId, Record<CoinSide, () => Face>> = {
         const old = age(p.u, p.v);
         // tarnish stays at the foot of the figures and in the letters; the open field is rubbed grey
         const dark = Math.min(1, smooth(0.02, -0.2, p.cav + (old - 0.5) * 0.1) + smooth(0.55, 0.75, old) * 0.28 + smooth(0.78, 1, p.r) * 0.22);
-        const wear = smooth(0.14, 0.75, p.h * 0.8 + p.cav + (thumbed(p.u, p.v) - 0.5) * 0.3);
+        const wear = smooth(0.16, 0.8, p.h * 0.3 + p.cav * 1.7 + (thumbed(p.u, p.v) - 0.5) * 0.3);
         const c = mix(mix([176, 182, 190], [44, 46, 52], dark), [250, 252, 255], wear);
         // not all metal: a mirror lying flat in a dark hall would be black
         put(out, c, 0.94 + grit(p.i, seed) * 0.12, 0.44 - wear * 0.16 + dark * 0.2, 0.62 + wear * 0.2);
@@ -179,48 +179,51 @@ const SIDES: Record<CoinId, Record<CoinSide, () => Face>> = {
         }
       }, { r: 3, h: 0.45 });
     };
-    const HEAD = 'M120 470C130 380 190 352 224 338L227 312C214 306 207 299 204 289L197 282 201 274 193 268 199 260 181 247 197 224C197 200 212 180 238 172C282 160 322 192 324 236C326 270 308 300 292 312L298 344C340 354 396 386 404 470Z';
-    const king = (draw: (x: Ctx) => void) => within(189, (x) => {
-      x.translate(C, C);
-      x.scale(1.2, 1.2);
-      x.translate(-C, -250);
-      draw(x);
-    });
-    const cut = (w: number, d: string) => king(inside(HEAD, (x) => lines(x, w, d)));
     return {
       bust: () => {
         const r = new Relief(S);
         border(r, 1, 21);
-        // the comb of the helmet, from the brow to the nape
-        r.add(king((x) => {
-          x.lineWidth = 17;
-          x.beginPath();
-          x.ellipse(262, 238, 76, 72, 0, -Math.PI * 0.93, Math.PI * 0.08);
-          x.stroke();
-        }), { r: 8, h: 0.62 });
-        r.add(king((x) => {
-          x.lineWidth = 2.6;
-          for (let i = 0; i < 17; i++) {
-            const a = -Math.PI * 0.91 + i * 0.187;
-            x.beginPath();
-            x.moveTo(262 + Math.cos(a) * 71, 238 + Math.sin(a) * 67);
-            x.lineTo(262 + Math.cos(a) * 88, 238 + Math.sin(a) * 84);
-            x.stroke();
-          }
-        }), { r: 3, h: -0.35 });
-        r.add(king((x) => path(x, HEAD)), { r: 46, h: 0.85, over: true });
-        // the cloak, pinned at the neck, in folds
-        r.add(cut(7, 'M206 352C250 372 284 368 312 350M190 372C232 404 226 440 218 480M226 384C262 412 262 446 256 480M268 384C302 410 304 446 298 480M312 372C342 398 346 436 342 480M156 400C186 420 186 450 180 480'), { r: 4, h: -0.3 });
-        r.add(king((x) => dot(x, 262, 364, 11)), { r: 9, h: 0.3 });
-        // the rim of the helmet, ear, brow, eye, mouth
-        r.add(king((x) => inside(HEAD, (y) => lines(y, 13, 'M196 212C240 196 290 202 328 226'))(x)), { r: 7, h: 0.26 });
-        r.add(king((x) => inside(HEAD, (y) => [0, 1, 2, 3, 4].forEach((k) => dot(y, 208 + k * 26, 209 - [0, 5, 6, 3, -5][k], 2.6)))(x)), { r: 3, h: -0.3 });
-        // the cheek guard
-        r.add(king(inside(HEAD, (x) => path(x, 'M254 218C280 216 308 222 328 232L318 290L290 316C272 316 258 304 256 290C262 268 260 242 254 218Z'))), { r: 7, h: 0.2 });
-        r.add(king((x) => (dot(x, 270, 230, 3.5), dot(x, 306, 236, 3.5), dot(x, 282, 302, 3.5))), { r: 3, h: -0.3 });
-        r.add(cut(4.5, 'M203 233C212 227 222 228 232 234M200 282C208 284 214 283 220 280M262 316C250 320 240 319 228 314'), { r: 3, h: -0.35 });
-        r.add(king((x) => path(x, 'M204 244C212 237 224 238 231 246C222 253 211 253 204 244Z')), { r: 5, h: -0.34 });
-        r.add(king((x) => dot(x, 216, 245, 3.4)), { r: 3, h: 0.4 });
+        const field = (draw: (x: Ctx) => void) => within(189, draw);
+        const HELM = 'M166 206C162 132 210 90 266 90C328 90 366 138 364 222C300 197 232 191 166 206Z';
+        // the cloak, its folds running to the brooch
+        r.add(field((x) => path(x, 'M70 480C84 410 136 374 206 356L330 336C392 356 430 404 442 480Z')), { r: 44, h: 0.5 });
+        r.add(field((x) => {
+          for (const [x0, y0, x1, y1, x2, y2, w] of [[226, 404, 176, 404, 112, 440, 20], [228, 416, 196, 426, 152, 470, 20], [240, 420, 232, 440, 212, 476, 18], [256, 416, 296, 424, 330, 476, 22], [260, 404, 330, 398, 392, 452, 24], [262, 392, 340, 372, 408, 410, 20]])
+            taper(x, [[x0, y0], [x1, y1], [x2, y2]], [7, w, w * 0.7]);
+        }), { r: 10, h: 0.3 });
+        // neck, and the hair that falls from under the helmet
+        r.add(field((x) => path(x, 'M232 300L344 250C340 300 346 340 364 366L250 392C236 366 236 330 232 300Z')), { r: 40, h: 0.62, over: true });
+        r.add(field((x) => {
+          for (let k = 0; k < 5; k++) taper(x, [[316 + k * 11, 214], [318 + k * 14, 270 + k * 3], [306 + k * 20, 322 - k * 2], [322 + k * 20, 372 - k * 12]], [14, 19, 18, 4]);
+        }), { r: 9, h: 0.84, over: true });
+        // the face: forehead, a long nose, lips, then the jaw under the beard
+        r.add((x) => path(x, 'M178 190C176 206 178 214 174 224C166 240 154 250 148 262C146 269 153 273 163 272C158 278 156 283 162 287C156 292 158 299 165 302C168 324 196 342 228 342C268 342 306 312 322 270L330 190Z'), { r: 62, h: 0.9, over: true });
+        r.add((x) => taper(x, [[184, 212], [172, 236], [157, 262]], [10, 15, 17]), { r: 9, h: 0.2 });
+        r.add((x) => dot(x, 226, 258, 34), { r: 34, h: 0.16 });
+        // the eye lies in its socket, under a heavy brow
+        r.add((x) => path(x, 'M182 226C196 214 222 216 240 232C226 246 198 248 182 236Z'), { r: 13, h: -0.34 });
+        r.add((x) => path(x, 'M186 232C196 222 212 223 224 234C212 241 196 241 186 232Z'), { r: 7, h: 0.26 });
+        r.add((x) => dot(x, 198, 232, 4), { r: 3, h: -0.26 });
+        r.add((x) => taper(x, [[178, 217], [204, 207], [246, 222]], [9, 14, 4]), { r: 7, h: 0.3 });
+        r.add((x) => (dot(x, 168, 264, 4.5), lines(x, 4, 'M178 250C186 258 186 266 180 272')), { r: 4, h: -0.26 });
+        // the beard in long locks, the moustache over it
+        r.add(field((x) => {
+          const root = [[170, 300], [184, 312], [202, 320], [222, 324], [244, 322], [266, 312], [286, 296], [300, 274]];
+          root.forEach(([a, b], k) => taper(x, [[a + 6, b - 14], [a - 4 + k, b + 22], [a + 6 - k * 3, b + 52 - Math.abs(k - 3) * 2], [a - 8 - k * 5, b + 84 - k * 7]], [13, 23, 18, 3]));
+        }), { r: 10, h: 1.02, over: true });
+        r.add((x) => taper(x, [[164, 281], [188, 282], [214, 296], [226, 322]], [7, 18, 16, 3]), { r: 8, h: 0.3 });
+        r.add((x) => lines(x, 4, 'M162 291C170 294 178 295 184 297'), { r: 3, h: -0.35 });
+        // the helmet: dome, ridge and bands riveted over it, a guard over the cheek
+        r.add((x) => path(x, 'M262 196C290 198 318 204 338 212C336 246 322 280 296 300C284 288 276 272 274 252C272 232 268 212 262 196Z'), { r: 12, h: 1.06, over: true });
+        r.add((x) => lines(x, 4, 'M276 210C296 211 312 215 324 220C321 246 311 268 296 284C288 272 284 250 276 210Z'), { r: 3, h: -0.22 });
+        r.add((x) => path(x, HELM), { r: 58, h: 1.2, over: true });
+        r.add(inside(HELM, (x) => (lines(x, 30, 'M166 206C162 132 210 90 266 90C328 90 366 138 364 222'), lines(x, 17, 'M258 88C250 120 248 160 250 200'))), { r: 7, h: 0.17 });
+        r.add((x) => lines(x, 19, 'M170 205C232 191 300 197 361 220'), { r: 8, h: 0.24 });
+        r.add((x) => [[190, 201], [220, 197], [250, 197], [280, 200], [310, 206], [340, 214], [252, 122], [249, 148], [249, 174], [180, 168], [196, 132], [226, 107]].forEach(([a, b]) => dot(x, a, b, 4.5)), { r: 4, h: 0.22 });
+        r.add((x) => dot(x, 266, 83, 11), { r: 11, h: 0.9, over: true });
+        // the brooch that holds the cloak
+        r.add(field((x) => dot(x, 244, 408, 21)), { r: 9, h: 0.85, over: true });
+        r.add(field((x) => (ring(x, 244, 408, 12, 4), dot(x, 244, 408, 3.5))), { r: 3, h: -0.3 });
         beaten(r, 31);
         return { relief: r, strength: 11, reach: 14, paint: paint(31) };
       },

@@ -352,9 +352,6 @@
   text-wrap: balance;
 }
 /* settings: style tiles show the lock and the name; tapping explains how to unlock */
-.modal-card .look-src {
-  display: none;
-}
 .modal-card .table-pick.look.locked .look-name {
   color: #5a4630;
 }
