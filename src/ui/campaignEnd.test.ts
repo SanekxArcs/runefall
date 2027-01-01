@@ -59,8 +59,19 @@ describe('the end of a saga fight', () => {
   });
 
   it('offers a rematch after the last foe', () => {
-    const wins = { [last.id]: 1 };
+    const wins = Object.fromEntries(SAGA.map((f) => [f.id, 1]));
     expect(booked(last, true, progress({ unlocked: last.index, wins }))).toEqual({ ...again, sagaLabel: t('over.onSaga'), note: trophy(last) });
+  });
+
+  it('leads through the story first while there is some to tell', () => {
+    const facts = (foe: Foe, before: CampaignProgress) => {
+      const outcome = { before, after: recordResult(before, foe, true) };
+      return campaignEnd({ foe, won: true, outcome, progress: outcome.after, daily: daily(), story: true });
+    };
+    expect(facts(SAGA[4], progress({ unlocked: 4 }))).toMatchObject({ main: { to: 'foe', foe: SAGA[5] }, mainLabel: t('over.story'), sagaLabel: t('over.toSaga') });
+    // the epilogue: nobody is left to fight
+    const rest = Object.fromEntries(SAGA.slice(0, -1).map((f) => [f.id, 1]));
+    expect(facts(last, progress({ unlocked: last.index, wins: rest }))).toMatchObject({ main: { to: 'saga' }, mainLabel: t('over.story'), sagaLabel: null });
   });
 
   it('offers a rematch after a loss, even when the next foe is open', () => {

@@ -1,10 +1,11 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { POWERS } from '../engine/data';
-import type { Foe } from '../engine/campaign';
+import { type Foe, loadProgress } from '../engine/campaign';
 import { t, tx } from '../i18n/react';
 import { foeText, powerName } from '../i18n/game';
 import { usePadHandler } from './gamepad';
 import { sfx } from './sound';
+import { knownName, loadStory } from './story';
 import '../campaign.css';
 
 /**
@@ -19,7 +20,7 @@ export function FoeIntro({
   onBack,
 }: {
   foe: Foe;
-  /** Small line above the name, e.g. "Saga · 4/13" or "Daily Trial · fight 2/3". */
+  /** Small line above the name, e.g. "Chapter 1 · 4/27" or "Daily Trial · fight 2/3". */
   kicker: string;
   /** What a win brings, already worded (e.g. "Reward: Frozen lake" or "Win: streak 3"). */
   reward?: string;
@@ -29,6 +30,12 @@ export function FoeIntro({
 }) {
   const fight = useRef<HTMLButtonElement>(null);
   const ft = foeText(foe);
+  const [{ name, words }] = useState(() => {
+    const p = loadProgress();
+    // a saga foe remembers a beaten player until the first win
+    const back = foe.kind === 'saga' && !p.wins[foe.id] && (loadStory().lost[foe.id] ?? 0) > 0;
+    return { name: knownName(foe, p), words: (back && ft.again) || ft.taunt };
+  });
   useEffect(() => fight.current?.focus({ preventScroll: true }), []);
   usePadHandler(
     (b) => {
@@ -43,28 +50,30 @@ export function FoeIntro({
       <section className="menu-card intro-card" aria-labelledby="intro-name" data-vt-hero>
         <div className="intro-kicker">{kicker}</div>
         <h1 id="intro-name" className="intro-name">
-          {ft.name}
+          {name}
         </h1>
         <div className="saga-title">{ft.title}</div>
-        <blockquote className="intro-taunt">{t('intro.quote', { t: ft.taunt })}</blockquote>
-        <ul className="intro-runes" aria-label={t('intro.runesAria')}>
-          {foe.runes.map((r) => (
-            <li key={r}>
-              <span className="saga-rune big" style={{ ['--hue' as string]: POWERS[r].hue }} aria-hidden>
-                {POWERS[r].rune}
-              </span>
-              <b>{powerName(r)}</b>
-            </li>
-          ))}
-        </ul>
+        <blockquote className="intro-taunt">{t('intro.quote', { t: words })}</blockquote>
+        {!foe.mirror && (
+          <ul className="intro-runes" aria-label={t('intro.runesAria')}>
+            {foe.runes.map((r) => (
+              <li key={r}>
+                <span className="saga-rune big" style={{ ['--hue' as string]: POWERS[r].hue }} aria-hidden>
+                  {POWERS[r].rune}
+                </span>
+                <b>{powerName(r)}</b>
+              </li>
+            ))}
+          </ul>
+        )}
         <div className="intro-hp">
           <span>{tx('intro.you', { hp: <b>{foe.hp[0]} ♥</b> })}</span>
           <span className="intro-vs">{t('common.vs')}</span>
           <span>
-            {ft.name.split(' ')[0]} <b>{foe.hp[1]} ♥</b>
+            {name.split(' ')[0]} <b>{foe.hp[1]} ♥</b>
           </span>
         </div>
-        {ft.note && <p className="intro-note">{ft.note}</p>}
+        {ft.note && <p className={`intro-note ${foe.kind === 'saga' ? 'edge' : ''}`}>{ft.note}</p>}
         {reward && <p className="intro-reward">{reward}</p>}
         <div className="intro-btns">
           <button

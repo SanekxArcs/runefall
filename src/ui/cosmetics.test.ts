@@ -32,11 +32,12 @@ describe('cosmetics catalogue', () => {
     }
   });
 
-  it('every Saga foe awards a different cosmetic; the final boss the frost dice', () => {
+  it('every Saga foe awards a different cosmetic; the final boss the ember runes, Hrimgar the frost dice', () => {
     const rewards = SAGA.map((f) => C.rewardFor(f.id));
     rewards.forEach((r, i) => expect(r, SAGA[i].id).toBeDefined());
     expect(new Set(rewards.map((r) => r!.id)).size).toBe(SAGA.length);
-    expect(C.rewardFor(SAGA[SAGA.length - 1].id)?.id).toBe('frost');
+    expect(C.rewardFor(SAGA[SAGA.length - 1].id)?.id).toBe('stone-ember');
+    expect(C.rewardFor('hrimgar')?.id).toBe('frost');
     expect(C.rewardFor('trial-1-0')).toBeUndefined();
     expect(C.rewardFor('gunnvald')?.source).toBe('Сага: Гуннвальд Сіть');
   });

@@ -65,7 +65,11 @@ export const FLAWLESS_LOSS = 2;
 const shortGame = (g: GameFacts) => (g.maxHp ?? MAX_HP) < MAX_HP;
 
 /** True when the saved campaign says the whole saga is done (tolerates any shape, or none). */
-export const campaignDone = (raw: unknown): boolean => sagaDone(sanitize(raw));
+export const campaignDone = (raw: unknown): boolean => {
+  const p = sanitize(raw);
+  // whoever finished the shorter Saga keeps that
+  return sagaDone(p) || !!p.veteran;
+};
 
 /** Saga foes beaten at least once, from the saved campaign (trials and rematches don't add). */
 const sagaFoesBeaten = (raw: unknown): number => sagaBeaten(sanitize(raw));

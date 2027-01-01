@@ -1,0 +1,272 @@
+/* ---------- Saga story scenes: a painted picture with the words under it ---------- */
+.screen.story {
+  position: fixed;
+  inset: 0;
+  min-height: 0;
+  padding: 0;
+  justify-content: flex-end;
+  /* clip, not hidden: the oversized picture must never scroll the screen */
+  overflow: clip;
+  background: #080503;
+  cursor: pointer;
+  text-align: left;
+  /* a fixed screen must not slide: it covers everything */
+  animation: fadeIn var(--t-med) ease-out;
+}
+.story-art,
+.story-air {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+}
+.story-art > canvas {
+  position: absolute;
+  inset: -2%;
+  width: 104%;
+  height: 104%;
+  animation: storyDrift 26s ease-in-out infinite alternate;
+}
+.story-art > canvas.in {
+  animation: storyIn 0.8s ease-out both, storyDrift 26s ease-in-out infinite alternate;
+}
+/* the words need a quiet ground: the picture sinks into the dark under them */
+.story-art::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(transparent 45%, #080503b8 68%, #080503f2 88%);
+}
+@keyframes storyIn {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes storyDrift {
+  from {
+    transform: scale(1) translateY(0);
+  }
+  to {
+    transform: scale(1.045) translateY(-0.8%);
+  }
+}
+.story-air i {
+  position: absolute;
+  border-radius: 50%;
+  opacity: 0;
+  animation: airMote 12s linear infinite;
+}
+.story-air.snow i {
+  background: #e8f4ff;
+  animation-name: airSnow;
+}
+.story-air.ember i {
+  background: #ffb35c;
+  box-shadow: 0 0 6px 1px #f08a3c;
+  animation-name: airEmber;
+}
+.story-air.mote i {
+  background: #ffe9c0;
+  scale: 0.7;
+}
+@keyframes airSnow {
+  from {
+    transform: translate(0, -30vh);
+    opacity: 0;
+  }
+  20%,
+  70% {
+    opacity: 0.65;
+  }
+  to {
+    transform: translate(var(--w), 50vh);
+    opacity: 0;
+  }
+}
+@keyframes airEmber {
+  from {
+    transform: translate(0, 25vh);
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.9;
+  }
+  to {
+    transform: translate(var(--w), -45vh);
+    opacity: 0;
+  }
+}
+@keyframes airMote {
+  from {
+    transform: translate(0, 4vh);
+    opacity: 0;
+  }
+  50% {
+    opacity: 0.4;
+  }
+  to {
+    transform: translate(var(--w), -8vh);
+    opacity: 0;
+  }
+}
+
+.story-card {
+  position: relative;
+  width: min(660px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 0 calc(22px + env(safe-area-inset-right)) calc(22px + env(safe-area-inset-bottom)) calc(22px + env(safe-area-inset-left));
+}
+.story-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--parch-dim);
+  text-shadow: 0 1px 6px #000;
+}
+/* room for the longest page, so the buttons stay under the finger from page to page */
+.story-page {
+  min-height: 176px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  animation: storyPage 0.42s var(--ease-rune);
+}
+@keyframes storyPage {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+.story-page p {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.5;
+  text-wrap: pretty;
+  text-shadow: 0 1px 8px #000;
+}
+.told .story-page p {
+  color: #e6d6b4;
+}
+.said .story-page p {
+  color: #fff3d8;
+}
+.story-who {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.story-who b {
+  font-family: 'Cormorant SC', 'Cinzel', serif;
+  font-size: 23px;
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--gold);
+  text-shadow: 0 1px 8px #000;
+}
+.story-rune {
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid #f2c46b;
+  background: radial-gradient(circle at 35% 30%, #6b4420, #24150a 75%);
+  box-shadow: 0 0 14px #f08a3c55;
+  color: #ffd68a;
+  font-size: 19px;
+  line-height: 1;
+}
+.story-foot {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 10px;
+}
+.story-foot .btn {
+  padding-inline: 14px;
+  white-space: nowrap;
+}
+.story-skip {
+  justify-self: start;
+}
+.story-skip:empty {
+  visibility: hidden;
+}
+.story-next {
+  justify-self: end;
+  min-width: 118px;
+}
+.story-dots {
+  display: flex;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--parch-dim);
+}
+.story-dots i {
+  width: 6px;
+  height: 6px;
+  rotate: 45deg;
+  background: #bfae8a55;
+}
+.story-dots i.past {
+  background: #bfae8acc;
+}
+.story-dots i.on {
+  background: var(--gold);
+  scale: 1.45;
+}
+
+@media (min-width: 721px) {
+  .story-card {
+    padding-bottom: calc(44px + env(safe-area-inset-bottom));
+  }
+  .story-page {
+    min-height: 150px;
+  }
+  .story-page p {
+    font-size: 20px;
+  }
+}
+/* phones on their side: less air, the words take the lower half */
+@media (max-height: 500px) {
+  .story-art::after {
+    background: linear-gradient(transparent 32%, #080503b8 56%, #080503f2 85%);
+  }
+  .story-card {
+    width: min(720px, 100%);
+    gap: 6px;
+    padding-bottom: calc(12px + env(safe-area-inset-bottom));
+  }
+  .story-page {
+    min-height: 118px;
+    gap: 6px;
+  }
+  .story-page p {
+    font-size: 16px;
+    line-height: 1.42;
+  }
+  .story-who b {
+    font-size: 19px;
+  }
+  .story-rune {
+    width: 28px;
+    height: 28px;
+    font-size: 15px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .screen.story,
+  .story-art > canvas,
+  .story-art > canvas.in,
+  .story-page {
+    animation: none;
+  }
+  .story-air {
+    display: none;
+  }
+}

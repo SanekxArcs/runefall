@@ -157,6 +157,10 @@ describe('game checks', () => {
     expect(campaignDone({ wins: 'x' })).toBe(false);
     expect(campaignDone({ wins: { [SAGA[TRIALS_AFTER].id]: 1 } })).toBe(false);
     expect(campaignDone({ wins: { [SAGA[SAGA.length - 1].id]: 1 } })).toBe(true);
+    // the old Saga ended with Hrimgar: a save from then is done, one from now is not
+    expect(campaignDone({ unlocked: 12, wins: { hrimgar: 1 } })).toBe(true);
+    expect(campaignDone({ unlocked: 18, front: 'varga', wins: { hrimgar: 1 } })).toBe(false);
+    expect(campaignDone({ unlocked: 18, front: 'varga', veteran: true, wins: { hrimgar: 1 } })).toBe(true);
   });
 });
 

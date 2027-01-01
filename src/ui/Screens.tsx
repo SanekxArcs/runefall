@@ -393,6 +393,7 @@ export function GameOver({
   onSaga,
   sagaLabel = t('over.onSaga'),
   note,
+  quote,
   shareNote,
 }: {
   state: GameState;
@@ -409,6 +410,8 @@ export function GameOver({
   sagaLabel?: string;
   /** An extra line under the score (e.g. a campaign reward). */
   note?: string;
+  /** What the Saga foe says about it. */
+  quote?: string;
   /** Extra line on the share card (Saga foe, trial streak); defaults to `note`. */
   shareNote?: string;
 }) {
@@ -464,6 +467,7 @@ export function GameOver({
           ))}
           <small aria-hidden>{t('over.rounds', { r: state.round })}</small>
         </div>
+        {quote && <blockquote className="over-quote">{t('intro.quote', { t: quote })}</blockquote>}
         {note && <p className="over-note">{note}</p>}
         <div className="row">
           {!sagaMain && rematch}

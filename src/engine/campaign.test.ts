@@ -1,14 +1,17 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { POWER_IDS, MAX_HP } from './data';
-import { newGame } from './engine';
+import { maxHpOf, newGame } from './engine';
 import { foeText } from '../i18n/game';
 import {
+  CHAPTERS,
   DAILY_FIGHTS,
   DAILY_KEY,
   DAILY_STRENGTHS,
   SAGA,
   STORAGE_KEY,
+  STORY_KEY,
   TRIALS_AFTER,
+  chapterDone,
   currentDaily,
   currentTrial,
   dailyFoe,
@@ -17,11 +20,14 @@ import {
   dailyWins,
   dateKey,
   dateSeed,
+  foeAfter,
   foeGameOptions,
   freshDaily,
   freshProgress,
+  isBoss,
   loadDaily,
   loadProgress,
+  nextSagaFoe,
   recordDaily,
   recordForfeitFor,
   recordOutcome,
@@ -54,8 +60,7 @@ beforeEach(() => mem.clear());
 
 describe('campaign', () => {
   it('saga foes are valid, the player always starts at full health', () => {
-    expect(SAGA.length).toBeGreaterThanOrEqual(12);
-    expect(SAGA.length).toBeLessThanOrEqual(15);
+    expect(SAGA).toHaveLength(27);
     expect(new Set(SAGA.map((f) => f.id)).size).toBe(SAGA.length);
     SAGA.forEach((f, i) => {
       expect(f.index).toBe(i);
@@ -63,12 +68,13 @@ describe('campaign', () => {
       for (const r of f.runes) expect(POWER_IDS).toContain(r);
       expect(f.profile.draft).toEqual(f.runes);
       expect(f.hp[0]).toBe(MAX_HP);
-      expect(f.hp[1] >= 1 && f.hp[1] <= MAX_HP).toBe(true);
-      if (i) expect(f.hp[1]).toBeGreaterThanOrEqual(SAGA[i - 1].hp[1] - 1);
+      expect(f.hp[1] >= 1 && f.hp[1] <= (f.maxHp ?? MAX_HP)).toBe(true);
+      // health climbs; after a boss the next chapter may ease off a little
+      if (i) expect(f.hp[1]).toBeGreaterThanOrEqual(SAGA[i - 1].hp[1] - (isBoss(SAGA[i - 1]) ? 2 : 1));
     });
     // the ladder starts soft and ends with the hardest minds
     expect(SAGA[0].strength).toBe(0);
-    expect(SAGA[SAGA.length - 1].id).toBe('hrimgar');
+    expect(SAGA[SAGA.length - 1].id).toBe('skuld');
     expect(Math.max(...SAGA.map((f) => f.strength))).toBeLessThanOrEqual(2);
   });
 
@@ -81,6 +87,16 @@ describe('campaign', () => {
     expect(r.players.map((p) => p.tokens)).toEqual(rich!.tokens);
     expect(r.players[0].tokens).toBe(0);
     expect(foeText(rich!).note).toBeTruthy();
+  });
+
+  it('chapters hold every foe once, in order, and end with a boss who says what is special', () => {
+    expect(CHAPTERS.map((c) => c.foes.length)).toEqual([5, 4, 4, 5, 4, 5]);
+    expect(CHAPTERS.flatMap((c) => c.foes)).toEqual(SAGA);
+    expect(SAGA.filter(isBoss).map((f) => f.id)).toEqual(['ragna', 'hallvard', 'ulfrik', 'hrimgar', 'gudlaug', 'skuld']);
+    for (const f of SAGA) if (f.tokens || f.maxHp || f.mirror || isBoss(f)) expect(foeText(f).note, f.id).toBeTruthy();
+    const g = newGame(['Я', 'Ворог'], foeGameOptions(SAGA.find((f) => f.id === 'hrimgar')!));
+    expect(g.players.map((p) => p.hp)).toEqual([MAX_HP, 16]);
+    expect(maxHpOf(g)).toBe(20);
   });
 
   it('a win unlocks the next foe, a loss does not', () => {
@@ -155,7 +171,7 @@ describe('campaign', () => {
     expect(new Set(early.map((f) => foeText(f).blurb)).size).toBeGreaterThanOrEqual(20);
   });
 
-  it('trials open after the 6th saga foe', () => {
+  it('trials open with the second chapter done', () => {
     const p = freshProgress();
     expect(trialsOpen(p)).toBe(false);
     const five = SAGA.slice(0, TRIALS_AFTER).reduce((q, f) => recordResult(q, f, true), p);
@@ -164,15 +180,84 @@ describe('campaign', () => {
     expect(sagaBeaten(five)).toBe(TRIALS_AFTER);
   });
 
-  it('migrates saves made before the ladder was reordered', () => {
-    // an old save: unlocked pointed past foes that now sit elsewhere on the ladder
-    const ids = SAGA.map((f) => f.id);
-    const s = sanitize({ unlocked: 3, wins: { [ids[0]]: 1, [ids[1]]: 1, [ids[2]]: 1, [ids[8]]: 2 }, streak: 0, bestStreak: 0, trialSeed: 7 });
-    // a foe already beaten never locks again
-    expect(s.unlocked).toBe(9);
-    expect(sanitize({ unlocked: 2, wins: {} }).unlocked).toBe(2);
-    expect(sanitize({ unlocked: 0, wins: { [ids[SAGA.length - 1]]: 1 } }).unlocked).toBe(SAGA.length - 1);
+  // the 13 foes of the Saga as it was, in order: what an old save's `unlocked` counts
+  const OLD = ['gunnvald', 'solvi', 'eyolf', 'ragna', 'viglaf', 'hallvard', 'ingvild', 'groa', 'ulfrik', 'sveinn', 'harek', 'sigrun', 'hrimgar'];
+  const oldSave = (n: number, more = {}) => ({
+    unlocked: Math.min(n, OLD.length - 1),
+    wins: Object.fromEntries(OLD.slice(0, n).map((id) => [id, 1])),
+    streak: 0,
+    bestStreak: 0,
+    trialSeed: 7,
+    ...more,
+  });
+  const at = (id: string) => SAGA.findIndex((f) => f.id === id);
+
+  it('a save of the 13-foe Saga keeps its wins and the furthest foe at every step', () => {
+    for (let n = 0; n <= OLD.length; n++) {
+      const s = sanitize(oldSave(n));
+      for (const id of OLD.slice(0, n + 1)) expect(s.unlocked, `${n} ${id}`).toBeGreaterThanOrEqual(at(id));
+      expect(sagaBeaten(s)).toBe(n);
+      if (n >= 6) expect(trialsOpen(s), `${n}`).toBe(true);
+      // the next foe is one never beaten, and never further than one step past the old front
+      expect(s.wins[nextSagaFoe(s)!.id]).toBeUndefined();
+      expect(s.unlocked).toBeLessThanOrEqual(at(OLD[Math.min(n, OLD.length - 1)]) + 1);
+    }
+  });
+
+  it('whoever finished the old Saga stands at chapter 5 and is remembered as a veteran', () => {
+    mem.set(STORAGE_KEY, JSON.stringify(oldSave(13, { streak: 4, bestStreak: 9 })));
+    const p = loadProgress();
+    expect(p.veteran).toBe(true);
+    expect(SAGA[p.unlocked].id).toBe('varga');
+    expect(nextSagaFoe(p)?.id).toBe('varga');
+    expect(CHAPTERS.map((c) => chapterDone(p, c))).toEqual([true, true, true, true, false, false]);
+    expect([p.streak, p.bestStreak, p.trialSeed]).toEqual([4, 9, 7]);
+    expect(sagaDone(p)).toBe(false);
+    // booking a fight writes the new form; being a veteran survives it
+    recordOutcome(SAGA[p.unlocked], true);
+    const q = loadProgress();
+    expect(q.veteran).toBe(true);
+    expect(SAGA[q.unlocked].id).toBe('thorkel');
+    // a new player who beats Hrimgar is no veteran
+    mem.clear();
+    saveProgress({ ...freshProgress(), unlocked: at('hrimgar') });
+    recordOutcome(SAGA[at('hrimgar')], true);
+    expect(loadProgress().veteran).toBeUndefined();
+  });
+
+  it('reads saves older than that ladder, and the front of a newer one, by wins', () => {
+    // `unlocked` pointed past foes that now sit elsewhere: a beaten foe never locks again
+    expect(sanitize({ unlocked: 3, wins: { gunnvald: 1, groa: 2 } }).unlocked).toBe(at('groa') + 1);
+    expect(sanitize({ unlocked: 2, wins: {} }).unlocked).toBe(at('eyolf'));
+    expect(sanitize({ unlocked: 0, wins: { skuld: 1 } }).unlocked).toBe(SAGA.length - 1);
     expect(sanitize({ streak: 5, bestStreak: 2 }).bestStreak).toBe(5);
+    expect(sanitize({ unlocked: 40, front: 'someone-new', wins: { ragna: 1 } }).unlocked).toBe(at('viglaf'));
+    // the front is kept by id, whatever the number says
+    expect(sanitize({ unlocked: 3, front: 'sigrun', wins: {} }).unlocked).toBe(at('sigrun'));
+    saveProgress({ ...freshProgress(), unlocked: 11 });
+    expect(JSON.parse(mem.get(STORAGE_KEY)!).front).toBe(SAGA[11].id);
+  });
+
+  it('after a win leads on to foes not beaten yet, the ones passed by last', () => {
+    const veteran = sanitize(oldSave(13));
+    expect(foeAfter(veteran, SAGA[0])?.id).toBe('finn');
+    // everything ahead is beaten: back to the first foe that was passed by
+    const all = (skip: string[]) => ({ ...veteran, unlocked: 26, wins: Object.fromEntries(SAGA.filter((f) => !skip.includes(f.id)).map((f) => [f.id, 1])) });
+    expect(foeAfter(all(['finn', 'bruni']), SAGA[26])?.id).toBe('finn');
+    expect(nextSagaFoe(all(['bruni']))?.id).toBe('bruni');
+    expect(nextSagaFoe(all([]))).toBeNull();
+    expect(foeAfter(all([]), SAGA[26])).toBeUndefined();
+    expect(foeAfter(all([]), SAGA[3])).toBe(SAGA[4]);
+  });
+
+  it('trial and daily foes are the same as ever for a seed and a date', () => {
+    const made: unknown[] = [];
+    for (let s = 1; s < 60; s++) for (let k = 0; k < 14; k++) made.push(trialFoe(s * 7919, k));
+    for (let d = 0; d < 400; d++) made.push(dailyFoes(shiftDateKey('2026-12-01', d)));
+    // FNV-1a over everything a generated foe is, taken before the Saga grew
+    let h = 2166136261;
+    for (const ch of JSON.stringify(made)) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
+    expect((h >>> 0).toString(16)).toBe('4ee38dcb');
   });
 
   it('records with before/after, forfeits as a loss, and resets', () => {
@@ -193,15 +278,18 @@ describe('campaign', () => {
     expect(recordForfeitFor(SAGA[0]).after.unlocked).toBe(0);
     expect(recordOutcome(SAGA[0], true).after.unlocked).toBe(1);
     expect(mem.has(STORAGE_KEY)).toBe(true);
+    mem.set(STORY_KEY, '{}');
     resetCampaignProgress();
     expect(mem.has(STORAGE_KEY)).toBe(false);
+    expect(mem.has(STORY_KEY)).toBe(false);
     expect(loadProgress().unlocked).toBe(0);
   });
 
   it('sanitizes stored progress', () => {
     expect(sanitize(null).unlocked).toBe(0);
     const s = sanitize({ unlocked: 999, wins: { a: 2, b: -1, c: 'x' }, streak: -3, bestStreak: 4.7, trialSeed: 'no' });
-    expect(s.unlocked).toBe(SAGA.length - 1);
+    // without a front it is a place on the old, shorter ladder
+    expect(s.unlocked).toBe(at('hrimgar'));
     expect(s.wins).toEqual({ a: 2 });
     expect(s.streak).toBe(0);
     expect(s.bestStreak).toBe(4);
