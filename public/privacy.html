@@ -9,7 +9,7 @@
 body { margin: 0 auto; max-width: 42rem; padding: 24px 20px 64px; background: #16100b; color: #eadfc8; font: 17px/1.6 system-ui, sans-serif; }
 h1 { font-size: 1.7rem; margin: 40px 0 8px; }
 h2 { font-size: 1.05rem; margin: 22px 0 2px; color: #e9b44c; }
-p { margin: 0; }
+p { margin: 0 0 8px; }
 a { color: #f0c469; }
 nav a { display: inline-block; padding: 10px 14px 10px 0; }
 </style>
@@ -18,54 +18,78 @@ nav a { display: inline-block; padding: 10px 14px 10px 0; }
 <nav><a href="#en" lang="en">English</a><a href="#uk" lang="uk">Українська</a><a href="#pl" lang="pl">Polski</a><a href="/">Runefall</a></nav>
 <section lang="en" id="en">
 <h1>Runefall: privacy</h1>
+<p>2027-01-02</p>
+<h2>Who is responsible</h2>
+<p>Runefall is made by Sanekx Arcs, who is the controller of your data. Full name, address and contact: <a href="https://pay.o-d.dev/terms?lang=en#seller">seller’s details</a>. Use the same contact for anything about your data.</p>
 <h2>Without an account</h2>
-<p>Progress, settings and purchases stay in your browser. Nothing about you is sent to the account server.</p>
+<p>Progress, settings and purchases stay in your browser. They are needed for the game to work, and you can erase them in the browser. To send you the game, the hosting service sees your IP address and browser type and keeps them for a short time in its logs, for security (GDPR art. 6(1)(f)).</p>
 <h2>With an account</h2>
-<p>The server keeps your e-mail address, the time you last opened the game, your game progress with the names you typed in it, your game settings and your purchase codes. They are needed to sign you in and to give you the same progress on all your devices: that is the service you ask for when you create an account. There are no newsletters, ads or analytics, and the data is not sold.</p>
+<p>The server keeps your e-mail address, the time you last opened the game, your progress with the names you typed in the game, your game settings and your purchase codes. They are needed to sign you in and give you the same progress on all your devices: that is the service you ask for (GDPR art. 6(1)(b)). Giving an address is voluntary; without it there is no account, and the game still works.</p>
+<p>There are no newsletters, ads, analytics, profiling or automated decisions, and the data is not sold.</p>
+<h2>Online duels</h2>
+<p>To connect two players, the game uses public services: PeerJS, connection servers of Google and Cloudflare, and, when a direct connection fails, the public relays HiveMQ, EMQX and Eclipse Mosquitto. They and your opponent can see your IP address. Your opponent gets the name you typed, your moves and your looks; through the public relays others could read them too, so don’t use your real name. None of this is sent when you don’t play online.</p>
 <h2>Cookies and limits</h2>
-<p>One cookie keeps you signed in. To stop abuse, sign-in attempts are counted for one day under a scrambled form of your network and e-mail addresses.</p>
+<p>One necessary cookie keeps you signed in, for up to 400 days. To stop abuse, sign-in attempts are counted for a day under a scrambled form of your network and e-mail addresses (GDPR art. 6(1)(f)).</p>
 <h2>Who processes the data</h2>
-<p>Vercel runs the game, Neon stores the accounts in the EU (Frankfurt), and Resend sends the sign-in e-mails and keeps their log in the USA. They do this only on the game’s behalf. Payments are made on a separate page and are handled by Stripe.</p>
+<p>Vercel runs the game, Neon (Databricks) stores the accounts in Frankfurt, and Resend sends the sign-in e-mails and keeps their log in the USA. Where data reaches the USA, it is protected by the EU-US Data Privacy Framework or the European Commission’s standard contractual clauses. Payments are made on a separate page with <a href="https://pay.o-d.dev/terms?lang=en">its own terms and privacy notice</a>.</p>
 <h2>How long</h2>
-<p>Until you delete the account: Settings, Account, Delete account. It is deleted at once; the restore history of the database may hold it for up to a month more. An account nobody opens for two years is deleted too.</p>
+<p>Until you delete the account: Settings, Account, Delete account. It is deleted at once; backups and mail logs may hold the data for up to about a month more. An account nobody opens for two years is deleted too.</p>
 <h2>Your rights</h2>
-<p>You can see and take your data with “Transfer progress” in the game, correct it, delete it, or object. Write to me for anything else. You can also complain to the data protection authority of your country.</p>
-<h2>Contact</h2>
-<p>Runefall is made by Sanekx Arcs: <a href="https://o-d.dev/">o-d.dev</a>.</p>
+<p>You can ask for access, a copy, correction, deletion or restriction, and you can object. “Transfer progress” in the game gives you a copy of your progress, and you can delete the account yourself. I answer within a month. You can also complain to the data protection authority of your country.</p>
+<h2>Age</h2>
+<p>If you are under 16, ask a parent or guardian before you create an account.</p>
+<h2>Changes</h2>
+<p>The date at the top shows the current version. I will announce important changes in the game.</p>
 </section>
 <section lang="uk" id="uk">
 <h1>Runefall: приватність</h1>
+<p>2027-01-02</p>
+<h2>Хто відповідає</h2>
+<p>Runefall робить Sanekx Arcs, це і є адміністратор твоїх даних. Повне ім’я, адреса й контакт: <a href="https://pay.o-d.dev/terms?lang=uk#seller">дані продавця</a>. Туди ж пиши з будь-якого питання про свої дані.</p>
 <h2>Без акаунта</h2>
-<p>Прогрес, налаштування й покупки лишаються у твоєму браузері. На сервер акаунтів про тебе нічого не надсилається.</p>
+<p>Прогрес, налаштування й покупки лишаються у твоєму браузері. Вони потрібні для роботи гри, стерти їх можна в браузері. Щоб надіслати тобі гру, хостинг бачить твою IP-адресу й тип браузера та недовго тримає їх у журналах заради безпеки (ст. 6(1)(f) GDPR).</p>
 <h2>З акаунтом</h2>
-<p>Сервер зберігає твою e-mail адресу, час, коли ти востаннє відкривав чи відкривала гру, прогрес з іменами, які ти ввів чи ввела у грі, налаштування гри й коди покупок. Це потрібно, щоб впустити тебе в акаунт і дати той самий прогрес на всіх пристроях: саме цю послугу ти замовляєш, коли створюєш акаунт. Розсилок, реклами й аналітики немає, дані не продаються.</p>
+<p>Сервер зберігає твою e-mail адресу, час останнього відкриття гри, прогрес разом з іменами, введеними у грі, налаштування гри й коди покупок. Це потрібно, щоб впустити тебе в акаунт і дати той самий прогрес на всіх пристроях: саме цю послугу ти замовляєш (ст. 6(1)(b) GDPR). Вказувати адресу не обов’язково: без неї не буде акаунта, але гра працює.</p>
+<p>Розсилок, реклами, аналітики, профілювання й автоматичних рішень немає, дані не продаються.</p>
+<h2>Двобої через мережу</h2>
+<p>Щоб з’єднати двох гравців, гра користується публічними сервісами: PeerJS, серверами з’єднання Google і Cloudflare, а коли прямий зв’язок неможливий, публічними ретрансляторами HiveMQ, EMQX та Eclipse Mosquitto. Вони й твій суперник можуть бачити твою IP-адресу. Суперник отримує введене тобою ім’я, твої ходи й вигляд; через публічні ретранслятори їх можуть прочитати й інші, тому не вказуй справжнього імені. Якщо не грати через мережу, нічого з цього не надсилається.</p>
 <h2>Cookie й обмеження</h2>
-<p>Одна cookie тримає тебе в акаунті. Щоб не було зловживань, спроби входу рахуються протягом доби під зашифрованим виглядом твоєї мережевої та e-mail адреси.</p>
+<p>Одна необхідна cookie тримає тебе в акаунті до 400 днів. Щоб не було зловживань, спроби входу рахуються протягом доби під зашифрованим виглядом твоєї мережевої та e-mail адреси (ст. 6(1)(f) GDPR).</p>
 <h2>Хто обробляє дані</h2>
-<p>Vercel тримає гру, Neon зберігає акаунти в ЄС (Франкфурт), а Resend надсилає листи з кодом і зберігає їх журнал у США. Вони роблять це лише за дорученням гри. Оплата проходить на окремій сторінці, її обробляє Stripe.</p>
+<p>Vercel тримає гру, Neon (Databricks) зберігає акаунти у Франкфурті, а Resend надсилає листи з кодом і зберігає їх журнал у США. Якщо дані потрапляють до США, їх захищає EU-US Data Privacy Framework або стандартні договірні положення Європейської комісії. Оплата проходить на окремій сторінці, у неї <a href="https://pay.o-d.dev/terms?lang=uk">свої умови й опис приватності</a>.</p>
 <h2>Як довго</h2>
-<p>Поки ти не видалиш акаунт: Налаштування, Акаунт, Видалити акаунт. Він зникає одразу; в історії відновлення бази дані можуть лишатися ще до місяця. Акаунт, який ніхто не відкриває два роки, теж видаляється.</p>
+<p>Поки ти не видалиш акаунт: Налаштування, Акаунт, Видалити акаунт. Він зникає одразу; у резервних копіях і журналах листів дані можуть лишатися ще приблизно до місяця. Акаунт, який ніхто не відкриває два роки, теж видаляється.</p>
 <h2>Твої права</h2>
-<p>Дані можна переглянути й забрати через «Перенести прогрес» у грі, виправити, видалити або заперечити проти їх обробки. З усім іншим пиши мені. Можна також поскаржитись до органу захисту даних своєї країни.</p>
-<h2>Контакт</h2>
-<p>Runefall робить Sanekx Arcs: <a href="https://o-d.dev/">o-d.dev</a>.</p>
+<p>Можна попросити доступ до даних, їх копію, виправлення, видалення чи обмеження обробки, а також заперечити проти неї. «Перенести прогрес» у грі дає копію прогресу, а видалити акаунт можна самостійно. Я відповідаю протягом місяця. Можна також поскаржитись до органу захисту даних своєї країни.</p>
+<h2>Вік</h2>
+<p>Якщо тобі менше 16 років, перед створенням акаунта запитай дозволу в батьків або опікунів.</p>
+<h2>Зміни</h2>
+<p>Дата вгорі показує чинну версію. Про важливі зміни я повідомлю у грі.</p>
 </section>
 <section lang="pl" id="pl">
 <h1>Runefall: prywatność</h1>
+<p>2027-01-02</p>
+<h2>Kto odpowiada za dane</h2>
+<p>Runefall tworzy Sanekx Arcs i jest to administrator Twoich danych. Pełne imię i nazwisko, adres i kontakt: <a href="https://pay.o-d.dev/terms?lang=pl#seller">dane sprzedawcy</a>. Pod ten sam kontakt pisz we wszystkich sprawach dotyczących danych.</p>
 <h2>Bez konta</h2>
-<p>Postęp, ustawienia i zakupy zostają w Twojej przeglądarce. Na serwer kont nie trafiają żadne informacje o Tobie.</p>
+<p>Postęp, ustawienia i zakupy zostają w Twojej przeglądarce. Są niezbędne do działania gry i możesz je usunąć w przeglądarce. Aby przesłać Ci grę, hosting widzi Twój adres IP i typ przeglądarki oraz przez krótki czas przechowuje je w dziennikach ze względów bezpieczeństwa (art. 6 ust. 1 lit. f RODO).</p>
 <h2>Z kontem</h2>
-<p>Serwer przechowuje Twój adres e-mail, czas ostatniego otwarcia gry, postęp wraz z imionami wpisanymi w grze, ustawienia gry i kody zakupów. Są potrzebne, aby Cię zalogować i zapewnić ten sam postęp na wszystkich urządzeniach: to usługa, o którą prosisz, zakładając konto. Nie ma newsletterów, reklam ani analityki, a dane nie są sprzedawane.</p>
+<p>Serwer przechowuje Twój adres e-mail, czas ostatniego otwarcia gry, postęp wraz z imionami wpisanymi w grze, ustawienia gry i kody zakupów. Są potrzebne, aby Cię zalogować i zapewnić ten sam postęp na wszystkich urządzeniach: to usługa, o którą prosisz (art. 6 ust. 1 lit. b RODO). Podanie adresu jest dobrowolne: bez niego nie ma konta, ale gra działa.</p>
+<p>Nie ma newsletterów, reklam, analityki, profilowania ani zautomatyzowanych decyzji, a dane nie są sprzedawane.</p>
+<h2>Pojedynki online</h2>
+<p>Aby połączyć dwoje graczy, gra korzysta z publicznych usług: PeerJS, serwerów połączeń Google i Cloudflare, a gdy bezpośrednie połączenie się nie uda, z publicznych przekaźników HiveMQ, EMQX i Eclipse Mosquitto. One oraz Twój rywal mogą widzieć Twój adres IP. Rywal otrzymuje wpisane przez Ciebie imię, Twoje ruchy i wygląd; przez publiczne przekaźniki mogą je odczytać także inni, dlatego nie podawaj prawdziwego nazwiska. Bez gry online nic z tego nie jest wysyłane.</p>
 <h2>Pliki cookie i limity</h2>
-<p>Jeden plik cookie utrzymuje logowanie. Aby zapobiec nadużyciom, próby logowania są liczone przez dobę pod zaszyfrowaną postacią adresu sieciowego i adresu e-mail.</p>
+<p>Jeden niezbędny plik cookie utrzymuje logowanie przez maksymalnie 400 dni. Aby zapobiec nadużyciom, próby logowania są liczone przez dobę pod zaszyfrowaną postacią adresu sieciowego i adresu e-mail (art. 6 ust. 1 lit. f RODO).</p>
 <h2>Kto przetwarza dane</h2>
-<p>Vercel utrzymuje grę, Neon przechowuje konta w UE (Frankfurt), a Resend wysyła wiadomości z kodem i przechowuje ich dziennik w USA. Robią to wyłącznie na zlecenie gry. Płatności odbywają się na osobnej stronie i obsługuje je Stripe.</p>
+<p>Vercel utrzymuje grę, Neon (Databricks) przechowuje konta we Frankfurcie, a Resend wysyła wiadomości z kodem i przechowuje ich dziennik w USA. Jeśli dane trafiają do USA, chronią je EU-US Data Privacy Framework lub standardowe klauzule umowne Komisji Europejskiej. Płatności odbywają się na osobnej stronie, która ma <a href="https://pay.o-d.dev/terms?lang=pl">własny regulamin i informację o prywatności</a>.</p>
 <h2>Jak długo</h2>
-<p>Do usunięcia konta: Ustawienia, Konto, Usuń konto. Konto znika od razu; w historii przywracania bazy dane mogą pozostać jeszcze do miesiąca. Konto nieotwierane przez dwa lata również jest usuwane.</p>
+<p>Do usunięcia konta: Ustawienia, Konto, Usuń konto. Konto znika od razu; w kopiach zapasowych i dziennikach wiadomości dane mogą pozostać jeszcze przez około miesiąc. Konto nieotwierane przez dwa lata również jest usuwane.</p>
 <h2>Twoje prawa</h2>
-<p>Możesz zobaczyć i zabrać swoje dane przez „Przenieś postępy” w grze, poprawić je, usunąć lub wnieść sprzeciw. W innych sprawach napisz do mnie. Możesz też złożyć skargę do organu ochrony danych w swoim kraju (w Polsce: UODO).</p>
-<h2>Kontakt</h2>
-<p>Runefall tworzy Sanekx Arcs: <a href="https://o-d.dev/">o-d.dev</a>.</p>
+<p>Możesz żądać dostępu do danych, ich kopii, sprostowania, usunięcia lub ograniczenia przetwarzania oraz wnieść sprzeciw. „Przenieś postępy” w grze daje kopię postępu, a konto możesz usunąć samodzielnie. Odpowiadam w ciągu miesiąca. Możesz też złożyć skargę do organu ochrony danych w swoim kraju (w Polsce: Prezes UODO).</p>
+<h2>Wiek</h2>
+<p>Jeśli nie masz ukończonych 16 lat, przed założeniem konta poproś o zgodę rodzica lub opiekuna.</p>
+<h2>Zmiany</h2>
+<p>Data na górze wskazuje obowiązującą wersję. O ważnych zmianach poinformuję w grze.</p>
 </section>
 </body>
 </html>

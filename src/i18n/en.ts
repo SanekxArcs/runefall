@@ -879,6 +879,8 @@ export const en: Dict = {
   'acc.sending': 'Sending…',
   'acc.privacyNote': 'Your address is used only to sign you in: no newsletters.',
   'acc.privacy': 'Privacy',
+  'acc.agree': 'By asking for a code you accept the terms of use.',
+  'legal.terms': 'Terms of use',
   'acc.sent': 'The e-mail is on its way to **{email}**. Type the six digits from it here.',
   'acc.code': 'Code from the e-mail',
   'acc.enter': 'Sign in',

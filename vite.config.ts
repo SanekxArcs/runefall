@@ -69,7 +69,7 @@ export default defineConfig({
         globIgnores: ['**/assets/net-*.js', '**/assets/qr-*.js'],
         navigateFallback: 'index.html',
         // a missing code chunk must fail as a 404 (and trigger the reload in reload.ts), never get index.html
-        navigateFallbackDenylist: [/^\/assets\//, /^\/api\//, /^\/privacy\.html/],
+        navigateFallbackDenylist: [/^\/assets\//, /^\/api\//, /^\/(privacy|terms)\.html/],
         // a new deploy takes over at once: no tab keeps running against an old precache
         skipWaiting: true,
         clientsClaim: true,
@@ -90,12 +90,7 @@ export default defineConfig({
             },
           },
           {
-            urlPattern: ({ url }) => url.origin === 'https://fonts.googleapis.com',
-            handler: 'StaleWhileRevalidate',
-            options: { cacheName: 'rf-font-css' },
-          },
-          {
-            urlPattern: ({ url }) => url.origin === 'https://fonts.gstatic.com',
+            urlPattern: ({ url }) => /^\/assets\/.*\.woff2$/.test(url.pathname),
             handler: 'CacheFirst',
             options: {
               cacheName: 'rf-fonts',

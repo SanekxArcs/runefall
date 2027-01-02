@@ -879,6 +879,8 @@ export const pl: Dict = {
   'acc.sending': 'Wysyłam…',
   'acc.privacyNote': 'Adres służy tylko do logowania: żadnych newsletterów.',
   'acc.privacy': 'Prywatność',
+  'acc.agree': 'Prosząc o kod, akceptujesz regulamin.',
+  'legal.terms': 'Regulamin',
   'acc.sent': 'Wiadomość jest już w drodze na adres **{email}**. Wpisz tutaj sześć cyfr, które w niej znajdziesz.',
   'acc.code': 'Kod z wiadomości',
   'acc.enter': 'Zaloguj się',

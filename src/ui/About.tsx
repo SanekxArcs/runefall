@@ -1,5 +1,6 @@
 import { useId, useState } from 'react';
 import '../about.css';
+import { getLang } from '../i18n';
 import { t } from '../i18n/react';
 import { BUILD, checkBuild, reinstall } from '../update';
 import { Modal } from './Modal';
@@ -16,6 +17,19 @@ const Out = ({ href, className = 'btn ghost', children }: { href: string; classN
   <a className={className} href={href} target="_blank" rel="noopener noreferrer">
     {children}
   </a>
+);
+
+/** The terms of use and the privacy page, in the language of the game. */
+export const LegalLinks = () => (
+  <>
+    <a href={`/terms.html#${getLang()}`} target="_blank" rel="noopener">
+      {t('legal.terms')}
+    </a>
+    {' · '}
+    <a href={`/privacy.html#${getLang()}`} target="_blank" rel="noopener">
+      {t('acc.privacy')}
+    </a>
+  </>
 );
 
 /** Version of the game and a way to fetch a fresh one: an installed app has no reload button. */
@@ -102,6 +116,10 @@ export function About({ onClose, inGame }: { onClose: () => void; inGame: boolea
         <h4>{t('about.updates')}</h4>
         <UpdateBox inGame={inGame} />
       </section>
+
+      <p className="legal-links">
+        <LegalLinks />
+      </p>
     </Modal>
   );
 }

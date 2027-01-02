@@ -18,7 +18,7 @@ const LOSS = '#e2735f';
 
 const SERIF = '"Cormorant SC", "Cinzel", Georgia, serif';
 const TITLE = '"Cinzel", "Cormorant SC", Georgia, serif';
-const SANS = '"Montserrat", system-ui, sans-serif';
+const SANS = '"Montserrat Variable", system-ui, sans-serif';
 // runic block: none of the web fonts have it, so name the system fonts that do
 const RUNIC = '"Segoe UI Historic", "Noto Sans Runic", "Noto Sans Symbols", serif';
 
@@ -63,8 +63,8 @@ async function fontsReady() {
       Promise.all([
         document.fonts.load(`700 80px "Cormorant SC"`),
         document.fonts.load(`900 60px "Cinzel"`),
-        document.fonts.load(`600 30px "Montserrat"`),
-        document.fonts.load(`800 30px "Montserrat"`),
+        document.fonts.load(`600 30px "Montserrat Variable"`),
+        document.fonts.load(`800 30px "Montserrat Variable"`),
       ]).then(() => document.fonts.ready),
       new Promise((r) => setTimeout(r, 2500)),
     ]);

@@ -4,6 +4,7 @@ import { rich, t } from '../i18n/react';
 import { appReload } from '../reload';
 import { clearSaves, readMeta } from '../sync/sync';
 import { type LoginError, type Who, askCode, deleteAccount, enter, getSyncState, isOthers, onSyncState, sendCode, signOut, syncNow } from '../sync/run';
+import { LegalLinks } from './About';
 import { Modal } from './Modal';
 import { sfx } from './sound';
 
@@ -116,11 +117,9 @@ export function Account({ onClose }: { onClose: () => void }) {
               {t(busy ? 'acc.sending' : 'acc.send')}
             </button>
           </form>
-          <p className="muted small">
-            {t('acc.privacyNote')}{' '}
-            <a href="/privacy.html" target="_blank" rel="noopener">
-              {t('acc.privacy')}
-            </a>
+          <p className="muted small legal-links">
+            {t('acc.agree')} {t('acc.privacyNote')}{' '}
+            <LegalLinks />
           </p>
         </section>
       )}

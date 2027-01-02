@@ -6,6 +6,11 @@ import { startUpdates } from './update';
 import { startPurchases } from './ui/purchases';
 import { startSync } from './sync/run';
 import { getGfx, onGfx } from './ui/prefs';
+// from our own address: a font service would learn the address of every player
+import '@fontsource/cinzel/900.css';
+import '@fontsource/cormorant-sc/600.css';
+import '@fontsource/cormorant-sc/700.css';
+import '@fontsource-variable/montserrat';
 import './styles.css';
 import './hud.css';
 import './nav.css';

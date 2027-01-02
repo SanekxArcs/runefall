@@ -36,7 +36,7 @@ Locally: `VITE_ACCOUNTS=1 npm run dev`. The database lives in memory, the mail a
 ## Before opening it to everyone
 
 - Sign in on a real iPhone (installed app) and Android.
-- Read `public/privacy.html`; it names Vercel, Neon and Resend, so change it together with them.
+- Read `public/privacy.html` and `public/terms.html`. The privacy page names Vercel, Neon and Resend, so change it together with them.
 
 ## Not done yet
 

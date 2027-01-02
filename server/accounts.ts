@@ -176,6 +176,8 @@ export function accounts(d: Deps) {
     const s = await sessionOf(req);
     if (!s) return reply(401, { error: 'signedOut' });
     if (s.stale) {
+      // also here: what the privacy page says is deleted must go even when nobody new signs in
+      await tidy();
       await d.db.query(`update rf_session set seen_at = now() where hash = $1`, [sha(s.token)]);
       await d.db.query(`update rf_user set seen_at = now() where id = $1`, [s.id]);
     }

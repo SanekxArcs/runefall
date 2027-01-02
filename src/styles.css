@@ -8,7 +8,7 @@
   --gold-deep: #8d6416;
   --blood: #c8352b;
   --die: 62px;
-  --font: 'Montserrat', system-ui, sans-serif;
+  --font: 'Montserrat Variable', system-ui, sans-serif;
   /* UI motion: short, settling like a dropped rune stone (see ui/transitions.tsx) */
   --ease-rune: cubic-bezier(0.2, 0.8, 0.25, 1);
   --t-fast: 160ms;
